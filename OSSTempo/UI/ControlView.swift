@@ -1,0 +1,284 @@
+//
+//  ControlView.swift
+//  OSSTempo
+//
+//  The main instrument screen: status header, mode, the hero strip (reach), the
+//  transport, and the tunable sections. Disabled while syncing; mode/transport are
+//  additionally disabled during a reach drag.
+//
+
+import SwiftUI
+
+/// The four stroke moments at which the purple aiming dot can appear (maps to aim2When 0...3).
+private enum AimWhen: Int, CaseIterable, Identifiable {
+    case address = 0, top = 1, downswing = 2, impact = 3
+    var id: Int { rawValue }
+    var label: String {
+        switch self {
+        case .address:   return "Address"
+        case .top:       return "Top of backswing"
+        case .downswing: return "Start of downswing"
+        case .impact:    return "Impact"
+        }
+    }
+}
+
+struct ControlView: View {
+    let controller: TempoController
+    /// Present when shown as a config editor (from the configurations list). When set,
+    /// the header shows the editable config name and a Done button.
+    var onDone: (() -> Void)? = nil
+    @State private var showDiagnostics = false
+    @State private var appeared = false
+    @State private var nameField = ""
+
+    private var state: AppState { controller.state }
+    private var s: TempoSettings { state.settings }
+    private var activeConfig: Configuration? {
+        controller.configurations.first { $0.id == controller.activeConfigID }
+    }
+    private var syncing: Bool { if case .syncing = state.connection { return true } else { return false } }
+    private var controlsEnabled: Bool { !state.reachDragActive && !syncing }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                header
+
+                SectionCard {
+                    StripView(
+                        settings: s,
+                        control: state.control,
+                        reachDragActive: state.reachDragActive,
+                        onReachBegin: { controller.beginReachPreview() },
+                        onReachChange: { controller.updateReach($0) },
+                        onReachEnd: { controller.endReachPreview() },
+                        onReachAdjust: { controller.commit(.reachLeds, $0) },
+                        railsLit: s.global.railsLit != 0)
+                }
+
+                TransportBar(control: state.control, isEnabled: controlsEnabled,
+                             onSelect: { controller.setControl($0) })
+
+                TempoCard(settings: s,
+                          followLinked: controller.isFollowLinkedActive,
+                          onDrag: { controller.drag($0, $1) },
+                          onCommit: { controller.commit($0, $1) },
+                          onToggleFollowLink: { controller.setFollowLinked($0) })
+
+                shapeSection
+                if s.mode == .full { aimDotSection }
+                timingSection
+                lookSection
+            }
+            .padding(16)
+            .disabled(syncing)
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared ? 0 : 12)
+        }
+        .scrollDismissesKeyboard(.immediately)
+        .onAppear { withAnimation(.easeOut(duration: 0.45)) { appeared = true }; syncName() }
+        .onChange(of: controller.activeConfigID) { _, _ in syncName() }
+        .overlay(alignment: .top) { errorToast }
+        .sheet(isPresented: $showDiagnostics) {
+            DiagnosticsView(controller: controller)
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            if onDone != nil {
+                HStack(spacing: 8) {
+                    TextField("Name", text: $nameField)
+                        .font(Fonts.title(24))
+                        .foregroundStyle(Theme.textPrimary)
+                        .textInputAutocapitalization(.words)
+                        .submitLabel(.done)
+                        .onSubmit(commitName)
+                        .accessibilityIdentifier(A11yID.configNameField)
+                    Image(systemName: "pencil")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(Theme.card, in: .rect(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline, lineWidth: 1))
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("PuttTempo").font(Fonts.title(26)).foregroundStyle(Theme.textPrimary)
+                    StatusPill(connection: state.connection)
+                }
+            }
+            Spacer(minLength: 6)
+            overflowMenu
+            if let onDone {
+                Button("Done") { commitName(); onDone() }
+                    .font(Fonts.label(.body, weight: .semibold))
+                    .foregroundStyle(Theme.green)
+                    .accessibilityIdentifier(A11yID.editorDone)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private var overflowMenu: some View {
+        Menu {
+            if onDone == nil {
+                Button("Disconnect", systemImage: "xmark.circle") { controller.disconnect() }
+                Button("Forget device", systemImage: "trash") { controller.forgetDevice() }
+            }
+            Button("Reset to defaults", systemImage: "arrow.counterclockwise") { controller.resetToDefaults() }
+                .accessibilityIdentifier(A11yID.resetToDefaults)
+            Divider()
+            Button("Diagnostics", systemImage: "waveform.path.ecg") { showDiagnostics = true }
+                .accessibilityIdentifier(A11yID.diagnostics)
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.title2).foregroundStyle(Theme.textSecondary)
+        }
+        .accessibilityIdentifier(A11yID.overflowMenu)
+        .accessibilityLabel("More options")
+    }
+
+    private func syncName() { nameField = activeConfig?.name ?? "" }
+    private func commitName() {
+        if let id = controller.activeConfigID { controller.renameConfiguration(id, to: nameField) }
+        syncName()
+    }
+
+    // MARK: Sections
+
+    private var shapeSection: some View {
+        SectionCard("Shape") {
+            paramRow(.release, "Release", s.active.release, 0...100)
+            if s.mode == .full {
+                rowDivider
+                paramRow(.topHoldMs, "Top hold", s.active.topHoldMs, 0...2000, unit: "ms")
+            }
+        }
+    }
+
+    private var timingSection: some View {
+        SectionCard("Timing") {
+            // Get-ready is a discrete countdown: N smooth impact pulses (1 s each).
+            paramRow(.getReadyMs, "Get-ready", s.global.getReadyMs, 0...10000, unit: "s", divisor: 1000)
+            rowDivider
+            paramRow(.holdMs, "Finish hold", s.global.holdMs, 0...3000, unit: "ms")
+            rowDivider
+            paramRow(.restMs, "Rest", s.global.restMs, 0...8000, unit: "ms")
+        }
+    }
+
+    private var lookSection: some View {
+        SectionCard("Look") {
+            paramRow(.brightness, "Brightness", s.global.brightness, 2...255)
+            rowDivider
+            Toggle(isOn: Binding(
+                get: { s.global.railsLit != 0 },
+                set: { controller.commit(.railsLit, $0 ? 1 : 0) }
+            )) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Keep impact and aim dots lit").font(Fonts.label(.subheadline, weight: .medium))
+                    Text(Param.railsLit.caption)
+                        .font(.caption2).foregroundStyle(Theme.textSecondary)
+                    glyph(.railsLit).frame(maxWidth: 170)
+                }
+            }
+            .tint(Theme.green)
+            .foregroundStyle(Theme.textPrimary)
+            .accessibilityIdentifier(A11yID.railsToggle)
+        }
+    }
+
+    // Full-swing only: an optional purple dot that appears at a chosen swing moment
+    // and stays lit until the next rep, as a weight-shift / hit-down reminder.
+    private var aimDotSection: some View {
+        SectionCard("Weight-shift dot") {
+            Toggle(isOn: Binding(
+                get: { s.active.aim2Enabled != 0 },
+                set: { controller.commit(.aim2Enabled, $0 ? 1 : 0) }
+            )) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Purple weight-shift dot").font(Fonts.label(.subheadline, weight: .medium))
+                    Text(Param.aim2Enabled.caption)
+                        .font(.caption2).foregroundStyle(Theme.textSecondary)
+                }
+            }
+            .tint(Theme.purple)
+            .foregroundStyle(Theme.textPrimary)
+            .accessibilityIdentifier(A11yID.aimDotToggle)
+
+            if s.active.aim2Enabled != 0 {
+                rowDivider
+                paramRow(.aim2Led, "Position", s.active.aim2Led, 1...142)
+                rowDivider
+                aimWhenPicker
+            }
+        }
+    }
+
+    private var aimWhenPicker: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text("Appears at")
+                    .font(Fonts.label(.subheadline, weight: .medium))
+                    .foregroundStyle(Theme.textPrimary)
+                Spacer()
+                Menu {
+                    ForEach(AimWhen.allCases) { opt in
+                        Button(opt.label) { controller.commit(.aim2When, opt.rawValue) }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text((AimWhen(rawValue: s.active.aim2When) ?? .top).label)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                    }
+                    .foregroundStyle(Theme.purple)
+                }
+                .accessibilityIdentifier(A11yID.aimWhenPicker)
+            }
+            Text(Param.aim2When.caption)
+                .font(.caption).foregroundStyle(Theme.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: Row builders
+
+    private var rowDivider: some View { Divider().overlay(Theme.hairline) }
+
+    private func paramRow(_ p: Param, _ title: String, _ value: Int,
+                          _ range: ClosedRange<Int>, unit: String = "", divisor: Int = 1) -> some View {
+        ParamRow(param: p, title: title, value: value, range: range, unit: unit, step: p.step,
+                 displayDivisor: divisor, caption: p.caption, glyph: glyph(p), endLabels: p.endLabels,
+                 onDrag: { controller.drag(p, $0) }, onCommit: { controller.commit(p, $0) })
+    }
+
+    private func glyph(_ p: Param) -> StripGlyph {
+        StripGlyph(aspect: p.glyphAspect,
+                   amberFrac: min(max(0.5 + Double(s.active.reachLeds) / 143.0, 0.5), 0.97),
+                   showExtent: s.mode == .full,
+                   brightnessFrac: Double(s.global.brightness) / 255.0)
+    }
+
+    // MARK: Error toast
+
+    @ViewBuilder private var errorToast: some View {
+        if let error = state.lastError {
+            Text(error.message)
+                .font(Fonts.label(.footnote, weight: .medium))
+                .foregroundStyle(Theme.textPrimary)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(Theme.red.opacity(0.9), in: .capsule)
+                .padding(.top, 6)
+                .accessibilityIdentifier(A11yID.errorBanner)
+                .task(id: error) {
+                    try? await Task.sleep(for: .seconds(3))
+                    controller.clearError()
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+}

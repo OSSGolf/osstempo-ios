@@ -1,0 +1,593 @@
+//
+//  TempoController.swift
+//  OSSTempo
+//
+//  The thin @MainActor @Observable shell over the pure reducer. It pumps AppEvents
+//  (BLE + timer) through AppReducer.reduce, applies the new state, and runs the
+//  returned effects (transport sends, timers, persistence, haptics). Optimistic
+//  edits and the scan/priming/preview intents live here; the connection FSM lives
+//  in the reducer.
+//
+
+import Foundation
+import Observation
+#if canImport(UIKit)
+import UIKit
+#endif
+
+@MainActor
+@Observable
+final class TempoController {
+
+    private(set) var state: AppState
+
+    /// Explicit per-mode follow-through link override. Absent means "derive from the
+    /// values": linked iff follow == downswing. So a device whose follow already
+    /// differs (customized elsewhere) reads as unlinked without being clobbered, and
+    /// the common case (equal) reads as linked. Observed, so the chain UI reacts.
+    private(set) var followLinkedOverride: [Mode: Bool] = [:]
+
+    /// The saved-configuration library and the id of the one currently loaded on the
+    /// device. Observed, so the list and now-practicing bar react.
+    private(set) var configurations: [Configuration] = []
+    private(set) var activeConfigID: UUID?
+
+    @ObservationIgnored private let transport: TempoTransport
+    @ObservationIgnored private let scheduler: Scheduler
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let store: ConfigurationStore
+    @ObservationIgnored private var configSaveTask: Task<Void, Never>?
+    @ObservationIgnored private let testMode: Bool
+
+    @ObservationIgnored private var writeScheduler: WriteScheduler!
+    @ObservationIgnored private var tokenCounter: UInt64 = 0
+    @ObservationIgnored private let eventsCont: AsyncStream<AppEvent>.Continuation
+    @ObservationIgnored private let puller: EventPuller
+    @ObservationIgnored private var forwardTask: Task<Void, Never>?
+    @ObservationIgnored private var pumpTask: Task<Void, Never>?
+    @ObservationIgnored private var connectTimeoutTask: Task<Void, Never>?
+    @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+    @ObservationIgnored private var priorControl: Control = .loop
+    @ObservationIgnored private var lastReachDrag: Int?
+
+    private static let connectTimeout: Double = 10
+    private static let reconnectBackoff: [Double] = [1, 2, 4]
+
+    init(transport: TempoTransport, scheduler: Scheduler, defaults: UserDefaults = .standard,
+         store: ConfigurationStore = JSONConfigurationStore(), testMode: Bool = false) {
+        self.transport = transport
+        self.scheduler = scheduler
+        self.defaults = defaults
+        self.store = store
+        self.testMode = testMode
+
+        let hasPrimed = defaults.bool(forKey: Keys.hasPrimed)
+        let lastID = defaults.string(forKey: Keys.lastPeripheralID).flatMap(UUID.init).map(PeripheralID.init)
+        state = .initial(hasPrimed: hasPrimed, lastPeripheralID: lastID)
+
+        let loaded = store.load()   // local: reading the @Observable property here would touch self
+        configurations = loaded
+        activeConfigID = defaults.string(forKey: Keys.activeConfigID).flatMap(UUID.init)
+        if !loaded.isEmpty { defaults.set(true, forKey: Keys.hasSeeded) }
+
+        let (stream, cont) = AsyncStream<AppEvent>.makeStream(bufferingPolicy: .unbounded)
+        eventsCont = cont
+        puller = EventPuller(stream)
+
+        writeScheduler = WriteScheduler(scheduler: scheduler) { [weak self] param, value, token in
+            self?.transport.send(.write(param, value: value, token: token))
+        }
+
+        // Forward BLE events into the unified AppEvent channel (both modes).
+        // Keep `self` weak INSIDE the loop (re-checked per event) so the task never
+        // strongly pins the controller across the infinite await — no retain cycle.
+        forwardTask = Task { [weak self, events = transport.events] in
+            for await event in events {
+                guard let self else { return }
+                self.eventsCont.yield(.ble(event))
+            }
+        }
+        // Production pump. In test mode the test drives processNextEvent() instead.
+        if !testMode {
+            pumpTask = Task { [weak self] in
+                while let event = await self?.puller.next() {
+                    self?.handle(event)
+                }
+            }
+        }
+    }
+
+    /// Reference wrapper so the AsyncStream iterator can be advanced across `await`
+    /// without mutating a MainActor-isolated stored property. Used single-threaded.
+    nonisolated private final class EventPuller: @unchecked Sendable {
+        private var iterator: AsyncStream<AppEvent>.AsyncIterator
+        init(_ stream: AsyncStream<AppEvent>) { iterator = stream.makeAsyncIterator() }
+        func next() async -> AppEvent? { await iterator.next() }
+    }
+
+    enum Keys {
+        static let hasPrimed = "hasPrimed"
+        static let lastPeripheralID = "lastPeripheralID"
+        static let activeConfigID = "activeConfigID"
+        static let hasSeeded = "hasSeededConfigs"
+    }
+
+    func stop() {
+        forwardTask?.cancel()
+        pumpTask?.cancel()
+        connectTimeoutTask?.cancel()
+        reconnectTask?.cancel()
+        flushPendingConfigSave()   // don't lose an in-flight edit on teardown
+        eventsCont.finish()
+    }
+
+    // MARK: Event pump
+
+    /// Test-mode pump: drains and handles exactly one AppEvent.
+    func processNextEvent() async {
+        if let event = await puller.next() { handle(event) }
+    }
+
+    private func handle(_ event: AppEvent) {
+        let wasConnectedPhase = state.isConnectedPhase
+        let wasConnected = isConnected(state)
+        let (newState, effects) = AppReducer.reduce(state, event)
+        state = newState
+        for effect in effects { run(effect) }
+        // Safety net: a disconnect/teardown mid-drag must strand nothing.
+        if wasConnectedPhase, !state.isConnectedPhase, (state.previewActive || state.reachDragActive) {
+            forceClearPreview()
+        }
+        // On reaching a fully-synced connection: seed once (first run), otherwise re-apply
+        // the active config so the strip matches what the list/now-practicing bar claims.
+        if !wasConnected, isConnected(state) { onConnected() }
+    }
+
+    private func onConnected() {
+        if configurations.isEmpty, !defaults.bool(forKey: Keys.hasSeeded) {
+            seedConfigurations()
+        } else if let id = activeConfigID, configurations.contains(where: { $0.id == id }) {
+            activate(id, haptic: false)   // silent re-apply; the sync already gave success feedback
+        }
+    }
+
+    /// Flush any debounced config save immediately (call before the app suspends so a
+    /// just-tuned value is never lost). Cheap: the library is small.
+    func flushPendingConfigSave() {
+        guard configSaveTask != nil else { return }
+        configSaveTask?.cancel()
+        configSaveTask = nil
+        store.save(configurations)
+    }
+
+    private func isConnected(_ s: AppState) -> Bool {
+        if case .connected = s.connection { return true }
+        return false
+    }
+
+    private func feed(_ event: AppEvent) { eventsCont.yield(event) }
+
+    // MARK: Effects
+
+    private func run(_ effect: Effect) {
+        switch effect {
+        case .send(let command):
+            transport.send(command)
+        case .armConnectTimeout:
+            armConnectTimeout()
+        case .cancelConnectTimeout:
+            connectTimeoutTask?.cancel(); connectTimeoutTask = nil
+        case .armReconnect(let attempt):
+            armReconnect(attempt)
+        case .cancelReconnect:
+            reconnectTask?.cancel(); reconnectTask = nil
+        case .ensureCentral:
+            transport.send(.ensureCentral)
+        case .setLastPeripheral(let id):
+            persistLast(id)
+        case .haptic(let kind):
+            emitHaptic(kind)
+        }
+    }
+
+    private func armConnectTimeout() {
+        connectTimeoutTask?.cancel()
+        connectTimeoutTask = Task { [weak self] in
+            guard let self else { return }
+            do { try await self.scheduler.sleep(Self.connectTimeout) } catch { return }
+            if Task.isCancelled { return }
+            self.feed(.timer(.connectTimedOut))
+        }
+    }
+
+    private func armReconnect(_ attempt: Int) {
+        reconnectTask?.cancel()
+        let backoff = Self.reconnectBackoff[min(attempt - 1, Self.reconnectBackoff.count - 1)]
+        reconnectTask = Task { [weak self] in
+            guard let self else { return }
+            do { try await self.scheduler.sleep(backoff) } catch { return }
+            if Task.isCancelled { return }
+            self.feed(.timer(.reconnectTick(attempt: attempt)))
+        }
+    }
+
+    // MARK: Intents — connection
+
+    /// Build the lazy central without scanning (primed relaunch; ConnectView.onAppear).
+    func ensureCentral() { transport.send(.ensureCentral) }
+
+    func beginScan() {
+        defaults.set(true, forKey: Keys.hasPrimed)
+        state.discovered = []
+        state.lastError = nil
+        state.connection = .scanning
+        transport.send(.startScan)
+    }
+
+    func stopScan() {
+        transport.send(.stopScan)
+        if case .scanning = state.connection { state.connection = .idle }
+    }
+
+    func connect(_ id: PeripheralID) {
+        transport.send(.connect(id))
+    }
+
+    func reconnectLast() {
+        guard let id = state.lastConnectedID else { return }
+        transport.send(.reconnect(id))
+    }
+
+    func disconnect() {
+        state.connection = .idle           // set first so the inbound .disconnected is ignored (not a drop)
+        state.discovered = []
+        transport.send(.disconnect)
+    }
+
+    func forgetDevice() {
+        persistLast(nil)
+        state.lastConnectedID = nil
+        disconnect()
+    }
+
+    func clearError() { state.lastError = nil }
+
+    // MARK: Intents — settings
+
+    func setMode(_ mode: Mode) {
+        guard !state.reachDragActive else { return }
+        // Clear per-mode pending synchronously so the read-back isn't dropped by the stale-read guard.
+        // Also cancel any sub-33ms throttle so a stale per-mode value can't land on the new profile.
+        for p in Param.perModeParams {
+            writeScheduler.cancelPending(p)
+            if let t = state.pending[p] { state.inFlightValue[t] = nil; state.pending[p] = nil }
+        }
+        state.settings.mode = mode
+        rawWrite(.mode, Int(mode.rawValue))
+        transport.send(.readPerModeChars)
+        emitHaptic(.selection)
+    }
+
+    func setControl(_ control: Control) {
+        state.control = control
+        rawWrite(.control, Int(control.rawValue))
+        emitHaptic(.selection)
+    }
+
+    /// Commit a tunable on release (immediate, latest-wins).
+    func commit(_ param: Param, _ value: Int) {
+        let v = param == .aim2Led ? snapAim2Led(value) : value.clamped(to: param.clampRange)
+        // Snapshot the link BEFORE mutating: the link is derived as follow == downswing,
+        // and changing downswing would transiently make them differ (reading as unlinked).
+        let mirrorFollow = param == .downswingMs && isFollowLinked(state.settings.mode)
+        let token = mintAndTrack(param, v)
+        state.settings.apply(v, for: param)
+        writeScheduler.commit(param, v, token)
+        // Mirror the downswing value straight into follow. Safe because downswing's UI
+        // range (100...1500) sits inside follow's clamp; revisit if that ever widens.
+        if mirrorFollow { commit(.followMs, v) }
+        // Reach moved the amber marker: re-snap the purple dot so it never sits under it.
+        if param == .reachLeds, state.settings.mode == .full, state.settings.active.aim2Enabled != 0 {
+            let snapped = snapAim2Led(state.settings.active.aim2Led)
+            if snapped != state.settings.active.aim2Led { commit(.aim2Led, snapped) }
+        }
+        touchActiveConfig()   // keep the active config in step with this edit
+    }
+
+    /// Live drag of a tunable (throttled trailing-edge).
+    func drag(_ param: Param, _ value: Int) {
+        let v = param == .aim2Led ? snapAim2Led(value) : value.clamped(to: param.clampRange)
+        let mirrorFollow = param == .downswingMs && isFollowLinked(state.settings.mode)
+        let token = mintAndTrack(param, v)
+        state.settings.apply(v, for: param)
+        writeScheduler.throttle(param, v, token)
+        if mirrorFollow { drag(.followMs, v) }
+        touchActiveConfig()
+    }
+
+    // MARK: Follow-through link (app-side UX policy; no firmware/GATT change)
+
+    /// Whether follow-through tracks downswing for `mode`. Explicit override wins;
+    /// otherwise derived as follow == downswing.
+    func isFollowLinked(_ mode: Mode) -> Bool {
+        if let o = followLinkedOverride[mode] { return o }
+        let p = state.settings.profiles[Int(mode.rawValue)]
+        return p.followMs == p.downswingMs
+    }
+
+    var isFollowLinkedActive: Bool { isFollowLinked(state.settings.mode) }
+
+    /// Snap the purple aiming dot off any occupied LED (impact, amber, red extents),
+    /// searching in the direction of travel first so a stepper hold skips cleanly.
+    func snapAim2Led(_ requested: Int) -> Int {
+        let range = Param.aim2Led.clampRange
+        let v = requested.clamped(to: range)
+        let occupied = VisualizerModel.occupiedLeds(state.settings)
+        if !occupied.contains(v) { return v }
+        let dir = requested >= state.settings.active.aim2Led ? 1 : -1
+        let span = range.upperBound - range.lowerBound
+        for step in 1...span {
+            let ahead = v + dir * step
+            if range.contains(ahead) && !occupied.contains(ahead) { return ahead }
+            let behind = v - dir * step
+            if range.contains(behind) && !occupied.contains(behind) { return behind }
+        }
+        return v
+    }
+
+    /// Toggle the chain for the active mode. Linking snaps follow to downswing (one
+    /// write); unlinking just frees the row to hold its own value.
+    func setFollowLinked(_ linked: Bool) {
+        followLinkedOverride[state.settings.mode] = linked
+        emitHaptic(.selection)
+        if linked { commit(.followMs, state.settings.active.downswingMs) }
+    }
+
+    // MARK: Saved configurations (app-side library; the device holds only the loaded pair)
+
+    private static let globalParams: [Param] = [.brightness, .getReadyMs, .holdMs, .restMs, .railsLit]
+
+    /// First-run only (guarded by the caller): seed Putt + Full swing from the device's
+    /// current state so the user never starts empty. The `hasSeeded` flag means an
+    /// intentionally-emptied library is NOT repopulated on the next reconnect.
+    private func seedConfigurations() {
+        let putt = Configuration(name: "Putt", mode: .putt,
+                                 profile: state.settings.profiles[Int(Mode.putt.rawValue)],
+                                 global: state.settings.global, sortIndex: 0)
+        let full = Configuration(name: "Full swing", mode: .full,
+                                 profile: state.settings.profiles[Int(Mode.full.rawValue)],
+                                 global: state.settings.global, sortIndex: 1)
+        configurations = [putt, full]
+        setActiveID(state.settings.mode == .putt ? putt.id : full.id)
+        defaults.set(true, forKey: Keys.hasSeeded)
+        store.save(configurations)
+    }
+
+    /// New config from firmware defaults for `mode`, activated, returning its id so the
+    /// UI can open the editor to name and tune it.
+    @discardableResult
+    func addConfiguration(mode: Mode) -> UUID {
+        let base = mode == .putt ? "Putt" : "Full swing"
+        let config = Configuration.makeDefault(mode: mode, name: uniqueName(base), sortIndex: nextSortIndex())
+        configurations.append(config)
+        store.save(configurations)
+        activate(config.id)
+        return config.id
+    }
+
+    /// Load a configuration onto the device: mode first, then its per-mode params, then
+    /// the globals. Reuses the raw-write path (device is authoritative on read-back).
+    func activate(_ id: UUID, haptic: Bool = true) {
+        guard let config = configurations.first(where: { $0.id == id }) else { return }
+        for p in Param.perModeParams { writeScheduler.cancelPending(p) }
+        state.pending = [:]; state.inFlightValue = [:]
+
+        state.settings = config.applied(to: state.settings)
+        followLinkedOverride[config.mode] = nil   // derive the follow-link from the config's values
+
+        rawWrite(.mode, Int(config.mode.rawValue))
+        for p in Param.perModeParams { rawWrite(p, config.profile.value(for: p) ?? 0) }
+        for p in Self.globalParams { rawWrite(p, config.global.value(for: p) ?? 0) }
+
+        setActiveID(id)
+        state.lastConfirmed = [:]
+        transport.send(.readActiveState)
+        if haptic { emitHaptic(.selection) }
+    }
+
+    func renameConfiguration(_ id: UUID, to name: String) {
+        guard let i = configurations.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        configurations[i].name = trimmed
+        store.save(configurations)
+    }
+
+    @discardableResult
+    func duplicateConfiguration(_ id: UUID) -> UUID? {
+        guard let src = configurations.first(where: { $0.id == id }) else { return nil }
+        var copy = src
+        copy.id = UUID()
+        copy.name = uniqueName(src.name)
+        copy.sortIndex = nextSortIndex()
+        configurations.append(copy)
+        store.save(configurations)
+        return copy.id
+    }
+
+    func deleteConfiguration(_ id: UUID) {
+        let wasActive = activeConfigID == id
+        configurations.removeAll { $0.id == id }
+        reindex()
+        store.save(configurations)
+        // If we deleted the loaded config, load the replacement so the strip matches the
+        // list (or clear the active state when nothing is left).
+        if wasActive {
+            if let next = configurations.first { activate(next.id) } else { setActiveID(nil) }
+        }
+    }
+
+    /// SwiftUI `onMove`: reorder the list and renumber the sort indices. Implemented by
+    /// hand so the controller stays Foundation-only (no SwiftUI import).
+    func moveConfigurations(fromOffsets: IndexSet, toOffset: Int) {
+        let moving = fromOffsets.sorted().map { configurations[$0] }
+        for idx in fromOffsets.sorted(by: >) { configurations.remove(at: idx) }
+        let insertAt = toOffset - fromOffsets.filter { $0 < toOffset }.count
+        configurations.insert(contentsOf: moving, at: insertAt)
+        reindex()
+        store.save(configurations)
+    }
+
+    /// Keep the active config in step with live edits, debounce-saved.
+    private func touchActiveConfig() {
+        guard let id = activeConfigID, let i = configurations.firstIndex(where: { $0.id == id }),
+              configurations[i].mode == state.settings.mode else { return }
+        configurations[i].profile = state.settings.active
+        configurations[i].global = state.settings.global
+        scheduleConfigSave()
+    }
+
+    private func scheduleConfigSave() {
+        configSaveTask?.cancel()
+        configSaveTask = Task { [weak self] in
+            guard let self else { return }
+            do { try await self.scheduler.sleep(1.0) } catch { return }
+            if Task.isCancelled { return }
+            self.store.save(self.configurations)
+        }
+    }
+
+    private func setActiveID(_ id: UUID?) {
+        activeConfigID = id
+        if let id { defaults.set(id.uuidString, forKey: Keys.activeConfigID) }
+        else { defaults.removeObject(forKey: Keys.activeConfigID) }
+    }
+
+    private func nextSortIndex() -> Int { (configurations.map(\.sortIndex).max() ?? -1) + 1 }
+    private func reindex() { for i in configurations.indices { configurations[i].sortIndex = i } }
+
+    private func uniqueName(_ requested: String) -> String {
+        // Peel any existing " N" counter off the request so duplicating "Putt 2" yields
+        // "Putt 3", not "Putt 2 2".
+        let (base, counter) = splitCounter(requested)
+        let names = Set(configurations.map(\.name))
+        if counter == nil, !names.contains(base) { return base }
+        var n = max(counter ?? 2, 2)
+        while names.contains("\(base) \(n)") { n += 1 }
+        return "\(base) \(n)"
+    }
+
+    /// Split a trailing " N" counter from a name: "Putt 2" -> ("Putt", 2), "Putt" -> ("Putt", nil).
+    private func splitCounter(_ name: String) -> (String, Int?) {
+        guard let r = name.range(of: #" \d+$"#, options: .regularExpression),
+              let n = Int(name[r].dropFirst()) else { return (name, nil) }
+        return (String(name[..<r.lowerBound]), n)
+    }
+
+    /// Resets the four globals and the ACTIVE mode's profile to firmware defaults.
+    ///
+    /// We deliberately do NOT reset the inactive profile here: doing so would require
+    /// rapid `mode` switches in one burst, and the transport's 1-deep per-char write
+    /// slot coalesces same-characteristic writes — the intermediate `mode` value would
+    /// be dropped and the other profile's defaults would land on the wrong mode. Each
+    /// write below targets a distinct characteristic exactly once, so it's race-free.
+    /// To reset the other profile, switch to it and reset again.
+    func resetToDefaults() {
+        for p in Param.perModeParams { writeScheduler.cancelPending(p) }
+        state.pending = [:]; state.inFlightValue = [:]
+        let activeDefault = Profile.default(for: state.settings.mode)
+        let globalsDefault = GlobalSettings.default
+
+        for p in [Param.brightness, .getReadyMs, .holdMs, .restMs, .railsLit] {
+            rawWrite(p, globalsDefault.value(for: p) ?? 0)
+        }
+        for p in Param.perModeParams {
+            rawWrite(p, activeDefault.value(for: p) ?? 0)
+        }
+
+        state.settings.global = globalsDefault
+        state.settings.active = activeDefault
+        followLinkedOverride[state.settings.mode] = nil   // defaults have follow == downswing → derives linked
+        state.lastConfirmed = [:]
+        transport.send(.readActiveState)
+    }
+
+    // MARK: Intents — reach preview (hero strip drag)
+
+    static func restoreTarget(_ prior: Control) -> Control {
+        prior == .preview ? .preview : .loop   // never single / idle
+    }
+
+    func beginReachPreview() {
+        guard case .connected = state.connection else { return }
+        priorControl = state.control
+        state.previewActive = true
+        state.reachDragActive = true
+        state.control = .preview
+        rawWrite(.control, Int(Control.preview.rawValue))
+    }
+
+    func updateReach(_ leds: Int) {
+        guard state.reachDragActive else { return }
+        let v = leds.clamped(to: Param.reachLeds.clampRange)
+        lastReachDrag = v
+        let token = mintAndTrack(.reachLeds, v)
+        state.settings.active.reachLeds = v
+        writeScheduler.throttle(.reachLeds, v, token)
+    }
+
+    func endReachPreview() {
+        guard state.reachDragActive else { return }
+        if let v = lastReachDrag { commit(.reachLeds, v) }   // flush final reach, then restore
+        lastReachDrag = nil
+        state.previewActive = false
+        state.reachDragActive = false
+        let target = Self.restoreTarget(priorControl)
+        state.control = target
+        rawWrite(.control, Int(target.rawValue))
+    }
+
+    /// Gesture-cancel / scene-background / disconnect: drop preview without a restore write.
+    func forceClearPreview() {
+        guard state.previewActive || state.reachDragActive else { return }
+        writeScheduler.cancelPending(.reachLeds)
+        lastReachDrag = nil
+        state.previewActive = false
+        state.reachDragActive = false
+    }
+
+    // MARK: Helpers
+
+    private func mint() -> WriteToken {
+        tokenCounter += 1
+        return WriteToken(raw: tokenCounter)
+    }
+
+    private func mintAndTrack(_ param: Param, _ value: Int) -> WriteToken {
+        let token = mint()
+        if let old = state.pending[param] { state.inFlightValue[old] = nil }  // drop coalesced-away token
+        state.pending[param] = token
+        state.inFlightValue[token] = value
+        return token
+    }
+
+    /// A write with no local reconciliation tracking (device is authoritative on read-back).
+    private func rawWrite(_ param: Param, _ value: Int) {
+        transport.send(.write(param, value: value, token: mint()))
+    }
+
+    private func persistLast(_ id: PeripheralID?) {
+        if let id { defaults.set(id.raw.uuidString, forKey: Keys.lastPeripheralID) }
+        else { defaults.removeObject(forKey: Keys.lastPeripheralID) }
+    }
+
+    private func emitHaptic(_ kind: HapticKind) {
+        #if canImport(UIKit)
+        switch kind {
+        case .selection: UISelectionFeedbackGenerator().selectionChanged()
+        case .success:   UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case .warning:   UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        }
+        #endif
+    }
+}

@@ -1,0 +1,61 @@
+//
+//  TempoSettings.swift
+//  OSSTempo
+//
+//  The full device state mirror: selected mode + globals + both per-mode profiles.
+//  The app keeps an optimistic copy; the device NVS remains the source of truth.
+//
+
+import Foundation
+
+nonisolated struct TempoSettings: Equatable, Sendable {
+    var mode: Mode
+    var global: GlobalSettings
+    var profiles: [Profile]   // index by Mode.rawValue: [putt, full]
+
+    init(mode: Mode = .putt,
+         global: GlobalSettings = .default,
+         profiles: [Profile] = [.puttDefault, .fullDefault]) {
+        self.mode = mode
+        self.global = global
+        self.profiles = profiles
+    }
+
+    /// Firmware-default starting point (matches a freshly-flashed device).
+    static let `default` = TempoSettings()
+
+    var active: Profile {
+        get { profiles[Int(mode.rawValue)] }
+        set { profiles[Int(mode.rawValue)] = newValue }
+    }
+
+    var tempoRatio: Double {
+        Double(active.backswingMs) / Double(max(active.downswingMs, 1))
+    }
+
+    /// Tempo stroke length (backswing + downswing), the "absolute beat".
+    var strokeMs: Int { active.backswingMs + active.downswingMs }
+
+    var reachCm: Double { Double(active.reachLeds) * StrokeKinematics.cmPerLed }
+
+    /// Read any param's current value from the appropriate scope.
+    func value(for param: Param, control: Control) -> Int? {
+        switch param.scope {
+        case .perMode: return active.value(for: param)
+        case .runtime: return Int(control.rawValue)
+        case .global:
+            if param == .mode { return Int(mode.rawValue) }
+            return global.value(for: param)
+        }
+    }
+
+    /// Apply a decoded device value into the right slot. `param == .control`/`.mode`
+    /// are handled by the reducer/controller (they change enums), so ignored here.
+    mutating func apply(_ value: Int, for param: Param) {
+        switch param.scope {
+        case .perMode: active.setValue(value, for: param)
+        case .global where param != .mode: global.setValue(value, for: param)
+        default: break
+        }
+    }
+}

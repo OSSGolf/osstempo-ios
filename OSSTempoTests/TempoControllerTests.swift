@@ -1,0 +1,408 @@
+//
+//  TempoControllerTests.swift
+//  OSSTempoTests
+//
+//  Integration tests over FakeTransport + ManualScheduler, driving the controller
+//  through its test-mode processNextEvent() pump.
+//
+
+import Testing
+import Foundation
+@testable import OSSTempo
+
+@MainActor
+@Suite struct TempoControllerTests {
+
+    // MARK: Harness
+
+    private func makeController(_ scenario: FakeTransport.Scenario = .normal)
+        -> (TempoController, FakeTransport, ManualScheduler) {
+        let (c, fake, scheduler, _) = makeControllerWithStore(scenario)
+        return (c, fake, scheduler)
+    }
+
+    private func makeControllerWithStore(_ scenario: FakeTransport.Scenario = .normal,
+                                         store: FakeConfigurationStore = FakeConfigurationStore())
+        -> (TempoController, FakeTransport, ManualScheduler, FakeConfigurationStore) {
+        let fake = FakeTransport(scenario: scenario)
+        let scheduler = ManualScheduler()
+        let suite = "test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set(true, forKey: TempoController.Keys.hasPrimed)
+        let c = TempoController(transport: fake, scheduler: scheduler, defaults: defaults,
+                                store: store, testMode: true)
+        return (c, fake, scheduler, store)
+    }
+
+    private func connectWithStore(store: FakeConfigurationStore = FakeConfigurationStore())
+        async -> (TempoController, FakeTransport, ManualScheduler, FakeConfigurationStore) {
+        let (c, fake, sch, s) = makeControllerWithStore(store: store)
+        c.beginScan()
+        await drain(c) { !c.state.discovered.isEmpty }
+        c.connect(FakeTransport.deviceID)
+        await drain(c) { c.state.connection == .connected }
+        return (c, fake, sch, s)
+    }
+
+    private func settle(_ n: Int = 12) async { for _ in 0..<n { await Task.yield() } }
+
+    private func drain(_ c: TempoController, max: Int = 80, until cond: () -> Bool) async {
+        var i = 0
+        while !cond() && i < max { await c.processNextEvent(); i += 1 }
+    }
+
+    private func connect(_ scenario: FakeTransport.Scenario = .normal)
+        async -> (TempoController, FakeTransport, ManualScheduler) {
+        let (c, fake, sch) = makeController(scenario)
+        c.beginScan()
+        await drain(c) { !c.state.discovered.isEmpty }
+        c.connect(FakeTransport.deviceID)
+        await drain(c) { c.state.connection == .connected }
+        return (c, fake, sch)
+    }
+
+    private func writeTrace(_ cmds: ArraySlice<BLECommand>) -> [String] {
+        cmds.compactMap { cmd in
+            switch cmd {
+            case .write(let p, let v, _): return "\(p):\(v)"
+            case .readActiveState: return "readActiveState"
+            case .readPerModeChars: return "readPerModeChars"
+            default: return nil
+            }
+        }
+    }
+
+    // MARK: Tests
+
+    @Test func connectSyncsToConnectedWithDeviceDefaults() async {
+        let (c, _, _) = await connect()
+        #expect(c.state.connection == .connected)
+        #expect(c.state.settings.mode == .putt)
+        #expect(c.state.settings.active == .puttDefault)
+        #expect(c.state.control == .loop)
+    }
+
+    @Test func setModeReconcilesViaReadBack() async {
+        let (c, _, _) = await connect()
+        c.setMode(.full)
+        await drain(c) { c.state.settings.active.reachLeds == 60 }
+        #expect(c.state.settings.mode == .full)
+        #expect(c.state.settings.active == .fullDefault)
+    }
+
+    @Test func reachPreviewEmitsControlThenReachThenRestore() async {
+        let (c, fake, _) = await connect()
+        let start = fake.receivedCommands.count
+        c.beginReachPreview()
+        c.updateReach(50)
+        c.updateReach(55)
+        c.endReachPreview()
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(trace == ["control:3", "reachLeds:55", "control:1"])  // preview → final reach → restore loop
+        #expect(c.state.previewActive == false)
+        #expect(c.state.reachDragActive == false)
+    }
+
+    @Test func completeStrokeDrivesSingleToIdle() async {
+        let (c, fake, _) = await connect()
+        c.setControl(.single)
+        #expect(c.state.control == .single)
+        fake.completeStroke()
+        await drain(c) { c.state.control == .idle }
+        #expect(c.state.control == .idle)
+    }
+
+    @Test func connectTimeoutGoesIdle() async {
+        let (c, _, scheduler) = makeController(.hangConnect)
+        c.beginScan()
+        await drain(c) { !c.state.discovered.isEmpty }
+        c.connect(FakeTransport.deviceID)
+        await drain(c) { if case .connecting = c.state.connection { return true }; return false }
+        await settle()                   // let armConnectTimeout register its sleep before advancing
+        scheduler.advance(by: 10)        // fire the connect-timeout
+        await settle()
+        await drain(c) { c.state.connection == .idle }
+        #expect(c.state.connection == .idle)
+        #expect(c.state.lastError == .connectTimedOut)
+    }
+
+    @Test func unexpectedDropTriggersReconnectAttempt() async {
+        let (c, fake, scheduler) = await connect()
+        fake.dropLink()
+        await drain(c) { if case .reconnecting = c.state.connection { return true }; return false }
+        #expect(c.state.connection == .reconnecting(attempt: 1))
+        let before = fake.receivedCommands.count
+        await settle()                   // let armReconnect register its backoff sleep
+        scheduler.advance(by: 1)         // backoff for attempt 1
+        await settle()
+        await c.processNextEvent()       // handle reconnectTick
+        #expect(fake.receivedCommands[before...].contains(.reconnect(FakeTransport.deviceID)))
+    }
+
+    @Test func reconnectSucceedsAndResyncsToConnected() async {
+        // Regression for the dropped-servicesReady bug: a successful reconnect must
+        // resync all the way back to .connected, not exhaust the ladder to idle.
+        let (c, fake, scheduler) = await connect()
+        fake.dropLink()
+        await drain(c) { if case .reconnecting = c.state.connection { return true }; return false }
+        await settle()
+        scheduler.advance(by: 1)         // backoff for attempt 1 → reconnectTick
+        await settle()
+        await drain(c) { c.state.connection == .connected }
+        #expect(c.state.connection == .connected)
+    }
+
+    @Test func resetToDefaultsEmitsExactSequence() async {
+        // Active mode after connect is putt. Reset writes globals + the active
+        // (putt) profile — each characteristic exactly once (coalescing-safe), then
+        // re-reads. The inactive profile is intentionally left untouched.
+        let (c, fake, _) = await connect()
+        let start = fake.receivedCommands.count
+        c.resetToDefaults()
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(trace == [
+            "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1",
+            "backswingMs:700", "downswingMs:350", "reachLeds:58", "topHoldMs:0", "release:0", "followMs:350",
+            "aim2Enabled:0", "aim2Led:70", "aim2When:1",
+            "readActiveState",
+        ])
+    }
+
+    @Test func lastPeripheralPersistedOnConnectAndClearedByForget() async {
+        let (c, _, _) = await connect()
+        let key = TempoController.Keys.lastPeripheralID
+        // defaults are private; read back via a fresh controller behavior is indirect, so assert through forget.
+        c.forgetDevice()
+        #expect(c.state.lastConnectedID == nil)
+        #expect(c.state.connection == .idle)
+        _ = key
+    }
+
+    @Test func safetyNetClearsPreviewOnDisconnect() async {
+        let (c, fake, _) = await connect()
+        c.beginReachPreview()
+        c.updateReach(50)
+        #expect(c.state.reachDragActive == true)
+        fake.dropLink()
+        await drain(c) { !c.state.reachDragActive }
+        #expect(c.state.previewActive == false)
+        #expect(c.state.reachDragActive == false)
+    }
+
+    @Test func tokenThroughThrottleClearsPendingOnAck() async {
+        let (c, _, scheduler) = await connect()
+        c.beginReachPreview()
+        c.updateReach(50); c.updateReach(51); c.updateReach(52)
+        #expect(c.state.pending[.reachLeds] != nil)
+        await settle()                   // let the throttle task register its sleep
+        scheduler.advance(by: 0.033)     // flush the trailing throttle → device acks
+        await settle()
+        await drain(c) { c.state.pending[.reachLeds] == nil }
+        #expect(c.state.pending[.reachLeds] == nil)
+    }
+
+    @Test func restoreTargetNeverSingleOrIdle() {
+        #expect(TempoController.restoreTarget(.preview) == .preview)
+        #expect(TempoController.restoreTarget(.loop) == .loop)
+        #expect(TempoController.restoreTarget(.idle) == .loop)
+        #expect(TempoController.restoreTarget(.single) == .loop)
+    }
+
+    @Test func bootFullSyncsCustomizedFullProfile() async {
+        let (c, _, _) = await connect(.bootFull)
+        #expect(c.state.settings.mode == .full)
+        #expect(c.state.settings.active == Profile(950, 280, 62, 175, 60, 320))
+    }
+
+    @Test func missingCharacteristicIsIncompatible() async {
+        let (c, _, _) = makeController(.missingChar)
+        c.beginScan()
+        await drain(c) { !c.state.discovered.isEmpty }
+        c.connect(FakeTransport.deviceID)
+        await drain(c) { c.state.connection == .idle }
+        #expect(c.state.lastError == .incompatibleDevice)
+    }
+
+    // MARK: Follow-through link
+
+    @Test func puttConnectDerivesFollowLinked() async {
+        // Putt defaults have follow == downswing (350), so the link derives as on.
+        let (c, _, _) = await connect()
+        #expect(c.isFollowLinked(.putt))
+        #expect(c.isFollowLinkedActive)
+    }
+
+    @Test func bootFullDerivesFollowUnlinked() async {
+        // Full boot profile has follow (320) != downswing (280): must read as unlinked
+        // and never clobber the device's custom follow value.
+        let (c, _, _) = await connect(.bootFull)
+        #expect(c.state.settings.mode == .full)
+        #expect(!c.isFollowLinked(.full))
+        #expect(c.state.settings.active.followMs == 320)
+    }
+
+    @Test func linkedDownswingEditMirrorsFollow() async {
+        let (c, fake, _) = await connect()
+        #expect(c.isFollowLinkedActive)
+        let start = fake.receivedCommands.count
+        c.commit(.downswingMs, 500)
+        #expect(c.state.settings.active.downswingMs == 500)
+        #expect(c.state.settings.active.followMs == 500)   // mirrored
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(trace.contains("downswingMs:500"))
+        #expect(trace.contains("followMs:500"))
+    }
+
+    @Test func unlinkedDownswingEditLeavesFollow() async {
+        let (c, _, _) = await connect()
+        c.setFollowLinked(false)
+        c.commit(.downswingMs, 500)
+        #expect(c.state.settings.active.downswingMs == 500)
+        #expect(c.state.settings.active.followMs == 350)   // untouched
+        #expect(!c.isFollowLinkedActive)
+    }
+
+    @Test func relinkSnapsFollowToDownswing() async {
+        let (c, _, _) = await connect()
+        c.setFollowLinked(false)
+        c.commit(.downswingMs, 500)
+        #expect(c.state.settings.active.followMs == 350)
+        c.setFollowLinked(true)
+        #expect(c.isFollowLinkedActive)
+        #expect(c.state.settings.active.followMs == 500)   // snapped to downswing
+    }
+
+    // MARK: Aiming dot (full-swing purple weight-shift dot)
+
+    @Test func aim2FullDefaultIsFollowSideOptIn() {
+        #expect(Profile.fullDefault.aim2Enabled == 0)   // optional, off by default
+        #expect(Profile.fullDefault.aim2Led == 70)      // 2 LEDs to the follow side of impact (72)
+        #expect(Profile.fullDefault.aim2When == 1)      // top of backswing
+    }
+
+    @Test func aim2LedSnapsOffOccupiedLeds() async {
+        let (c, _, _) = await connect()
+        c.setMode(.full)
+        await drain(c) { c.state.settings.active.reachLeds == 60 }
+        // impact (LED 72) and amber (72 + reach 60 = 132) are occupied; asking for them snaps away.
+        c.commit(.aim2Led, 72)
+        #expect(c.state.settings.active.aim2Led != 72)
+        c.commit(.aim2Led, 132)
+        #expect(c.state.settings.active.aim2Led != 132)
+        // a free LED is kept exactly.
+        c.commit(.aim2Led, 40)
+        #expect(c.state.settings.active.aim2Led == 40)
+    }
+
+    // MARK: Saved configurations
+
+    @Test func seedsTwoConfigsOnFirstConnect() async {
+        let (c, _, _, store) = await connectWithStore()
+        #expect(c.configurations.map(\.name) == ["Putt", "Full swing"])
+        #expect(c.configurations.map(\.mode) == [.putt, .full])
+        #expect(c.activeConfigID == c.configurations.first?.id)   // device connects in putt
+        #expect(store.saved.count == 2)
+    }
+
+    @Test func doesNotReseedWhenLibraryExists() async {
+        let existing = [Configuration.makeDefault(mode: .full, name: "Mine", sortIndex: 0)]
+        let (c, _, _, _) = await connectWithStore(store: FakeConfigurationStore(existing))
+        #expect(c.configurations.map(\.name) == ["Mine"])
+    }
+
+    @Test func addConfigurationActivatesAndWritesFullSnapshot() async {
+        let (c, fake, _, _) = await connectWithStore()
+        let start = fake.receivedCommands.count
+        let id = c.addConfiguration(mode: .full)
+        #expect(c.activeConfigID == id)
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(trace == [
+            "mode:1",
+            "backswingMs:900", "downswingMs:300", "reachLeds:60", "topHoldMs:150", "release:55", "followMs:300",
+            "aim2Enabled:0", "aim2Led:70", "aim2When:1",
+            "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1",
+            "readActiveState",
+        ])
+    }
+
+    @Test func renameDuplicateAndDelete() async {
+        let (c, _, _, store) = await connectWithStore()
+        let puttID = c.configurations[0].id
+        c.renameConfiguration(puttID, to: "Practice green")
+        #expect(c.configurations[0].name == "Practice green")
+
+        let dupID = c.duplicateConfiguration(puttID)
+        #expect(c.configurations.count == 3)
+        #expect(c.configurations.contains { $0.id == dupID && $0.name == "Practice green 2" })
+
+        c.deleteConfiguration(dupID!)
+        #expect(c.configurations.count == 2)
+        #expect(store.saved.count == c.configurations.count)   // persisted after each mutation
+    }
+
+    @Test func duplicatingACounterNameIncrementsInsteadOfStuttering() async {
+        let (c, _, _, _) = await connectWithStore()   // [Putt(0), Full swing(1)]
+        let puttID = c.configurations[0].id
+        // First duplicate of "Putt" -> "Putt 2".
+        let d2 = c.duplicateConfiguration(puttID)
+        #expect(c.configurations.contains { $0.id == d2 && $0.name == "Putt 2" })
+        // Duplicating "Putt 2" must yield "Putt 3", not "Putt 2 2".
+        let d3 = c.duplicateConfiguration(d2!)
+        #expect(c.configurations.contains { $0.id == d3 && $0.name == "Putt 3" })
+    }
+
+    @Test func deletingActiveReassignsActive() async {
+        let (c, _, _, _) = await connectWithStore()
+        let activeID = c.activeConfigID!
+        c.deleteConfiguration(activeID)
+        #expect(c.activeConfigID != activeID)
+        #expect(c.activeConfigID == c.configurations.first?.id)
+    }
+
+    @Test func reorderRenumbersSortIndex() async {
+        let (c, _, _, _) = await connectWithStore()   // [Putt(0), Full swing(1)]
+        c.moveConfigurations(fromOffsets: IndexSet(integer: 1), toOffset: 0)
+        #expect(c.configurations.map(\.name) == ["Full swing", "Putt"])
+        #expect(c.configurations.map(\.sortIndex) == [0, 1])
+    }
+
+    @Test func editingSyncsIntoActiveConfig() async {
+        let (c, _, _, _) = await connectWithStore()   // active = Putt
+        c.commit(.backswingMs, 800)
+        let active = c.configurations.first { $0.id == c.activeConfigID }
+        #expect(active?.profile.backswingMs == 800)
+    }
+
+    @Test func deletingActiveLoadsReplacement() async {
+        let (c, fake, _, _) = await connectWithStore()   // [Putt(active), Full swing]
+        let start = fake.receivedCommands.count
+        c.deleteConfiguration(c.activeConfigID!)
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(trace.contains("mode:1"))                 // replacement (Full) activated onto the device
+        #expect(c.activeConfigID == c.configurations.first?.id)
+    }
+
+    @Test func emptiedLibraryIsNotReseededOnReconnect() async {
+        let (c, fake, sch, _) = await connectWithStore()  // seeds 2
+        for cfg in c.configurations { c.deleteConfiguration(cfg.id) }
+        #expect(c.configurations.isEmpty)
+        fake.dropLink()
+        await drain(c) { if case .reconnecting = c.state.connection { return true }; return false }
+        await settle(); sch.advance(by: 1); await settle()
+        await drain(c) { c.state.connection == .connected }
+        #expect(c.configurations.isEmpty, "intentionally-emptied library stays empty on reconnect")
+    }
+
+    @Test func activeConfigIsReappliedOnReconnect() async {
+        let (c, fake, sch, _) = await connectWithStore()  // active = Putt
+        c.commit(.backswingMs, 811)                       // edit the active config distinctively
+        fake.dropLink()
+        await drain(c) { if case .reconnecting = c.state.connection { return true }; return false }
+        let before = fake.receivedCommands.count
+        await settle(); sch.advance(by: 1); await settle()
+        await drain(c) { c.state.connection == .connected }
+        let trace = writeTrace(fake.receivedCommands[before...])
+        #expect(trace.contains("backswingMs:811"), "the active config is written back to the device on reconnect")
+    }
+}

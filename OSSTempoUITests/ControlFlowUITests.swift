@@ -1,0 +1,76 @@
+//
+//  ControlFlowUITests.swift
+//  OSSTempoUITests
+//
+//  Configurations list + editor interactions over the mock transport.
+//
+
+import XCTest
+
+final class ControlFlowUITests: XCTestCase {
+
+    override func setUp() { continueAfterFailure = false }
+
+    private let deviceRowID = "device-row-F1DE0000-0000-4000-8000-000000000001"
+
+    /// Launches, scans, and connects, landing on the configurations list (the now-
+    /// practicing bar appears once a seeded config is active).
+    private func connectedApp(_ extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitestMockBLE"] + extra
+        app.launch()
+        app.buttons["find-trainer-button"].tap()
+        let row = app.buttons[deviceRowID]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(app.buttons["now-practicing-bar"].waitForExistence(timeout: 5),
+                      "lands on the configurations list with an active config")
+        return app
+    }
+
+    /// Opens the active config's editor via the now-practicing bar.
+    private func openActiveEditor(_ app: XCUIApplication) {
+        app.buttons["now-practicing-bar"].tap()
+        XCTAssertTrue(app.buttons["transport-run"].waitForExistence(timeout: 5), "editor opened")
+    }
+
+    func testFullConfigShowsTopHoldPuttDoesNot() {
+        let app = connectedApp()
+        // Seeded active config is Putt: its editor has no top-hold control.
+        openActiveEditor(app)
+        XCTAssertFalse(app.textFields["slider-readout-topHoldMs"].exists)
+        app.buttons["editor-done"].tap()
+        // Create a full-swing config; it activates and opens the editor with top-hold.
+        app.buttons["add-config"].tap()
+        app.buttons["new-full-config"].tap()
+        XCTAssertTrue(app.textFields["slider-readout-topHoldMs"].waitForExistence(timeout: 5),
+                      "top-hold appears in a full-swing config")
+    }
+
+    func testRailsToggleInEditor() {
+        let app = connectedApp()
+        openActiveEditor(app)
+        XCTAssertTrue(app.switches["rails-toggle"].waitForExistence(timeout: 3))
+    }
+
+    func testTransportSetPointShowsPreview() {
+        let app = connectedApp()
+        openActiveEditor(app)
+        app.buttons["transport-once"].tap()
+        let setPoint = app.buttons["transport-setpoint"]
+        XCTAssertTrue(setPoint.exists)
+        setPoint.tap()
+        // Set point engages preview → the aiming indicator appears.
+        XCTAssertTrue(app.staticTexts["preview-indicator"].waitForExistence(timeout: 3))
+    }
+
+    func testAddFullConfigThenReturnToList() {
+        let app = connectedApp()
+        app.buttons["add-config"].tap()
+        app.buttons["new-full-config"].tap()
+        XCTAssertTrue(app.buttons["editor-done"].waitForExistence(timeout: 5))
+        app.buttons["editor-done"].tap()
+        // Back on the list; the bar still shows an active config.
+        XCTAssertTrue(app.buttons["now-practicing-bar"].waitForExistence(timeout: 3))
+    }
+}

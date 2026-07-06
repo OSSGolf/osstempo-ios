@@ -1,0 +1,582 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXContainerItemProxy section */
+		DD08C47D2FF1CC3100DFC326 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = DD08C4652FF1CC3000DFC326 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DD08C46C2FF1CC3000DFC326;
+			remoteInfo = OSSTempo;
+		};
+		DD08C4872FF1CC3100DFC326 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = DD08C4652FF1CC3000DFC326 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DD08C46C2FF1CC3000DFC326;
+			remoteInfo = OSSTempo;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		DD08C46D2FF1CC3000DFC326 /* OSSTempo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OSSTempo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DD08C47C2FF1CC3100DFC326 /* OSSTempoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OSSTempoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		DD08C4862FF1CC3100DFC326 /* OSSTempoUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OSSTempoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		DDEEEE000000000000000001 /* Exceptions for "OSSTempo" folder in "OSSTempo" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = DD08C46C2FF1CC3000DFC326 /* OSSTempo */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		DD08C46F2FF1CC3000DFC326 /* OSSTempo */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				DDEEEE000000000000000001 /* Exceptions for "OSSTempo" folder in "OSSTempo" target */,
+			);
+			path = OSSTempo;
+			sourceTree = "<group>";
+		};
+		DD08C47F2FF1CC3100DFC326 /* OSSTempoTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = OSSTempoTests;
+			sourceTree = "<group>";
+		};
+		DD08C4892FF1CC3100DFC326 /* OSSTempoUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = OSSTempoUITests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		DD08C46A2FF1CC3000DFC326 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD08C4792FF1CC3100DFC326 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD08C4832FF1CC3100DFC326 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		DD08C4642FF1CC3000DFC326 = {
+			isa = PBXGroup;
+			children = (
+				DD08C46F2FF1CC3000DFC326 /* OSSTempo */,
+				DD08C47F2FF1CC3100DFC326 /* OSSTempoTests */,
+				DD08C4892FF1CC3100DFC326 /* OSSTempoUITests */,
+				DD08C46E2FF1CC3000DFC326 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		DD08C46E2FF1CC3000DFC326 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				DD08C46D2FF1CC3000DFC326 /* OSSTempo.app */,
+				DD08C47C2FF1CC3100DFC326 /* OSSTempoTests.xctest */,
+				DD08C4862FF1CC3100DFC326 /* OSSTempoUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		DD08C46C2FF1CC3000DFC326 /* OSSTempo */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DD08C4902FF1CC3100DFC326 /* Build configuration list for PBXNativeTarget "OSSTempo" */;
+			buildPhases = (
+				DD08C4692FF1CC3000DFC326 /* Sources */,
+				DD08C46A2FF1CC3000DFC326 /* Frameworks */,
+				DD08C46B2FF1CC3000DFC326 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				DD08C46F2FF1CC3000DFC326 /* OSSTempo */,
+			);
+			name = OSSTempo;
+			packageProductDependencies = (
+			);
+			productName = OSSTempo;
+			productReference = DD08C46D2FF1CC3000DFC326 /* OSSTempo.app */;
+			productType = "com.apple.product-type.application";
+		};
+		DD08C47B2FF1CC3100DFC326 /* OSSTempoTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DD08C4932FF1CC3100DFC326 /* Build configuration list for PBXNativeTarget "OSSTempoTests" */;
+			buildPhases = (
+				DD08C4782FF1CC3100DFC326 /* Sources */,
+				DD08C4792FF1CC3100DFC326 /* Frameworks */,
+				DD08C47A2FF1CC3100DFC326 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				DD08C47E2FF1CC3100DFC326 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				DD08C47F2FF1CC3100DFC326 /* OSSTempoTests */,
+			);
+			name = OSSTempoTests;
+			packageProductDependencies = (
+			);
+			productName = OSSTempoTests;
+			productReference = DD08C47C2FF1CC3100DFC326 /* OSSTempoTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		DD08C4852FF1CC3100DFC326 /* OSSTempoUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DD08C4962FF1CC3100DFC326 /* Build configuration list for PBXNativeTarget "OSSTempoUITests" */;
+			buildPhases = (
+				DD08C4822FF1CC3100DFC326 /* Sources */,
+				DD08C4832FF1CC3100DFC326 /* Frameworks */,
+				DD08C4842FF1CC3100DFC326 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				DD08C4882FF1CC3100DFC326 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				DD08C4892FF1CC3100DFC326 /* OSSTempoUITests */,
+			);
+			name = OSSTempoUITests;
+			packageProductDependencies = (
+			);
+			productName = OSSTempoUITests;
+			productReference = DD08C4862FF1CC3100DFC326 /* OSSTempoUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		DD08C4652FF1CC3000DFC326 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2650;
+				LastUpgradeCheck = 2650;
+				TargetAttributes = {
+					DD08C46C2FF1CC3000DFC326 = {
+						CreatedOnToolsVersion = 26.5;
+					};
+					DD08C47B2FF1CC3100DFC326 = {
+						CreatedOnToolsVersion = 26.5;
+						TestTargetID = DD08C46C2FF1CC3000DFC326;
+					};
+					DD08C4852FF1CC3100DFC326 = {
+						CreatedOnToolsVersion = 26.5;
+						TestTargetID = DD08C46C2FF1CC3000DFC326;
+					};
+				};
+			};
+			buildConfigurationList = DD08C4682FF1CC3000DFC326 /* Build configuration list for PBXProject "OSSTempo" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = DD08C4642FF1CC3000DFC326;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = DD08C46E2FF1CC3000DFC326 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				DD08C46C2FF1CC3000DFC326 /* OSSTempo */,
+				DD08C47B2FF1CC3100DFC326 /* OSSTempoTests */,
+				DD08C4852FF1CC3100DFC326 /* OSSTempoUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		DD08C46B2FF1CC3000DFC326 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD08C47A2FF1CC3100DFC326 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD08C4842FF1CC3100DFC326 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		DD08C4692FF1CC3000DFC326 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD08C4782FF1CC3100DFC326 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD08C4822FF1CC3100DFC326 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		DD08C47E2FF1CC3100DFC326 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DD08C46C2FF1CC3000DFC326 /* OSSTempo */;
+			targetProxy = DD08C47D2FF1CC3100DFC326 /* PBXContainerItemProxy */;
+		};
+		DD08C4882FF1CC3100DFC326 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DD08C46C2FF1CC3000DFC326 /* OSSTempo */;
+			targetProxy = DD08C4872FF1CC3100DFC326 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		DD08C48E2FF1CC3100DFC326 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		DD08C48F2FF1CC3100DFC326 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		DD08C4912FF1CC3100DFC326 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 2J4MN9LMZ8;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = OSSTempo/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ossgolf.OSSTempo;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		DD08C4922FF1CC3100DFC326 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 2J4MN9LMZ8;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = OSSTempo/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ossgolf.OSSTempo;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		DD08C4942FF1CC3100DFC326 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ossgolf.OSSTempoTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/OSSTempo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/OSSTempo";
+			};
+			name = Debug;
+		};
+		DD08C4952FF1CC3100DFC326 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ossgolf.OSSTempoTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/OSSTempo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/OSSTempo";
+			};
+			name = Release;
+		};
+		DD08C4972FF1CC3100DFC326 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ossgolf.OSSTempoUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = OSSTempo;
+			};
+			name = Debug;
+		};
+		DD08C4982FF1CC3100DFC326 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ossgolf.OSSTempoUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = OSSTempo;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		DD08C4682FF1CC3000DFC326 /* Build configuration list for PBXProject "OSSTempo" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DD08C48E2FF1CC3100DFC326 /* Debug */,
+				DD08C48F2FF1CC3100DFC326 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DD08C4902FF1CC3100DFC326 /* Build configuration list for PBXNativeTarget "OSSTempo" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DD08C4912FF1CC3100DFC326 /* Debug */,
+				DD08C4922FF1CC3100DFC326 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DD08C4932FF1CC3100DFC326 /* Build configuration list for PBXNativeTarget "OSSTempoTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DD08C4942FF1CC3100DFC326 /* Debug */,
+				DD08C4952FF1CC3100DFC326 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DD08C4962FF1CC3100DFC326 /* Build configuration list for PBXNativeTarget "OSSTempoUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DD08C4972FF1CC3100DFC326 /* Debug */,
+				DD08C4982FF1CC3100DFC326 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = DD08C4652FF1CC3000DFC326 /* Project object */;
+}
