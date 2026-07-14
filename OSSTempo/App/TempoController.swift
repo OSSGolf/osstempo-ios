@@ -279,6 +279,9 @@ final class TempoController {
     func disconnect() {
         state.connection = .idle           // set first so the inbound .disconnected is ignored (not a drop)
         state.discovered = []
+        state.set = .initial               // deliberate leave: drop the set view (else setDisplay shows a
+                                           // frozen "Reconnecting" while idle, and a stale set leaks into
+                                           // a connect to a different trainer via forgetDevice()).
         transport.send(.disconnect)
     }
 
@@ -305,6 +308,7 @@ final class TempoController {
     /// left with its radio up (UX §5.2 / plan §5.3-5).
     func cancelAddScan() {
         transport.send(.stopScan)
+        transport.send(.cancelCandidate)                   // abort any in-flight candidate link (Fix C/D)
         switch state.set.phase {
         case .forming, .failed: transport.send(.disband)   // A was told becomeLeader — tear it back down
         default: break

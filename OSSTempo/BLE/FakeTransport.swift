@@ -110,6 +110,8 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         case .connectCandidate(let id):
             // Transient 2nd link. `.addFail` still connects (it just never joins below).
             cont.yield(.candidateConnected(id))
+        case .cancelCandidate:
+            break                                   // mock candidate is synchronous — nothing to tear down
         case .joinSession(let id, _):
             if scenario == .addFail { return }      // join never confirmed → leader's count never rises
             syncFollowers.append(FollowerReport(id: id, reLinking: false, settled: false))

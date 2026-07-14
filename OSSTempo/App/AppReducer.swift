@@ -98,6 +98,12 @@ nonisolated enum AppReducer {
                 s.connection = .syncing
                 effects.append(.send(.readActiveState))
                 effects.append(.send(.subscribeControl))
+                // Re-arm + re-read the set-health channel on EVERY (re)connect so the set is
+                // reconciled from truth: rediscovers a live set on relaunch (UX §9), and — critically —
+                // corrects a stale .synced after a blind drop instead of showing a frozen false green
+                // (UX §7/§8). Safe no-ops on firmware without …0012.
+                effects.append(.send(.subscribeFollowerStatus))
+                effects.append(.send(.readFollowerStatus))
             default:
                 break   // orphaned, drop
             }

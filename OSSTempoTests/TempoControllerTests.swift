@@ -135,6 +135,16 @@ import Foundation
         #expect(c.state.set.phase == .solo)
     }
 
+    @Test func disconnectClearsSet() async {
+        // Review Finding B: a deliberate disconnect while synced must drop the set view, else
+        // setDisplay shows a frozen "Reconnecting" while idle (and leaks into a different trainer).
+        let (c, _, _, _) = await syncedForming()
+        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        c.disconnect()
+        #expect(c.state.set.phase == .solo)
+        #expect(c.state.setDisplay == .none)
+    }
+
     // MARK: Tests
 
     @Test func connectSyncsToConnectedWithDeviceDefaults() async {

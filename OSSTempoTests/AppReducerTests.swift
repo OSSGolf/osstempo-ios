@@ -70,6 +70,10 @@ import Foundation
         #expect(s.connection == .syncing)
         #expect(effects.contains(.send(.readActiveState)))
         #expect(effects.contains(.send(.subscribeControl)))
+        // Regression (review Finding A): EVERY (re)connect must re-arm + re-read …0012, else a stale
+        // .synced survives a blind drop as a frozen false green, and a live set is never rediscovered.
+        #expect(effects.contains(.send(.subscribeFollowerStatus)))
+        #expect(effects.contains(.send(.readFollowerStatus)))
         // Connect-timeout stays armed through syncing (a hung read must not strand us).
         #expect(!effects.contains(.cancelConnectTimeout))
     }

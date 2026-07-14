@@ -56,6 +56,7 @@ nonisolated enum BLECommand: Sendable, Equatable {
     // Sync (multi-stick). …0013 = session-command write, …0012 = follower-status.
     case becomeLeader(SessionKey)                       // …0013: this stick starts a session (WiFi up)
     case connectCandidate(PeripheralID)                 // transient 2nd BLE connection for the add flow
+    case cancelCandidate                                // abort/tear down the in-flight candidate connection
     case joinSession(PeripheralID, SessionKey)          // …0013 to the candidate → it joins and drops BLE
     case disband                                        // …0013: tear the session down (leader)
     case identify(PeripheralID)                         // Blink-to-find (relayed to a follower — §13-ask-2)

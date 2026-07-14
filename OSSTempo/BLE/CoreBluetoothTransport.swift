@@ -116,6 +116,8 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
             if let ch = followerStatusChar { peripheral?.setNotifyValue(true, for: ch) }
         case .connectCandidate(let id):
             connectCandidate(id)
+        case .cancelCandidate:
+            clearCandidate()                         // aborts an in-flight/leaked candidate (Fix C/D)
         case .joinSession(let id, let key):
             writeSession(2, uuidBytes(key.raw) + [Self.opChannel], on: candidateSessionChar, candidate)
             _ = id   // the candidate drops BLE by design after this; teardown on didDisconnect
@@ -135,8 +137,13 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
         p.writeValue(Data([opcode] + payload), for: ch, type: .withResponse)
     }
 
+    /// True iff this delegate callback is for the transient candidate (route by identity of the id,
+    /// not object identity — a stale CBPeripheral could otherwise be misrouted to the primary). Fix C.
+    private func isCandidate(_ p: CBPeripheral) -> Bool { p.identifier == candidateID?.raw }
+
     private func connectCandidate(_ id: PeripheralID) {
         ensureCentral()
+        if let existing = candidate { central?.cancelPeripheralConnection(existing) }   // Fix C: no leaked prior candidate
         let target = discoveredCache[id] ?? central?.retrievePeripherals(withIdentifiers: [id.raw]).first
         guard let p = target else { emit(.candidateFailed(id)); return }
         candidate = p; candidateID = id; candidateSessionChar = nil
@@ -145,6 +152,7 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
     }
 
     private func clearCandidate() {
+        if let p = candidate { central?.cancelPeripheralConnection(p) }   // Fix D: release the BLE slot on failure/abort
         candidate = nil; candidateID = nil; candidateSessionChar = nil
     }
 
@@ -164,7 +172,9 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
                                           reLinking: flags & 0x01 != 0, settled: flags & 0x02 != 0))
             i += 7
         }
-        emit(.followerStatus(count: Int(count), members: members))
+        // Report the count actually parsed, not the declared byte, so a truncated blob can't yield an
+        // internally-inconsistent "k of N" downstream (declared count vs parsed members). Fix E.
+        emit(.followerStatus(count: members.count, members: members))
     }
 
     // MARK: Central lifecycle
@@ -205,6 +215,7 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
         pendingReads = []; reReadIssued = []
         writeInFlight = [:]; writePending = [:]; watchdogGen = [:]
         peripheral = nil
+        if candidate != nil { clearCandidate() }   // Fix D: a primary drop mid-add must not orphan the candidate
     }
 
     // MARK: Initial sync
@@ -293,7 +304,7 @@ nonisolated extension CoreBluetoothTransport: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         peripheral.delegate = self
-        if peripheral === candidate {
+        if isCandidate(peripheral) {
             peripheral.discoverServices([Self.serviceUUID])   // candidate: discover only …0013 next
             return
         }
@@ -302,7 +313,7 @@ nonisolated extension CoreBluetoothTransport: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        if peripheral === candidate {
+        if isCandidate(peripheral) {
             let id = candidateID ?? PeripheralID(raw: peripheral.identifier)
             clearCandidate()
             emit(.candidateFailed(id))
@@ -313,7 +324,7 @@ nonisolated extension CoreBluetoothTransport: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        if peripheral === candidate {
+        if isCandidate(peripheral) {
             clearCandidate()   // the candidate drops BLE by design after joinSession — expected, silent
             return
         }
@@ -335,10 +346,10 @@ nonisolated extension CoreBluetoothTransport: CBPeripheralDelegate {
         Log.ble.info("discovered \(services.count) services: \(services.map { $0.uuid.uuidString }.joined(separator: ", "), privacy: .public)")
         guard let svc = services.first(where: { $0.uuid == Self.serviceUUID }) else {
             Log.ble.error("PuttTempo service \(Self.serviceUUID.uuidString, privacy: .public) not found")
-            if peripheral === candidate { let id = candidateID; clearCandidate(); if let id { emit(.candidateFailed(id)) }; return }
+            if isCandidate(peripheral) { let id = candidateID; clearCandidate(); if let id { emit(.candidateFailed(id)) }; return }
             emit(.servicesUnsupported); return
         }
-        if peripheral === candidate {
+        if isCandidate(peripheral) {
             peripheral.discoverCharacteristics([Self.sessionCmdUUID], for: svc)   // candidate: just …0013
             return
         }
@@ -348,11 +359,11 @@ nonisolated extension CoreBluetoothTransport: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         if let error {
             Log.ble.error("characteristic discovery error: \(error.localizedDescription, privacy: .public)")
-            if peripheral === candidate { let id = candidateID; clearCandidate(); if let id { emit(.candidateFailed(id)) }; return }
+            if isCandidate(peripheral) { let id = candidateID; clearCandidate(); if let id { emit(.candidateFailed(id)) }; return }
             emit(.servicesUnsupported); return
         }
         // Candidate (add flow): resolve …0013, then it's ready to receive joinSession.
-        if peripheral === candidate {
+        if isCandidate(peripheral) {
             candidateSessionChar = (service.characteristics ?? []).first { $0.uuid == Self.sessionCmdUUID }
             if candidateSessionChar != nil, let id = candidateID { emit(.candidateConnected(id)) }
             else { let id = candidateID; clearCandidate(); if let id { emit(.candidateFailed(id)) } }
