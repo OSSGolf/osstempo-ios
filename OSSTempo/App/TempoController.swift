@@ -47,11 +47,15 @@ final class TempoController {
     @ObservationIgnored private var pumpTask: Task<Void, Never>?
     @ObservationIgnored private var connectTimeoutTask: Task<Void, Never>?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+    @ObservationIgnored private var joinDeadlineTask: Task<Void, Never>?
+    @ObservationIgnored private var disbandTimeoutTask: Task<Void, Never>?
     @ObservationIgnored private var priorControl: Control = .loop
     @ObservationIgnored private var lastReachDrag: Int?
 
     private static let connectTimeout: Double = 10
     private static let reconnectBackoff: [Double] = [1, 2, 4]
+    private static let joinDeadline: Double = 5      // T_JOIN + margin (UX §5.2 / plan §12)
+    private static let disbandTimeout: Double = 2    // short bound before re-send/reconcile (UX §5.5)
 
     init(transport: TempoTransport, scheduler: Scheduler, defaults: UserDefaults = .standard,
          store: ConfigurationStore = JSONConfigurationStore(), testMode: Bool = false) {
@@ -165,6 +169,12 @@ final class TempoController {
         return false
     }
 
+    /// Whether a fully-synced trainer is attached. When false, every intent below still
+    /// mutates local state (the library is the source of truth) but sends nothing over
+    /// BLE — so editing while disconnected can't strand write-reconciliation bookkeeping,
+    /// and the edits land on the device the next time the active config is applied.
+    private var isDeviceConnected: Bool { isConnected(state) }
+
     private func feed(_ event: AppEvent) { eventsCont.yield(event) }
 
     // MARK: Effects
@@ -187,6 +197,34 @@ final class TempoController {
             persistLast(id)
         case .haptic(let kind):
             emitHaptic(kind)
+        case .armJoinDeadline(let candidate):
+            armJoinDeadline(candidate)
+        case .cancelJoinDeadline:
+            joinDeadlineTask?.cancel(); joinDeadlineTask = nil
+        case .armDisbandTimeout:
+            armDisbandTimeout()
+        case .cancelDisbandTimeout:
+            disbandTimeoutTask?.cancel(); disbandTimeoutTask = nil
+        }
+    }
+
+    private func armJoinDeadline(_ candidate: PeripheralID) {
+        joinDeadlineTask?.cancel()
+        joinDeadlineTask = Task { [weak self] in
+            guard let self else { return }
+            do { try await self.scheduler.sleep(Self.joinDeadline) } catch { return }
+            if Task.isCancelled { return }
+            self.feed(.timer(.joinDeadline(candidate: candidate)))
+        }
+    }
+
+    private func armDisbandTimeout() {
+        disbandTimeoutTask?.cancel()
+        disbandTimeoutTask = Task { [weak self] in
+            guard let self else { return }
+            do { try await self.scheduler.sleep(Self.disbandTimeout) } catch { return }
+            if Task.isCancelled { return }
+            self.feed(.timer(.disbandTimeout))
         }
     }
 
@@ -213,7 +251,7 @@ final class TempoController {
 
     // MARK: Intents — connection
 
-    /// Build the lazy central without scanning (primed relaunch; ConnectView.onAppear).
+    /// Build the lazy central without scanning (primed relaunch; ConnectionSheet.onAppear).
     func ensureCentral() { transport.send(.ensureCentral) }
 
     func beginScan() {
@@ -252,6 +290,58 @@ final class TempoController {
 
     func clearError() { state.lastError = nil }
 
+    // MARK: Intents — sync (multi-stick)
+
+    /// Open the add-a-stick scan. Runs while still connected to the leader; candidates land in
+    /// `state.set.candidateScan` (the leader itself is filtered out by the reducer).
+    func beginAddScan() {
+        guard isDeviceConnected else { return }
+        state.set.phase = .scanForAdd
+        state.set.candidateScan = []
+        transport.send(.startScan)
+    }
+
+    /// Abandon the add flow. Reverts leader A if it was already promoted, so no zombie leader is
+    /// left with its radio up (UX §5.2 / plan §5.3-5).
+    func cancelAddScan() {
+        transport.send(.stopScan)
+        switch state.set.phase {
+        case .forming, .failed: transport.send(.disband)   // A was told becomeLeader — tear it back down
+        default: break
+        }
+        joinDeadlineTask?.cancel(); joinDeadlineTask = nil
+        state.set = .initial
+    }
+
+    /// Add the chosen candidate to a set. Order matters (plan §6): A leads FIRST, then the candidate
+    /// joins an already-live session. Success is confirmed later by A's follower-count, not the drop.
+    func addStick(_ candidate: PeripheralID) {
+        guard isDeviceConnected else { return }
+        let key = SessionKey(raw: UUID())
+        state.set.phase = .forming(candidate: candidate)
+        state.set.pendingKey = key
+        transport.send(.stopScan)
+        transport.send(.becomeLeader(key))            // A leads (WiFi up) before the candidate joins
+        transport.send(.subscribeFollowerStatus)      // watch …0012 for the count rise (the real signal)
+        transport.send(.connectCandidate(candidate))  // transient 2nd link → joinSession on candidateConnected
+        armJoinDeadline(candidate)
+    }
+
+    /// Blink a stick's LEDs so the user can bind a roster row to a physical stick.
+    func blink(_ id: PeripheralID) {
+        guard isDeviceConnected else { return }
+        transport.send(.identify(id))
+    }
+
+    /// Stop syncing — dissolve the set. Resolves on an observed F→0, never on send (UX §5.5).
+    func stopSyncing() {
+        guard case .synced = state.set.phase else { return }
+        state.set.phase = .disbanding
+        state.set.disbandRetried = false
+        transport.send(.disband)
+        armDisbandTimeout()
+    }
+
     // MARK: Intents — settings
 
     func setMode(_ mode: Mode) {
@@ -264,7 +354,7 @@ final class TempoController {
         }
         state.settings.mode = mode
         rawWrite(.mode, Int(mode.rawValue))
-        transport.send(.readPerModeChars)
+        if isDeviceConnected { transport.send(.readPerModeChars) }
         emitHaptic(.selection)
     }
 
@@ -280,9 +370,11 @@ final class TempoController {
         // Snapshot the link BEFORE mutating: the link is derived as follow == downswing,
         // and changing downswing would transiently make them differ (reading as unlinked).
         let mirrorFollow = param == .downswingMs && isFollowLinked(state.settings.mode)
-        let token = mintAndTrack(param, v)
         state.settings.apply(v, for: param)
-        writeScheduler.commit(param, v, token)
+        if isDeviceConnected {
+            let token = mintAndTrack(param, v)
+            writeScheduler.commit(param, v, token)
+        }
         // Mirror the downswing value straight into follow. Safe because downswing's UI
         // range (100...1500) sits inside follow's clamp; revisit if that ever widens.
         if mirrorFollow { commit(.followMs, v) }
@@ -298,9 +390,11 @@ final class TempoController {
     func drag(_ param: Param, _ value: Int) {
         let v = param == .aim2Led ? snapAim2Led(value) : value.clamped(to: param.clampRange)
         let mirrorFollow = param == .downswingMs && isFollowLinked(state.settings.mode)
-        let token = mintAndTrack(param, v)
         state.settings.apply(v, for: param)
-        writeScheduler.throttle(param, v, token)
+        if isDeviceConnected {
+            let token = mintAndTrack(param, v)
+            writeScheduler.throttle(param, v, token)
+        }
         if mirrorFollow { drag(.followMs, v) }
         touchActiveConfig()
     }
@@ -391,7 +485,7 @@ final class TempoController {
 
         setActiveID(id)
         state.lastConfirmed = [:]
-        transport.send(.readActiveState)
+        if isDeviceConnected { transport.send(.readActiveState) }
         if haptic { emitHaptic(.selection) }
     }
 
@@ -509,7 +603,7 @@ final class TempoController {
         state.settings.active = activeDefault
         followLinkedOverride[state.settings.mode] = nil   // defaults have follow == downswing → derives linked
         state.lastConfirmed = [:]
-        transport.send(.readActiveState)
+        if isDeviceConnected { transport.send(.readActiveState) }
     }
 
     // MARK: Intents — reach preview (hero strip drag)
@@ -519,7 +613,13 @@ final class TempoController {
     }
 
     func beginReachPreview() {
-        guard case .connected = state.connection else { return }
+        // Disconnected: drag the handle to edit reach locally (no device preview). We still
+        // raise reachDragActive so mode/transport disable during the drag, mirroring the
+        // connected feel; there's no control write and nothing to restore on end.
+        guard isDeviceConnected else {
+            state.reachDragActive = true
+            return
+        }
         priorControl = state.control
         state.previewActive = true
         state.reachDragActive = true
@@ -531,17 +631,26 @@ final class TempoController {
         guard state.reachDragActive else { return }
         let v = leds.clamped(to: Param.reachLeds.clampRange)
         lastReachDrag = v
-        let token = mintAndTrack(.reachLeds, v)
         state.settings.active.reachLeds = v
-        writeScheduler.throttle(.reachLeds, v, token)
+        if isDeviceConnected {
+            let token = mintAndTrack(.reachLeds, v)
+            writeScheduler.throttle(.reachLeds, v, token)
+        }
     }
 
     func endReachPreview() {
         guard state.reachDragActive else { return }
-        if let v = lastReachDrag { commit(.reachLeds, v) }   // flush final reach, then restore
+        let finalReach = lastReachDrag
         lastReachDrag = nil
-        state.previewActive = false
         state.reachDragActive = false
+
+        guard isDeviceConnected else {
+            state.previewActive = false
+            if let v = finalReach { commit(.reachLeds, v) }   // local: aim2 re-snap + config save
+            return
+        }
+        if let v = finalReach { commit(.reachLeds, v) }        // flush final reach, then restore
+        state.previewActive = false
         let target = Self.restoreTarget(priorControl)
         state.control = target
         rawWrite(.control, Int(target.rawValue))
@@ -572,7 +681,10 @@ final class TempoController {
     }
 
     /// A write with no local reconciliation tracking (device is authoritative on read-back).
+    /// No-op when disconnected — the local state has already been updated by the caller,
+    /// and it is (re)applied to the device when the active config is next loaded.
     private func rawWrite(_ param: Param, _ value: Int) {
+        guard isDeviceConnected else { return }
         transport.send(.write(param, value: value, token: mint()))
     }
 

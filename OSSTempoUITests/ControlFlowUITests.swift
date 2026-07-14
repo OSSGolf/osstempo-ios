@@ -13,12 +13,16 @@ final class ControlFlowUITests: XCTestCase {
 
     private let deviceRowID = "device-row-F1DE0000-0000-4000-8000-000000000001"
 
-    /// Launches, scans, and connects, landing on the configurations list (the now-
-    /// practicing bar appears once a seeded config is active).
+    /// Launches on the (ungated) library, opens the connection sheet from the status
+    /// chip, scans and connects, then lands back on the list once it seeds from the
+    /// device (the now-practicing bar appears with an active config).
     private func connectedApp(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-uitestMockBLE"] + extra
         app.launch()
+        let chip = app.buttons["connect-chip"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        chip.tap()
         app.buttons["find-trainer-button"].tap()
         let row = app.buttons[deviceRowID]
         XCTAssertTrue(row.waitForExistence(timeout: 5))

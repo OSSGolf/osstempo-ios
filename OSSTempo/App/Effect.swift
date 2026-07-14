@@ -16,4 +16,7 @@ nonisolated enum Effect: Equatable {
     case ensureCentral                      // build the lazy CBCentralManager (primed relaunch)
     case setLastPeripheral(PeripheralID?)   // UserDefaults write/clear
     case haptic(HapticKind)
+    // Sync axis (SetState.swift):
+    case armJoinDeadline(candidate: PeripheralID), cancelJoinDeadline   // add-a-stick T_JOIN+margin
+    case armDisbandTimeout, cancelDisbandTimeout                        // stop-syncing short bound
 }

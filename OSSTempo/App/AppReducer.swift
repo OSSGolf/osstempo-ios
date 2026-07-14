@@ -52,8 +52,27 @@ nonisolated enum AppReducer {
             }
 
         case .discovered(let device):
-            if case .scanning = s.connection, !s.discovered.contains(where: { $0.id == device.id }) {
+            if case .scanForAdd = s.set.phase {
+                // Add-a-stick scan runs while still connected to the leader — route candidates to the
+                // set's own list and exclude the stick we're already on (can't add yourself).
+                if device.id != s.lastConnectedID, !s.set.candidateScan.contains(where: { $0.id == device.id }) {
+                    s.set.candidateScan.append(device)
+                }
+            } else if case .scanning = s.connection, !s.discovered.contains(where: { $0.id == device.id }) {
                 s.discovered.append(device)
+            }
+
+        case .candidateConnected(let candidate):
+            // Transient 2nd link is up → send joinSession to the candidate (it then drops BLE).
+            if case .forming(let c) = s.set.phase, c == candidate, let key = s.set.pendingKey {
+                effects.append(.send(.joinSession(candidate, key)))
+            }
+
+        case .candidateFailed(let candidate):
+            if case .forming(let c) = s.set.phase, c == candidate {
+                s.set.phase = .failed
+                effects.append(.cancelJoinDeadline)
+                effects.append(.send(.disband))   // revert leader A — never strand a zombie leader (UX §5.2)
             }
 
         case .connecting(let id):
@@ -124,9 +143,16 @@ nonisolated enum AppReducer {
             }
             s.inFlightValue[token] = nil
 
+        case .followerStatus(let count, let members):
+            reduceFollowerStatus(&s, &effects, count: count, members: members)
+
         case .disconnected:
             s.pending = [:]
             s.inFlightValue = [:]
+            // NOTE: `s.set` is deliberately NOT cleared on a link drop. A formed set outlives
+            // the phone (plan §1.0-b); while the app↔leader link is down it is BLIND, and
+            // `setDisplay` returns `.reconnectingControls` (asserting no set health) until a
+            // reconnect + fresh …0012 read reconciles it. (UX §7 Rule B / §8.)
             switch s.connection {
             case .reconnecting:
                 break   // phase-guard: don't stack ladders; connectFailed/timeout drives advancement
@@ -171,6 +197,51 @@ nonisolated enum AppReducer {
         }
     }
 
+    // MARK: Sync axis — the leader's follower-status (…0012) is the ONLY set-health source.
+
+    private static func reduceFollowerStatus(_ s: inout AppState, _ effects: inout [Effect],
+                                             count: Int, members: [FollowerReport]) {
+        s.set.followerCount = count
+        s.set.members = members.map {
+            SetMember(id: $0.id, health: $0.reLinking ? .reLinking : .synced, settled: $0.settled)
+        }
+
+        switch s.set.phase {
+        case .forming(let candidate):
+            // Join is confirmed by a follower-count RISE, never by the candidate's BLE drop
+            // (which is identical on success and failure). UX §5.2 / plan §12.
+            _ = candidate
+            if count >= 1 {
+                s.set.phase = .synced
+                s.set.pendingKey = nil
+                effects.append(.cancelJoinDeadline)
+                effects.append(.haptic(.success))   // "Linked" beat; the locked proof waits on `settled` (Phase C)
+            }
+
+        case .synced:
+            // F -> 0 dissolves the set (last follower orphaned / leader reboot / all left). UX §8.
+            // F > 0 (even if shrunk, or some re-linking) stays synced — the re-link/shrink nuance is
+            // a DISPLAY decision (AppState.setDisplay), never a phase change here.
+            if count == 0 { s.set = .initial }
+
+        case .disbanding:
+            // "Sync ended" only on an OBSERVED F -> 0 — never at F > 0 (UX §5.5). A non-zero count
+            // here means the leader hasn't torn down yet; the disbandTimeout drives the re-send.
+            if count == 0 {
+                s.set = .initial
+                effects.append(.cancelDisbandTimeout)
+                effects.append(.haptic(.success))   // disband-complete confirmation (UX §10)
+            }
+
+        case .solo:
+            // Relaunch / foreground rediscovering a live set: reconnect + …0012 read reports F>=1. UX §9.
+            if count >= 1 { s.set.phase = .synced }
+
+        case .scanForAdd, .failed:
+            break   // mid-add UI states; a stray status doesn't move them
+        }
+    }
+
     // MARK: Timer
 
     private static func reduceTimer(_ s: inout AppState, _ effects: inout [Effect], _ event: TimerEvent) {
@@ -197,6 +268,29 @@ nonisolated enum AppReducer {
             }
             effects.append(.send(.reconnect(id)))
             effects.append(.armConnectTimeout)
+
+        case .joinDeadline(let candidate):
+            // T_JOIN+margin elapsed with no follower-count rise → the join failed. The candidate has
+            // self-reverted (plan §6) and is re-selectable; revert leader A so no zombie leader is left.
+            if case .forming(let c) = s.set.phase, c == candidate {
+                s.set.phase = .failed
+                s.set.pendingKey = nil
+                effects.append(.send(.disband))   // no zombie leader (UX §5.2 / plan §5.3-5)
+            }
+
+        case .disbandTimeout:
+            guard case .disbanding = s.set.phase, s.set.followerCount > 0 else { break }
+            if !s.set.disbandRetried {
+                s.set.disbandRetried = true
+                effects.append(.send(.disband))       // the write may have been lost — re-send once
+                effects.append(.armDisbandTimeout)
+            } else {
+                // Two attempts, leader still hasn't torn down → the disband write is failing and the
+                // set is still LIVE. Report still-synced — never a false "ended", never a hang (UX §5.5).
+                s.set.phase = .synced
+                s.set.disbandRetried = false
+                effects.append(.haptic(.warning))     // "Couldn't end sync — still linked"
+            }
         }
     }
 

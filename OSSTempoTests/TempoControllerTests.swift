@@ -73,6 +73,68 @@ import Foundation
         }
     }
 
+    // MARK: Sync flows (multi-stick, over the mock)
+
+    private func syncedForming(_ scenario: FakeTransport.Scenario = .normal)
+        async -> (TempoController, FakeTransport, ManualScheduler, PeripheralID) {
+        let (c, fake, sch) = await connect(scenario)
+        let candidate = PeripheralID(raw: UUID())
+        c.addStick(candidate)
+        return (c, fake, sch, candidate)
+    }
+
+    @Test func addStickReachesSynced() async {
+        let (c, _, _, _) = await syncedForming()
+        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        #expect(c.state.set.phase == .synced)
+        #expect(c.state.setDisplay == .synced(n: 2))     // N = F+1
+    }
+
+    @Test func addFailRevertsToFailedAndDisbandsLeader() async {
+        let (c, fake, sch, _) = await syncedForming(.addFail)
+        await settle()
+        sch.advance(by: 6)                               // fire the join deadline (T_JOIN+margin)
+        await drain(c) { if case .failed = c.state.set.phase { return true }; return false }
+        #expect(c.state.set.phase == .failed)
+        #expect(fake.receivedCommands.contains(.disband)) // leader A reverted — no zombie leader
+    }
+
+    @Test func stopSyncingDissolvesOnObservedZero() async {
+        let (c, _, _, _) = await syncedForming()
+        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        c.stopSyncing()
+        await drain(c) { c.state.set.phase == .solo }
+        #expect(c.state.set.phase == .solo)
+        #expect(c.state.setDisplay == .none)
+    }
+
+    @Test func disbandWriteLostReconcilesToStillSynced() async {
+        let (c, _, sch, _) = await syncedForming(.disbandLost)
+        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        c.stopSyncing()                                   // disband; disbandLost → no teardown observed
+        await settle(); sch.advance(by: 3)                // 1st timeout → re-send + re-arm
+        await drain(c) { c.state.set.disbandRetried }
+        await settle(); sch.advance(by: 3)                // 2nd timeout → reconcile to still-synced
+        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        #expect(c.state.set.phase == .synced)             // never false-"ended", never hung (UX §5.5)
+    }
+
+    @Test func reLinkReportShowsRosterAmberNotChipAlarm() async {
+        let (c, fake, _, _) = await syncedForming()
+        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        fake.markFirstFollowerReLinking()
+        await drain(c) { c.state.set.reLinkingCount > 0 }
+        #expect(c.state.setDisplay == .syncedRosterAmber(n: 2))   // N==2: chip stays GREEN
+    }
+
+    @Test func leaderRebootDissolvesSet() async {
+        let (c, fake, _, _) = await syncedForming()
+        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        fake.dissolveSet()
+        await drain(c) { c.state.set.phase == .solo }
+        #expect(c.state.set.phase == .solo)
+    }
+
     // MARK: Tests
 
     @Test func connectSyncsToConnectedWithDeviceDefaults() async {
@@ -404,5 +466,57 @@ import Foundation
         await drain(c) { c.state.connection == .connected }
         let trace = writeTrace(fake.receivedCommands[before...])
         #expect(trace.contains("backswingMs:811"), "the active config is written back to the device on reconnect")
+    }
+
+    // MARK: Ungated editing — the library is fully usable with no trainer attached
+
+    private func hasWrites(_ fake: FakeTransport) -> Bool {
+        fake.receivedCommands.contains { if case .write = $0 { return true }; return false }
+    }
+
+    @Test func addAndEditWhileDisconnectedSendNoWrites() async {
+        let (c, fake, _, _) = makeControllerWithStore()   // unconnected
+        #expect(c.state.connection != .connected)
+        let id = c.addConfiguration(mode: .putt)          // offline create + activate
+        #expect(c.activeConfigID == id)
+        c.commit(.backswingMs, 812)                        // offline edit
+        let active = c.configurations.first { $0.id == id }
+        #expect(active?.profile.backswingMs == 812, "the edit lands in the local config")
+        #expect(!hasWrites(fake), "nothing is sent over BLE while disconnected")
+        #expect(c.state.pending.isEmpty, "no write-reconciliation state is stranded")
+    }
+
+    @Test func disconnectedReachDragEditsLocallyWithoutPreview() async {
+        let (c, fake, _, _) = makeControllerWithStore()
+        _ = c.addConfiguration(mode: .putt)
+        let control0 = c.state.control
+        c.beginReachPreview()
+        #expect(c.state.reachDragActive, "the drag still disables mode/transport")
+        #expect(!c.state.previewActive, "no device preview is entered while disconnected")
+        c.updateReach(40)
+        c.endReachPreview()
+        #expect(c.state.settings.active.reachLeds == 40, "reach is edited locally")
+        #expect(!c.state.reachDragActive)
+        #expect(c.state.control == control0, "control is untouched — no preview/restore write")
+        #expect(!hasWrites(fake))
+    }
+
+    @Test func offlineEditsPushToDeviceOnConnect() async {
+        let store = FakeConfigurationStore([
+            Configuration.makeDefault(mode: .putt, name: "Mine", sortIndex: 0)
+        ])
+        let (c, fake, _, _) = makeControllerWithStore(store: store)
+        let id = c.configurations[0].id
+        c.activate(id)                 // offline activate (no writes)
+        c.commit(.backswingMs, 813)    // offline edit
+        #expect(!hasWrites(fake), "still nothing on the wire while disconnected")
+
+        c.beginScan()
+        await drain(c) { !c.state.discovered.isEmpty }
+        let before = fake.receivedCommands.count
+        c.connect(FakeTransport.deviceID)
+        await drain(c) { c.state.connection == .connected }
+        let trace = writeTrace(fake.receivedCommands[before...])
+        #expect(trace.contains("backswingMs:813"), "the offline edit is applied to the device on connect")
     }
 }

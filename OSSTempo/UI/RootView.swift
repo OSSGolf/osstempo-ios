@@ -2,8 +2,11 @@
 //  RootView.swift
 //  OSSTempo
 //
-//  Top-level switch on connection state, the global error banner, and the
-//  scene-phase safety net (background mid-drag must strand nothing).
+//  The app is NOT gated on a live Bluetooth connection: the configuration library is
+//  the local source of truth and is always the home. Connection is a visible,
+//  non-blocking affordance surfaced inside ConfigurationsView (a tappable status chip
+//  → ConnectionSheet). This view is just the backdrop, tint, and the scene-phase
+//  safety net (background mid-drag must strand nothing).
 //
 
 import SwiftUI
@@ -12,12 +15,10 @@ struct RootView: View {
     let controller: TempoController
     @Environment(\.scenePhase) private var scenePhase
 
-    private var state: AppState { controller.state }
-
     var body: some View {
         ZStack {
             Theme.backdrop.ignoresSafeArea()
-            content
+            ConfigurationsView(controller: controller)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .tint(Theme.green)
@@ -27,17 +28,6 @@ struct RootView: View {
                 controller.forceClearPreview()
                 controller.flushPendingConfigSave()   // persist any just-tuned value before suspend
             }
-        }
-    }
-
-    @ViewBuilder private var content: some View {
-        switch state.connection {
-        case .needsPriming:
-            PrimingView(controller: controller)
-        case .syncing, .connected:
-            ConfigurationsView(controller: controller)
-        default:
-            ConnectView(controller: controller)
         }
     }
 }

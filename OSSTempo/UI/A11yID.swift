@@ -17,6 +17,11 @@ enum A11yID {
     static func deviceRow(_ id: PeripheralID) -> String { deviceRowPrefix + id.raw.uuidString }
 
     static let statusPill = "status-pill"
+    static let connectChip = "connect-chip"               // tappable status chip → connection sheet
+    static let connectionSheet = "connection-sheet"
+    static let connectionDone = "connection-done"         // dismiss the connection sheet
+    static let disconnectButton = "disconnect-button"
+    static let forgetButton = "forget-button"
     static let errorBanner = "error-banner"
 
     static let modePutt = "mode-putt"
@@ -39,6 +44,7 @@ enum A11yID {
 
     // Saved configurations
     static let addConfig = "add-config"
+    static let addConfigEmpty = "add-config-empty"        // the empty-state CTA (distinct from the toolbar +)
     static let newPuttConfig = "new-putt-config"
     static let newFullConfig = "new-full-config"
     static let configRowPrefix = "config-row-"
@@ -47,6 +53,18 @@ enum A11yID {
     static let editorDone = "editor-done"
     static let nowPracticingBar = "now-practicing-bar"
     static let nowPracticingPlay = "now-practicing-play"
+
+    // Sync (multi-stick)
+    static let addStickRow = "add-stick-row"              // "Add a stick" affordance in the roster
+    static let addStickCancel = "add-stick-cancel"
+    static let stopSyncingButton = "stop-syncing-button"
+    static let setBadge = "set-badge"                     // the ⚭N badge on the now-practicing bar
+    static let candidateRowPrefix = "candidate-row-"      // + peripheral UUID (add-scan list)
+    static func candidateRow(_ id: PeripheralID) -> String { candidateRowPrefix + id.raw.uuidString }
+    static let memberRowPrefix = "member-row-"            // + peripheral UUID (roster)
+    static func memberRow(_ id: PeripheralID) -> String { memberRowPrefix + id.raw.uuidString }
+    static func blinkButton(_ id: PeripheralID) -> String { "blink-" + id.raw.uuidString }
+    static let blinkThisStick = "blink-this-stick"        // Blink on the connected clock stick row
 
     // Kept as "slider-readout-…" for UI-test stability even though the control is now
     // a numeric field (see ControlFlowUITests). Identifies the value TextField.

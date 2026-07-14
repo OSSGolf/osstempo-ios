@@ -17,6 +17,7 @@ struct ConfigurationsView: View {
     @State private var renaming: Configuration?
     @State private var renameText = ""
     @State private var showDiagnostics = false
+    @State private var showConnection = false
 
     private var configs: [Configuration] { controller.configurations }
     private var activeConfig: Configuration? {
@@ -41,6 +42,7 @@ struct ConfigurationsView: View {
                 .presentationDetents([.large])
         }
         .sheet(isPresented: $showDiagnostics) { DiagnosticsView(controller: controller) }
+        .sheet(isPresented: $showConnection) { ConnectionSheet(controller: controller) }
         .alert("Rename configuration", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $renameText)
             Button("Cancel", role: .cancel) { renaming = nil }
@@ -94,10 +96,19 @@ struct ConfigurationsView: View {
         VStack(spacing: 14) {
             Image(systemName: "flag.checkered").font(.system(size: 44)).foregroundStyle(Theme.textSecondary)
             Text("No configurations yet").font(Fonts.title(24)).foregroundStyle(Theme.textPrimary)
-            Text("Add a putt or full-swing setup to start practicing.")
+            Text("Add a putt or full-swing setup to start practicing — no trainer needed. Connect one any time to try it on the strip.")
                 .font(.subheadline).foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
-            addMenu { Label("Add configuration", systemImage: "plus.circle.fill").font(.headline) }
+                .padding(.horizontal, 8)
+            addMenu(id: A11yID.addConfigEmpty) { Label("Add configuration", systemImage: "plus.circle.fill").font(.headline) }
+            if !controller.state.isConnectedPhase {
+                Button { showConnection = true } label: {
+                    Label("Connect a trainer", systemImage: "dot.radiowaves.left.and.right")
+                        .font(Fonts.label(.subheadline, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .padding(.top, 2)
+            }
         }
         .padding(32)
     }
@@ -106,10 +117,17 @@ struct ConfigurationsView: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
+            ConnectionChip(connection: controller.state.connection,
+                           setDisplay: controller.state.setDisplay) { showConnection = true }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
             Menu {
-                Button("Disconnect", systemImage: "xmark.circle") { controller.disconnect() }
-                Button("Forget device", systemImage: "trash") { controller.forgetDevice() }
-                Divider()
+                if controller.state.isConnectedPhase {
+                    Button("Disconnect", systemImage: "xmark.circle") { controller.disconnect() }
+                }
+                if controller.state.lastConnectedID != nil {
+                    Button("Forget device", systemImage: "trash") { controller.forgetDevice() }
+                }
                 Button("Diagnostics", systemImage: "waveform.path.ecg") { showDiagnostics = true }
                     .accessibilityIdentifier(A11yID.diagnostics)
             } label: {
@@ -124,14 +142,15 @@ struct ConfigurationsView: View {
         }
     }
 
-    private func addMenu<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+    private func addMenu<Label: View>(id: String = A11yID.addConfig,
+                                      @ViewBuilder label: () -> Label) -> some View {
         Menu {
             Button("New putt", systemImage: "circle") { addAndEdit(.putt) }
                 .accessibilityIdentifier(A11yID.newPuttConfig)
             Button("New full swing", systemImage: "figure.golf") { addAndEdit(.full) }
                 .accessibilityIdentifier(A11yID.newFullConfig)
         } label: { label() }
-        .accessibilityIdentifier(A11yID.addConfig)
+        .accessibilityIdentifier(id)
         .accessibilityLabel("Add configuration")
     }
 
@@ -163,6 +182,15 @@ struct ConfigurationsView: View {
                                 if running { RunningBars() }
                                 Text("\(active.mode == .putt ? "Putt" : "Full swing") · \(active.ratioText)")
                                     .font(.caption2).foregroundStyle(Theme.textSecondary)
+                                if controller.state.set.hasSet {
+                                    let n = controller.state.set.followerCount + 1
+                                    Label("\(n)", systemImage: "link")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(Theme.green)
+                                        .labelStyle(.titleAndIcon)
+                                        .accessibilityIdentifier(A11yID.setBadge)
+                                        .accessibilityLabel("Synced set of \(n) sticks")
+                                }
                             }
                         }
                         Spacer()

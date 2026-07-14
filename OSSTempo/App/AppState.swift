@@ -33,6 +33,8 @@ nonisolated struct AppState: Equatable {
 
     var lastConnectedID: PeripheralID?      // for the reconnect ladder / persistence
 
+    var set: SetState = .initial            // the parallel multi-stick "sync" axis (SetState.swift)
+
     static func initial(hasPrimed: Bool, lastPeripheralID: PeripheralID?) -> AppState {
         AppState(
             connection: hasPrimed ? .bluetoothUnavailable(.unknown) : .needsPriming,
@@ -54,6 +56,31 @@ nonisolated struct AppState: Equatable {
         switch connection {
         case .connecting, .syncing, .connected: return true
         default: return false
+        }
+    }
+
+    /// The single glanceable sync status the chip/roster render. This is where the
+    /// honesty invariants (TEMPO_SYNC_UX.md §7) are decided — derived purely from
+    /// (connection, set), so it is exhaustively unit-testable and can never assert
+    /// more than the app observes.
+    var setDisplay: SetDisplay {
+        switch set.phase {
+        case .solo:       return .none
+        case .scanForAdd: return .scanningForAdd
+        case .forming:    return .forming
+        case .failed:     return .failed
+        case .disbanding: return .disbanding
+        case .synced:
+            // Blind guard (UX §7 Rule B): set health is readable ONLY over the live
+            // BLE link to the leader (…0012). If that link isn't up we assert nothing
+            // about the set — only the phone-link truth.
+            guard case .connected = connection else { return .reconnectingControls }
+            let f = set.followerCount
+            let n = f + 1
+            let stale = set.reLinkingCount
+            if stale == 0 { return .synced(n: n) }
+            if n == 2 { return .syncedRosterAmber(n: 2) }   // one re-link at N==2: chip GREEN, roster amber
+            return .reLinking(healthy: n - stale, total: n) // N>=3: chip "k of N"
         }
     }
 }

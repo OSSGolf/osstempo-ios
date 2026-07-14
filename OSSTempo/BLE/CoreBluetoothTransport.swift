@@ -29,6 +29,14 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
         uniqueKeysWithValues: Param.allCases.map { (CBUUID(string: $0.uuid), $0) })
     private let writeTimeout: TimeInterval = 3.0
 
+    // Sync (multi-stick), additive to the GATT. …0012 = follower-status (read + NOTIFY),
+    // …0013 = session-command (write). Optional on the device — a lone-stick firmware without
+    // them leaves these nil and the sync commands no-op (the one-stick app is unaffected).
+    nonisolated(unsafe) private static let followerStatusUUID = CBUUID(string: "6e400012-b5a3-f393-e0a9-e50e24dcca9e")
+    nonisolated(unsafe) private static let sessionCmdUUID     = CBUUID(string: "6e400013-b5a3-f393-e0a9-e50e24dcca9e")
+    private static let opChannel: UInt8 = 6              // CH_OP handed to the set (plan §5.1)
+    // …0013 opcodes (Phase-5 firmware contract): 1 becomeLeader, 2 joinSession, 3 disband, 4 identify.
+
     // All state below is confined to bleQueue.
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
@@ -45,6 +53,14 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
     private var writeInFlight: [Param: WriteToken] = [:]
     private var writePending: [Param: (value: Int, token: WriteToken)] = [:]
     private var watchdogGen: [Param: Int] = [:]
+
+    // Sync state (bleQueue-confined). The leader's sync chars live on `peripheral`; the add flow
+    // opens a TRANSIENT second peripheral (`candidate`) that is torn down after joinSession.
+    private var followerStatusChar: CBCharacteristic?
+    private var sessionCmdChar: CBCharacteristic?
+    private var candidate: CBPeripheral?
+    private var candidateID: PeripheralID?
+    private var candidateSessionChar: CBCharacteristic?
 
     override init() {
         (events, cont) = AsyncStream<BLEEvent>.makeStream(bufferingPolicy: .unbounded)
@@ -83,7 +99,72 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
             for p in Param.perModeParams { if let ch = chars[p] { peripheral?.readValue(for: ch) } }
         case .write(let param, let value, let token):
             handleWrite(param, value, token)
+
+        // Sync (multi-stick). Wire format is the Phase-5 firmware contract; runtime-verified during
+        // hardware bring-up (no firmware exposes …0012/…0013 yet). The mock covers all app behavior.
+        case .becomeLeader(let key):
+            writeSession(1, uuidBytes(key.raw) + [Self.opChannel], on: sessionCmdChar, peripheral)
+        case .disband:
+            writeSession(3, [], on: sessionCmdChar, peripheral)
+        case .identify(let id):
+            // Empty target = the connected clock stick itself; else the follower handle (…0012 report).
+            let target = (id.raw == peripheral?.identifier) ? [] : uuidBytes(id.raw)
+            writeSession(4, target, on: sessionCmdChar, peripheral)
+        case .readFollowerStatus:
+            if let ch = followerStatusChar { peripheral?.readValue(for: ch) }
+        case .subscribeFollowerStatus:
+            if let ch = followerStatusChar { peripheral?.setNotifyValue(true, for: ch) }
+        case .connectCandidate(let id):
+            connectCandidate(id)
+        case .joinSession(let id, let key):
+            writeSession(2, uuidBytes(key.raw) + [Self.opChannel], on: candidateSessionChar, candidate)
+            _ = id   // the candidate drops BLE by design after this; teardown on didDisconnect
         }
+    }
+
+    // MARK: Sync wire helpers (Phase-5 firmware contract)
+
+    private func uuidBytes(_ id: UUID) -> [UInt8] { withUnsafeBytes(of: id.uuid) { Array($0) } }
+
+    /// Write an opcode-tagged session command (…0013) to a peripheral, if the char/peripheral exist.
+    private func writeSession(_ opcode: UInt8, _ payload: [UInt8], on ch: CBCharacteristic?, _ p: CBPeripheral?) {
+        guard let ch, let p else {
+            Log.ble.error("session cmd \(opcode, privacy: .public): characteristic unavailable (older firmware?)")
+            return
+        }
+        p.writeValue(Data([opcode] + payload), for: ch, type: .withResponse)
+    }
+
+    private func connectCandidate(_ id: PeripheralID) {
+        ensureCentral()
+        let target = discoveredCache[id] ?? central?.retrievePeripherals(withIdentifiers: [id.raw]).first
+        guard let p = target else { emit(.candidateFailed(id)); return }
+        candidate = p; candidateID = id; candidateSessionChar = nil
+        p.delegate = self
+        central?.connect(p, options: nil)
+    }
+
+    private func clearCandidate() {
+        candidate = nil; candidateID = nil; candidateSessionChar = nil
+    }
+
+    /// Parse a …0012 follower-status blob: [count] then count × ([mac:6][flags:1]) where flags
+    /// bit0 = re-linking (stale age), bit1 = settled (clock locked). (§13-asks 1 & 5.) The follower
+    /// handle is its 6-byte ESP-NOW MAC (the firmware's identity); padded into a stable PeripheralID.
+    private func parseFollowerStatus(_ data: Data) {
+        let bytes = [UInt8](data)
+        guard let count = bytes.first else { return }
+        var members: [FollowerReport] = []
+        var i = 1
+        for _ in 0..<Int(count) where i + 7 <= bytes.count {
+            let handle = UUID(uuid: (bytes[i], bytes[i+1], bytes[i+2], bytes[i+3], bytes[i+4], bytes[i+5],
+                                     0, 0, 0, 0, 0, 0, 0, 0, 0, 0))     // 6-byte MAC → stable UUID
+            let flags = bytes[i+6]
+            members.append(FollowerReport(id: PeripheralID(raw: handle),
+                                          reLinking: flags & 0x01 != 0, settled: flags & 0x02 != 0))
+            i += 7
+        }
+        emit(.followerStatus(count: Int(count), members: members))
     }
 
     // MARK: Central lifecycle
@@ -120,6 +201,7 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
 
     private func clearConnectionState() {
         chars = [:]
+        followerStatusChar = nil; sessionCmdChar = nil
         pendingReads = []; reReadIssued = []
         writeInFlight = [:]; writePending = [:]; watchdogGen = [:]
         peripheral = nil
@@ -210,17 +292,31 @@ nonisolated extension CoreBluetoothTransport: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        lastKnown = peripheral
         peripheral.delegate = self
+        if peripheral === candidate {
+            peripheral.discoverServices([Self.serviceUUID])   // candidate: discover only …0013 next
+            return
+        }
+        lastKnown = peripheral
         peripheral.discoverServices([Self.serviceUUID])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        if peripheral === candidate {
+            let id = candidateID ?? PeripheralID(raw: peripheral.identifier)
+            clearCandidate()
+            emit(.candidateFailed(id))
+            return
+        }
         clearConnectionState()
         emit(.connectFailed(PeripheralID(raw: peripheral.identifier)))
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        if peripheral === candidate {
+            clearCandidate()   // the candidate drops BLE by design after joinSession — expected, silent
+            return
+        }
         clearConnectionState()
         emit(.disconnected(reason: error?.localizedDescription))
     }
@@ -239,18 +335,33 @@ nonisolated extension CoreBluetoothTransport: CBPeripheralDelegate {
         Log.ble.info("discovered \(services.count) services: \(services.map { $0.uuid.uuidString }.joined(separator: ", "), privacy: .public)")
         guard let svc = services.first(where: { $0.uuid == Self.serviceUUID }) else {
             Log.ble.error("PuttTempo service \(Self.serviceUUID.uuidString, privacy: .public) not found")
+            if peripheral === candidate { let id = candidateID; clearCandidate(); if let id { emit(.candidateFailed(id)) }; return }
             emit(.servicesUnsupported); return
         }
-        peripheral.discoverCharacteristics(Self.charUUIDs, for: svc)
+        if peripheral === candidate {
+            peripheral.discoverCharacteristics([Self.sessionCmdUUID], for: svc)   // candidate: just …0013
+            return
+        }
+        peripheral.discoverCharacteristics(Self.charUUIDs + [Self.followerStatusUUID, Self.sessionCmdUUID], for: svc)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         if let error {
             Log.ble.error("characteristic discovery error: \(error.localizedDescription, privacy: .public)")
+            if peripheral === candidate { let id = candidateID; clearCandidate(); if let id { emit(.candidateFailed(id)) }; return }
             emit(.servicesUnsupported); return
+        }
+        // Candidate (add flow): resolve …0013, then it's ready to receive joinSession.
+        if peripheral === candidate {
+            candidateSessionChar = (service.characteristics ?? []).first { $0.uuid == Self.sessionCmdUUID }
+            if candidateSessionChar != nil, let id = candidateID { emit(.candidateConnected(id)) }
+            else { let id = candidateID; clearCandidate(); if let id { emit(.candidateFailed(id)) } }
+            return
         }
         chars = [:]
         let found = service.characteristics ?? []
+        followerStatusChar = found.first { $0.uuid == Self.followerStatusUUID }   // …0012 (optional)
+        sessionCmdChar     = found.first { $0.uuid == Self.sessionCmdUUID }       // …0013 (optional)
         Log.ble.info("discovered \(found.count) characteristics: \(found.map { $0.uuid.uuidString }.joined(separator: ", "), privacy: .public)")
         for ch in found {
             if let param = Self.paramByUUID[ch.uuid] { chars[param] = ch }
@@ -265,6 +376,10 @@ nonisolated extension CoreBluetoothTransport: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        if characteristic.uuid == Self.followerStatusUUID {   // …0012 read / NOTIFY — the set-health channel
+            if error == nil, let data = characteristic.value { parseFollowerStatus(data) }
+            return
+        }
         guard let param = Self.paramByUUID[characteristic.uuid] else { return }
         let decoded = (error == nil) ? characteristic.value.flatMap { GATTCodec.decode(param, $0) } : nil
 

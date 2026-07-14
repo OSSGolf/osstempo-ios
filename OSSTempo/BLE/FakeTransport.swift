@@ -15,6 +15,8 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
     enum Scenario: String {
         case normal, writeFail, dropConnect, btOff, missingChar, bootFull
         case hangConnect   // yields .connecting then nothing (exercises the connect-timeout)
+        case addFail       // candidate connects but never joins (follower-count never rises → join deadline)
+        case disbandLost   // disband write "lost": no teardown observed (exercises the re-send/reconcile)
     }
 
     let events: AsyncStream<BLEEvent>
@@ -29,9 +31,18 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
     private var centralEmitted = false
     private var firstDataWriteFailed = false
 
+    /// Simulated set: the followers this (leader) stick would report on …0012.
+    private var syncFollowers: [FollowerReport] = []
+
     static let deviceID = PeripheralID(raw: UUID(uuidString: "F1DE0000-0000-4000-8000-000000000001")!)
+    /// A second, distinct stick surfaced during the add-a-stick scan (the primary is the leader,
+    /// which the reducer filters out of the candidate list).
+    static let candidateID = PeripheralID(raw: UUID(uuidString: "F1DE0000-0000-4000-8000-000000000002")!)
     private var discovered: DiscoveredDevice {
         DiscoveredDevice(id: Self.deviceID, name: "PuttTempo", rssi: -50)
+    }
+    private var candidateDevice: DiscoveredDevice {
+        DiscoveredDevice(id: Self.candidateID, name: "PuttTempo", rssi: -55)
     }
 
     init(scenario: Scenario = .normal) {
@@ -65,7 +76,10 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
             emitCentralOnce()
         case .startScan:
             emitCentralOnce()
-            if scenario != .btOff { cont.yield(.discovered(discovered)) }
+            if scenario != .btOff {
+                cont.yield(.discovered(discovered))
+                cont.yield(.discovered(candidateDevice))   // a second stick for the add-a-stick flow
+            }
         case .stopScan:
             break
         case .connect(let id), .reconnect(let id):
@@ -87,7 +101,52 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
             emitPerModeChars()
         case .write(let param, let value, let token):
             handleWrite(param, value, token)
+
+        // MARK: Sync (multi-stick)
+        case .becomeLeader:
+            break                                   // session started (WiFi up) — nothing until a follower joins
+        case .subscribeFollowerStatus, .readFollowerStatus:
+            emitFollowerStatus()
+        case .connectCandidate(let id):
+            // Transient 2nd link. `.addFail` still connects (it just never joins below).
+            cont.yield(.candidateConnected(id))
+        case .joinSession(let id, _):
+            if scenario == .addFail { return }      // join never confirmed → leader's count never rises
+            syncFollowers.append(FollowerReport(id: id, reLinking: false, settled: false))
+            emitFollowerStatus()                    // A's …0012 count rises — the real success signal
+        case .disband:
+            if scenario == .disbandLost { return }  // write "lost": no teardown observed → re-send/reconcile
+            syncFollowers.removeAll()
+            emitFollowerStatus()
+        case .identify:
+            break                                   // Blink — no observable event
         }
+    }
+
+    private func emitFollowerStatus() {
+        cont.yield(.followerStatus(count: syncFollowers.count, members: syncFollowers))
+    }
+
+    // MARK: Set hooks (mid-session, no wall-clock) — tests drive these directly.
+
+    /// The leader reports a follower's clock has locked (§13-ask-5) — unblocks the "Locked" proof.
+    func settleFollowers() {
+        syncFollowers = syncFollowers.map { FollowerReport(id: $0.id, reLinking: $0.reLinking, settled: true) }
+        emitFollowerStatus()
+    }
+
+    /// The leader's last-heard-age for the first follower goes stale → "Re-linking" (§13-ask-1).
+    func markFirstFollowerReLinking() {
+        guard !syncFollowers.isEmpty else { return }
+        let f = syncFollowers[0]
+        syncFollowers[0] = FollowerReport(id: f.id, reLinking: true, settled: f.settled)
+        emitFollowerStatus()
+    }
+
+    /// The leader reboots / the last follower orphans → F drops to 0 (set dissolves).
+    func dissolveSet() {
+        syncFollowers.removeAll()
+        emitFollowerStatus()
     }
 
     // MARK: Device behavior hooks (no wall-clock)

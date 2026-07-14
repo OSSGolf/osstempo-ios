@@ -25,10 +25,24 @@ nonisolated struct DiscoveredDevice: Sendable, Identifiable, Equatable {
     let rssi: Int
 }
 
+/// One follower as the leader reports it on the follower-status characteristic (…0012).
+/// The app's ONLY window onto follower health — it never infers this from a client timer.
+nonisolated struct FollowerReport: Sendable, Equatable, Identifiable {
+    let id: PeripheralID
+    let reLinking: Bool     // leader's last-heard-age for this follower is stale (§13-ask-1)
+    let settled: Bool       // this follower's clock has locked (§13-ask-5)
+}
+
 /// Minted on the MainActor at intent time and carried unchanged through the write
 /// pipeline so the ack/fail reconciles exactly the value that was sent.
 nonisolated struct WriteToken: Hashable, Sendable {
     let raw: UInt64
+}
+
+/// App-minted, per-session identity handed to the leader + candidate over BLE (…0013). Opaque to
+/// the app; the firmware derives the beacon auth key from it (plan §4.2.1). RAM-only, per session.
+nonisolated struct SessionKey: Hashable, Sendable {
+    let raw: UUID
 }
 
 nonisolated enum BLECommand: Sendable, Equatable {
@@ -39,6 +53,13 @@ nonisolated enum BLECommand: Sendable, Equatable {
     case readActiveState                                // globals + control + mode + ACTIVE per-mode
     case readPerModeChars
     case subscribeControl
+    // Sync (multi-stick). …0013 = session-command write, …0012 = follower-status.
+    case becomeLeader(SessionKey)                       // …0013: this stick starts a session (WiFi up)
+    case connectCandidate(PeripheralID)                 // transient 2nd BLE connection for the add flow
+    case joinSession(PeripheralID, SessionKey)          // …0013 to the candidate → it joins and drops BLE
+    case disband                                        // …0013: tear the session down (leader)
+    case identify(PeripheralID)                         // Blink-to-find (relayed to a follower — §13-ask-2)
+    case readFollowerStatus, subscribeFollowerStatus    // …0012 read / NOTIFY
 }
 
 nonisolated enum BLEEvent: Sendable, Equatable {
@@ -49,6 +70,8 @@ nonisolated enum BLEEvent: Sendable, Equatable {
     case value(Param, Int)
     case writeAck(WriteToken), writeFailed(Param, token: WriteToken)
     case disconnected(reason: String?)
+    case followerStatus(count: Int, members: [FollowerReport])   // leader's …0012 read/notify (the set-health channel)
+    case candidateConnected(PeripheralID), candidateFailed(PeripheralID)   // transient add-flow 2nd link
 }
 
 nonisolated protocol TempoTransport: Sendable {

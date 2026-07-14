@@ -45,6 +45,14 @@ struct ControlView: View {
             VStack(spacing: 12) {
                 header
 
+                if controller.state.set.hasSet {
+                    Text("Edits apply to your whole set")
+                        .font(.caption).foregroundStyle(Theme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4)
+                        .accessibilityIdentifier("editing-whole-set")
+                }
+
                 SectionCard {
                     StripView(
                         settings: s,
