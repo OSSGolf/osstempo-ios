@@ -62,7 +62,8 @@ struct ControlView: View {
                         onReachChange: { controller.updateReach($0) },
                         onReachEnd: { controller.endReachPreview() },
                         onReachAdjust: { controller.commit(.reachLeds, $0) },
-                        railsLit: s.global.railsLit != 0)
+                        railsLit: s.global.railsLit != 0,
+                        stickCount: controller.state.displayedStickCount)   // honesty-gated N (same source as the chip)
                 }
 
                 TransportBar(control: state.control, isEnabled: controlsEnabled,

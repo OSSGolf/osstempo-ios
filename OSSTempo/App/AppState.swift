@@ -89,4 +89,16 @@ nonisolated struct AppState: Equatable {
             return .reLinking(healthy: max(0, n - stale), total: n) // N>=3: chip "k of N" (clamp: truncated …0012 can't go negative)
         }
     }
+
+    /// How many sticks the visualizer should draw — derived from the SAME honesty-gated `setDisplay`
+    /// channel as the chip, never the raw persisted `followerCount`. So the strip collapses to one row
+    /// the instant the app goes blind (or during a transient add/disband) and only shows N when the set
+    /// is observably synced — it can never over-claim membership the app isn't currently observing.
+    var displayedStickCount: Int {
+        switch setDisplay {
+        case .synced(let n), .syncedRosterAmber(let n): return n
+        case .reLinking(_, let total):                  return total
+        case .none, .scanningForAdd, .forming, .failed, .disbanding, .reconnectingControls: return 1
+        }
+    }
 }

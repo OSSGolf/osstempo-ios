@@ -89,6 +89,30 @@ final class SyncFlowUITests: XCTestCase {
         XCTAssertFalse(app.buttons["stop-syncing-button"].exists, "the set dissolved")
     }
 
+    /// A synced set renders one strip per stick in the editor's hero visualizer (a clear
+    /// "multiple sticks paired" indicator), reflected in its accessibility value.
+    func testSyncedSetShowsMultipleStripsInEditor() {
+        let app = launch()
+        connectAndOpenRoster(app)
+        app.buttons["add-stick-row"].tap()
+        let candidate = app.buttons[candidateRow]
+        XCTAssertTrue(candidate.waitForExistence(timeout: 5))
+        candidate.tap()
+        XCTAssertTrue(app.buttons["stop-syncing-button"].waitForExistence(timeout: 6))
+
+        // Leave the roster and open the tempo editor.
+        app.buttons["connection-done"].tap()
+        let bar = app.buttons["now-practicing-bar"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        bar.tap()
+
+        // The hero strip now draws one row per stick; its a11y value names the set size.
+        let viz = app.descendants(matching: .any).matching(identifier: "reach-handle").firstMatch
+        XCTAssertTrue(viz.waitForExistence(timeout: 5))
+        XCTAssertTrue(viz.label.contains("for 2 sticks"),
+                      "the editor visualizer announces the paired set size; got: \(viz.label)")
+    }
+
     /// A join that never confirms (addFail) lands on the retry screen — never a false "synced".
     func testAddFailShowsRetry() {
         let app = launch(["-uitestScenario", "addFail"])

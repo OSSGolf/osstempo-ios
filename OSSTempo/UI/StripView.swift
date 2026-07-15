@@ -20,6 +20,8 @@ struct StripView: View {
     let onReachEnd: () -> Void
     let onReachAdjust: (Int) -> Void   // VoiceOver: atomic ±1 commit (no drag state)
     var railsLit: Bool = true
+    var stickCount: Int = 1            // set size (followers + 1). >1 stacks N SYNCED strips so a paired
+                                       // set reads as multiple sticks even though they animate identically.
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var cycleStart: Date = .now
@@ -28,6 +30,10 @@ struct StripView: View {
 
     private static let ledCount = StrokeKinematics.ledCount
     private static let grabRadius: CGFloat = 20
+    private static let rowHeight: CGFloat = 84    // single-stick height (kept identical → one-stick app unchanged)
+
+    /// How many strip rows to draw (clamped for layout; the user only has a couple of sticks).
+    private var stickRows: Int { max(1, min(stickCount, 5)) }
 
     private var visualizerMode: VisualizerMode {
         VisualizerModel.mode(control: control, reduceMotion: reduceMotion, settings)
@@ -40,7 +46,8 @@ struct StripView: View {
             reachReadout
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Stroke visualizer and reach control")
+        .accessibilityLabel(stickRows > 1 ? "Stroke visualizer for \(stickRows) sticks and reach control"
+                                          : "Stroke visualizer and reach control")
         .accessibilityValue(VisualizerModel.accessibilitySummary(settings, control))
         .accessibilityIdentifier(A11yID.reachHandle)
         .accessibilityAdjustableAction { direction in
@@ -58,36 +65,57 @@ struct StripView: View {
 
     // MARK: Strip canvas
 
+    // Per-stick vertical band. One stick keeps the original 84 pt; each extra stick adds a fixed band
+    // so the rows never crowd — the canvas grows with the set instead of squeezing.
+    private static let bandHeight: CGFloat = 46
+
     private var strip: some View {
-        GeometryReader { geo in
+        let n = stickRows
+        let stripHeight: CGFloat = n == 1 ? Self.rowHeight : Self.bandHeight * CGFloat(n)
+        return GeometryReader { geo in
+            let bandH = geo.size.height / Double(n)
+            let primaryMidY = bandH * 0.5              // the top band is the interactive (reach-handle) stick
             ZStack {
                 if case .animate = visualizerMode {
                     TimelineView(.animation) { timeline in
                         Canvas { ctx, size in
                             let elapsed = timeline.date.timeIntervalSince(cycleStart)
-                            draw(ctx, size, comet: elapsed)
+                            drawSticks(ctx, size, comet: elapsed, rows: n)
                         }
                     }
                 } else {
-                    Canvas { ctx, size in draw(ctx, size, comet: nil) }
+                    Canvas { ctx, size in drawSticks(ctx, size, comet: nil, rows: n) }
                 }
-                reachHandle(width: geo.size.width, height: geo.size.height)
+                reachHandle(width: geo.size.width, midY: primaryMidY)
             }
             .contentShape(.rect)
             .gesture(reachGesture(width: geo.size.width))
         }
-        .frame(height: 84)
+        .frame(height: stripHeight)
         .padding(.vertical, 6)
         .background(Theme.base.opacity(0.6), in: .rect(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.hairline, lineWidth: 1))
+    }
+
+    /// Draw `rows` identical strips (a synced set moves in lockstep), one per vertical band. Each band
+    /// gets a faint divider above it (except the first) so the rows read as separate sticks.
+    private func drawSticks(_ ctx: GraphicsContext, _ size: CGSize, comet elapsed: TimeInterval?, rows: Int) {
+        let bandH = size.height / Double(rows)
+        for i in 0..<rows {
+            if i > 0 {   // hairline separator between sticks
+                let y = bandH * Double(i)
+                ctx.stroke(Path { p in p.move(to: CGPoint(x: 10, y: y)); p.addLine(to: CGPoint(x: size.width - 10, y: y)) },
+                           with: .color(Theme.hairline.opacity(0.5)), lineWidth: 0.5)
+            }
+            draw(ctx, size, comet: elapsed, midY: bandH * (Double(i) + 0.5))
+        }
     }
 
     private func xFrac(ledFromCenter: Double) -> Double {
         0.5 + ledFromCenter / Double(Self.ledCount - 1)
     }
 
-    private func draw(_ ctx: GraphicsContext, _ size: CGSize, comet elapsed: TimeInterval?) {
-        let midY = size.height / 2
+    private func draw(_ ctx: GraphicsContext, _ size: CGSize, comet elapsed: TimeInterval?, midY: Double) {
         // Faint dot bed.
         for i in 0..<Self.ledCount {
             let x = size.width * Double(i) / Double(Self.ledCount - 1)
@@ -154,14 +182,14 @@ struct StripView: View {
 
     // MARK: Reach handle
 
-    private func reachHandle(width: CGFloat, height: CGFloat) -> some View {
+    private func reachHandle(width: CGFloat, midY: Double) -> some View {
         let x = width * xFrac(ledFromCenter: Double(settings.active.reachLeds))
         let dim = (control == .idle)
         return Circle()
             .stroke(Theme.amber.opacity(dim ? 0.5 : 1), lineWidth: 2.5)
             .background(Circle().fill(Theme.amber.opacity(dragging ? 0.3 : 0.12)))
             .frame(width: 26, height: 26)
-            .position(x: x, y: height / 2)
+            .position(x: x, y: midY)
             .allowsHitTesting(false)   // hit-testing handled by the strip-wide gesture
     }
 

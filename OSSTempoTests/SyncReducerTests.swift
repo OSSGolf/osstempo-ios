@@ -222,4 +222,22 @@ import Foundation
         let (_, effects) = AppReducer.reduce(s, .ble(.disconnected(reason: nil)))
         #expect(effects.contains(.cancelJoinDeadline))
     }
+
+    // MARK: The visualizer's stick count is honesty-gated (same source as the chip) — never over-claims
+
+    @Test func displayedStickCountFollowsHonestyGate() {
+        // Observably synced → N stacked strips.
+        #expect(synced(followers: [report(followerA)]).displayedStickCount == 2)
+        #expect(synced(followers: [report(followerA), report(followerB)]).displayedStickCount == 3)
+        // N>=3 with one re-linking → still `total` (all are paired, one is just stale).
+        #expect(synced(followers: [report(followerA, reLinking: true), report(followerB)]).displayedStickCount == 3)
+        // Blind (link down) → collapses to 1, exactly as the chip goes silent — no stale membership claim.
+        #expect(synced(.reconnecting(attempt: 1), followers: [report(followerA)]).displayedStickCount == 1)
+        // Reconnected but the fresh …0012 hasn't landed yet → still 1.
+        var stale = synced(followers: [report(followerA)]); stale.set.statusFresh = false
+        #expect(stale.displayedStickCount == 1)
+        // Solo → 1 (the one-stick app).
+        var solo = AppState.initial(hasPrimed: true, lastPeripheralID: leader); solo.connection = .connected
+        #expect(solo.displayedStickCount == 1)
+    }
 }
