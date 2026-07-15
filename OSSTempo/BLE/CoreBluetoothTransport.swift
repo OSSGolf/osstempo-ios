@@ -377,7 +377,7 @@ nonisolated extension CoreBluetoothTransport: CBPeripheralDelegate {
         for ch in found {
             if let param = Self.paramByUUID[ch.uuid] { chars[param] = ch }
         }
-        // Require all 13 resolved, else this isn't a compatible device.
+        // Require all 16 tuning characteristics resolved, else this isn't a compatible device.
         let missing = Param.allCases.filter { chars[$0] == nil }
         guard missing.isEmpty else {
             Log.ble.error("incompatible: missing \(missing.count) characteristic(s) with tails [\(missing.map { $0.tail }.joined(separator: ", "), privacy: .public)]")
