@@ -78,6 +78,12 @@ final class SyncFlowUITests: XCTestCase {
         XCTAssertTrue(stop.waitForExistence(timeout: 6))
         stop.tap()
 
+        // Stop syncing is destructive → confirm before it dissolves the set (UX §5.5).
+        // (.firstMatch: a confirmationDialog button resolves in two places in the a11y tree.)
+        let confirm = app.buttons["stop-syncing-confirm"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "a confirmation is required before dissolving the set")
+        confirm.tap()
+
         // Back to solo: Stop syncing goes away, the plain add affordance remains.
         XCTAssertTrue(app.buttons["add-stick-row"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["stop-syncing-button"].exists, "the set dissolved")

@@ -58,6 +58,8 @@ enum A11yID {
     static let addStickRow = "add-stick-row"              // "Add a stick" affordance in the roster
     static let addStickCancel = "add-stick-cancel"
     static let stopSyncingButton = "stop-syncing-button"
+    static let stopSyncingConfirm = "stop-syncing-confirm"   // confirmation-dialog destructive action
+    static let setNoticeToast = "set-notice-toast"           // transient "Sync ended" / disband-failed banner
     static let setBadge = "set-badge"                     // the ⚭N badge on the now-practicing bar
     static let candidateRowPrefix = "candidate-row-"      // + peripheral UUID (add-scan list)
     static func candidateRow(_ id: PeripheralID) -> String { candidateRowPrefix + id.raw.uuidString }

@@ -19,6 +19,7 @@ import SwiftUI
 struct ConnectionSheet: View {
     let controller: TempoController
     @Environment(\.dismiss) private var dismiss
+    @State private var showStopSyncingConfirm = false
 
     private var state: AppState { controller.state }
 
@@ -28,6 +29,7 @@ struct ConnectionSheet: View {
                 Theme.backdrop.ignoresSafeArea()
                 VStack(spacing: 20) {
                     explainer
+                    if let notice = state.setNotice { noticeBanner(notice) }
                     Spacer(minLength: 0)
                     content
                     Spacer(minLength: 0)
@@ -49,6 +51,14 @@ struct ConnectionSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .accessibilityIdentifier(A11yID.connectionSheet)
+        .confirmationDialog("Stop syncing your \(state.set.followerCount + 1) sticks?",
+                            isPresented: $showStopSyncingConfirm, titleVisibility: .visible) {
+            Button("Stop syncing", role: .destructive) { controller.stopSyncing() }
+                .accessibilityIdentifier(A11yID.stopSyncingConfirm)
+            Button("Keep synced", role: .cancel) {}
+        } message: {
+            Text("Each stick goes back to working on its own.")
+        }
         .onAppear {
             // Build the lazy central (and resolve the bootstrap `.unknown`) only once the
             // user has already primed — never on first run, so the prompt stays deferred.
@@ -201,8 +211,30 @@ struct ConnectionSheet: View {
         case .scanForAdd: addScan
         case .forming:    forming
         case .failed:     addFailed
-        default:          roster                 // .solo / .synced / .disbanding
+        case .disbanding: disbanding             // its own screen — never fall through to the (false-solo) roster
+        default:          roster                 // .solo / .synced
         }
+    }
+
+    private var disbanding: some View {
+        VStack(spacing: 14) {
+            ProgressView().tint(Theme.amber)
+            Text("Ending sync…")
+                .font(Fonts.label(.subheadline)).foregroundStyle(Theme.textSecondary)
+            Text("Each stick is going back to working on its own.")
+                .font(.caption2).foregroundStyle(Theme.textSecondary)
+                .multilineTextAlignment(.center).padding(.horizontal, 20)
+        }
+    }
+
+    private func noticeBanner(_ notice: SetNotice) -> some View {
+        Text(notice.text)
+            .font(Fonts.label(.footnote, weight: .medium))
+            .foregroundStyle(Theme.textPrimary).multilineTextAlignment(.center)
+            .padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: .infinity)
+            .background(notice.kind == .failed ? Theme.amber.opacity(0.22) : Theme.card, in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline, lineWidth: 1))
+            .accessibilityIdentifier(A11yID.setNoticeToast)
     }
 
     private var roster: some View {
@@ -231,7 +263,7 @@ struct ConnectionSheet: View {
                 Button { controller.beginAddScan() } label: { secondaryLabel("Add a stick") }
                     .accessibilityIdentifier(A11yID.addStickRow)
                 if case .synced = state.set.phase {
-                    Button { controller.stopSyncing() } label: {
+                    Button { showStopSyncingConfirm = true } label: {   // confirm before dissolving the set (UX §5.5)
                         Text("Stop syncing")
                             .font(Fonts.label(.footnote, weight: .medium)).foregroundStyle(Theme.amber)
                             .frame(maxWidth: .infinity).padding(.vertical, 8)

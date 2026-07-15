@@ -35,6 +35,8 @@ struct ConfigurationsView: View {
             .safeAreaInset(edge: .bottom) { nowPracticingBar }
             .background(Theme.backdrop.ignoresSafeArea())
             .scrollContentBackground(.hidden)
+            .overlay(alignment: .top) { setNoticeToast }
+            .animation(.spring(duration: 0.35), value: controller.state.setNotice?.id)
         }
         .tint(Theme.green)
         .sheet(isPresented: $showEditor) {
@@ -50,6 +52,30 @@ struct ConfigurationsView: View {
                 if let r = renaming { controller.renameConfiguration(r.id, to: renameText) }
                 renaming = nil
             }
+        }
+    }
+
+    // MARK: Transient set notice ("Sync ended" / disband failed) — surfaces async outcomes (UX §5.5/§8)
+
+    @ViewBuilder private var setNoticeToast: some View {
+        if let notice = controller.state.setNotice {
+            Text(notice.text)
+                .font(Fonts.label(.footnote, weight: .medium))
+                .foregroundStyle(Theme.textPrimary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
+                .background(notice.kind == .failed ? Theme.amber.opacity(0.22) : Theme.card, in: .rect(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline, lineWidth: 1))
+                .padding(.horizontal, 16).padding(.top, 6)
+                .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .accessibilityIdentifier(A11yID.setNoticeToast)
+                .accessibilityAddTraits(.isStaticText)
+                .task(id: notice.id) {
+                    try? await Task.sleep(for: .seconds(notice.kind == .failed ? 4.0 : 2.5))
+                    controller.clearSetNotice()
+                }
         }
     }
 
@@ -184,12 +210,17 @@ struct ConfigurationsView: View {
                                     .font(.caption2).foregroundStyle(Theme.textSecondary)
                                 if controller.state.set.hasSet {
                                     let n = controller.state.set.followerCount + 1
-                                    Label("\(n)", systemImage: "link")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(Theme.green)
-                                        .labelStyle(.titleAndIcon)
-                                        .accessibilityIdentifier(A11yID.setBadge)
-                                        .accessibilityLabel("Synced set of \(n) sticks")
+                                    // The badge opens the ROSTER (set status/controls), not the tempo editor (UX §3.2).
+                                    Button { showConnection = true } label: {
+                                        Label("\(n)", systemImage: "link")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(Theme.green)
+                                            .labelStyle(.titleAndIcon)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier(A11yID.setBadge)
+                                    .accessibilityLabel("Synced set of \(n) sticks")
+                                    .accessibilityHint("Opens the set roster")
                                 }
                             }
                         }

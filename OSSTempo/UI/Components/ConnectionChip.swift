@@ -24,8 +24,9 @@ struct ConnectionChip: View {
         case .synced(let n), .syncedRosterAmber(let n): return "\(n) synced"
         case .reLinking(let healthy, let total):        return "\(healthy) of \(total)"
         case .forming:                                  return "Linking"
+        case .disbanding:                               return "Ending sync…"   // NOT green "Connected" while F>0
         case .reconnectingControls:                     return "Reconnecting"
-        case .none, .scanningForAdd, .failed, .disbanding:
+        case .none, .scanningForAdd, .failed:
             switch connection {
             case .connected: return "Connected"
             case .syncing, .connecting: return "Connecting"
@@ -39,8 +40,8 @@ struct ConnectionChip: View {
     private var color: Color {
         switch setDisplay {
         case .synced, .syncedRosterAmber: return Theme.green   // N==2 re-link deliberately stays GREEN
-        case .reLinking, .forming, .reconnectingControls: return Theme.amber
-        case .none, .scanningForAdd, .failed, .disbanding:
+        case .reLinking, .forming, .disbanding, .reconnectingControls: return Theme.amber
+        case .none, .scanningForAdd, .failed:
             switch connection {
             case .connected: return Theme.green
             case .syncing, .connecting, .reconnecting, .scanning: return Theme.amber
@@ -52,9 +53,9 @@ struct ConnectionChip: View {
     /// Transient states breathe; steady states hold still.
     private var isActive: Bool {
         switch setDisplay {
-        case .forming, .reLinking, .reconnectingControls: return true
+        case .forming, .reLinking, .disbanding, .reconnectingControls: return true
         case .synced, .syncedRosterAmber: return false
-        case .none, .scanningForAdd, .failed, .disbanding:
+        case .none, .scanningForAdd, .failed:
             switch connection {
             case .syncing, .connecting, .reconnecting, .scanning: return true
             default: return false
@@ -119,8 +120,9 @@ struct ConnectionChip: View {
         case .synced(let n), .syncedRosterAmber(let n): return "Set: \(n) sticks synced"
         case .reLinking(let healthy, let total):        return "Set: \(healthy) of \(total) sticks, one re-linking"
         case .forming:                                  return "Linking your sticks"
+        case .disbanding:                               return "Ending your set"
         case .reconnectingControls:                     return "Reconnecting to your trainer"
-        case .none, .scanningForAdd, .failed, .disbanding: return "Trainer: \(label)"
+        case .none, .scanningForAdd, .failed:           return "Trainer: \(label)"
         }
     }
 }

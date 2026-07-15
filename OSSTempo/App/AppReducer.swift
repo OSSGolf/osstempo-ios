@@ -70,9 +70,8 @@ nonisolated enum AppReducer {
 
         case .candidateFailed(let candidate):
             if case .forming(let c) = s.set.phase, c == candidate {
-                s.set.phase = .failed
                 effects.append(.cancelJoinDeadline)
-                effects.append(.send(.disband))   // revert leader A — never strand a zombie leader (UX §5.2)
+                abandonForming(&s, &effects)
             }
 
         case .connecting(let id):
@@ -159,6 +158,11 @@ nonisolated enum AppReducer {
             // the phone (plan §1.0-b); while the app↔leader link is down it is BLIND, and
             // `setDisplay` returns `.reconnectingControls` (asserting no set health) until a
             // reconnect + fresh …0012 read reconciles it. (UX §7 Rule B / §8.)
+            s.set.statusFresh = false               // the health just read is now stale until the next …0012
+            // A drop mid-add / mid-disband must not leave those timers armed to fire a false
+            // .failed / disband-retry while blind (they'd act on a link we can no longer see).
+            if case .forming = s.set.phase { effects.append(.cancelJoinDeadline) }
+            if case .disbanding = s.set.phase { effects.append(.cancelDisbandTimeout) }
             switch s.connection {
             case .reconnecting:
                 break   // phase-guard: don't stack ladders; connectFailed/timeout drives advancement
@@ -211,13 +215,15 @@ nonisolated enum AppReducer {
         s.set.members = members.map {
             SetMember(id: $0.id, health: $0.reLinking ? .reLinking : .synced, settled: $0.settled)
         }
+        s.set.statusFresh = true                    // a …0012 landed on the live link → set health is now observable
 
         switch s.set.phase {
         case .forming(let candidate):
-            // Join is confirmed by a follower-count RISE, never by the candidate's BLE drop
-            // (which is identical on success and failure). UX §5.2 / plan §12.
+            // Join is confirmed by a follower-count RISE above the baseline at add-start — never the
+            // absolute value (adding a 3rd stick starts at F=1, so `>= 1` would false-confirm instantly),
+            // and never the candidate's BLE drop (identical on success and failure). UX §5.2 / plan §12.
             _ = candidate
-            if count >= 1 {
+            if count > s.set.formingBase {
                 s.set.phase = .synced
                 s.set.pendingKey = nil
                 effects.append(.cancelJoinDeadline)
@@ -228,7 +234,7 @@ nonisolated enum AppReducer {
             // F -> 0 dissolves the set (last follower orphaned / leader reboot / all left). UX §8.
             // F > 0 (even if shrunk, or some re-linking) stays synced — the re-link/shrink nuance is
             // a DISPLAY decision (AppState.setDisplay), never a phase change here.
-            if count == 0 { s.set = .initial }
+            if count == 0 { s.set = .initial; postNotice(&s, .ended) }   // surface it — the set silently vanishing was the gap (UX §8)
 
         case .disbanding:
             // "Sync ended" only on an OBSERVED F -> 0 — never at F > 0 (UX §5.5). A non-zero count
@@ -237,6 +243,7 @@ nonisolated enum AppReducer {
                 s.set = .initial
                 effects.append(.cancelDisbandTimeout)
                 effects.append(.haptic(.success))   // disband-complete confirmation (UX §10)
+                postNotice(&s, .ended)
             }
 
         case .solo:
@@ -277,11 +284,9 @@ nonisolated enum AppReducer {
 
         case .joinDeadline(let candidate):
             // T_JOIN+margin elapsed with no follower-count rise → the join failed. The candidate has
-            // self-reverted (plan §6) and is re-selectable; revert leader A so no zombie leader is left.
+            // self-reverted (plan §6) and is re-selectable.
             if case .forming(let c) = s.set.phase, c == candidate {
-                s.set.phase = .failed
-                s.set.pendingKey = nil
-                effects.append(.send(.disband))   // no zombie leader (UX §5.2 / plan §5.3-5)
+                abandonForming(&s, &effects)
             }
 
         case .disbandTimeout:
@@ -295,12 +300,33 @@ nonisolated enum AppReducer {
                 // set is still LIVE. Report still-synced — never a false "ended", never a hang (UX §5.5).
                 s.set.phase = .synced
                 s.set.disbandRetried = false
-                effects.append(.haptic(.warning))     // "Couldn't end sync — still linked"
+                effects.append(.haptic(.warning))
+                postNotice(&s, .failed)               // and SAY it — "still linked, tap Stop syncing again"
             }
         }
     }
 
     // MARK: Helpers
+
+    /// A forming add was abandoned (candidate failed / join deadline elapsed). If this was the FIRST
+    /// follower (base 0), leader A is a lone zombie → fail + disband it. If we were adding to an
+    /// ALREADY-LIVE set (base>0), the set is still alive — just drop the candidate and stay synced;
+    /// disbanding here would dissolve the whole set the user still has (BLOCKER 2).
+    private static func abandonForming(_ s: inout AppState, _ effects: inout [Effect]) {
+        s.set.pendingKey = nil
+        if s.set.formingBase > 0 {
+            s.set.phase = .synced                 // the existing set survives the failed add
+        } else {
+            s.set.phase = .failed
+            effects.append(.send(.disband))       // no zombie leader (UX §5.2 / plan §5.3-5)
+        }
+    }
+
+    /// Post a transient user-facing set notice (bumps a monotonic token so an identical repeat re-fires).
+    private static func postNotice(_ s: inout AppState, _ kind: SetNotice.Kind) {
+        s.noticeSeq += 1
+        s.setNotice = SetNotice(id: s.noticeSeq, kind: kind)
+    }
 
     private static func goUnavailable(_ s: inout AppState, _ effects: inout [Effect], _ bt: BTState, error: UserFacingError?) {
         s.connection = .bluetoothUnavailable(bt)

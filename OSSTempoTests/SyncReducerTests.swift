@@ -28,6 +28,7 @@ import Foundation
         s.set.phase = .synced
         s.set.followerCount = followers.count
         s.set.members = followers.map { SetMember(id: $0.id, health: $0.reLinking ? .reLinking : .synced, settled: $0.settled) }
+        s.set.statusFresh = true       // a synced set implies a …0012 was observed on the current link
         return s
     }
 
@@ -166,5 +167,59 @@ import Foundation
         let (out, _) = AppReducer.reduce(s, .ble(.followerStatus(count: 0, members: [])))
         #expect(out.set.phase == .solo)
         #expect(out.setDisplay == .none)
+    }
+
+    // MARK: Reconnect must not flash a STALE green before the fresh …0012 lands (MEDIUM 5)
+
+    @Test func reconnectStaysBlindUntilFreshStatus() {
+        let live = synced(followers: [report(followerA)])
+        let (dropped, _) = AppReducer.reduce(live, .ble(.disconnected(reason: nil)))
+        #expect(dropped.set.statusFresh == false)         // the read is now stale
+        var back = dropped
+        back.connection = .connected                      // syncComplete lands BEFORE the fresh …0012 read
+        #expect(back.setDisplay == .reconnectingControls) // NOT a stale .synced(n: 2)
+        let (fresh, _) = AppReducer.reduce(back, .ble(.followerStatus(count: 1, members: [report(followerA)])))
+        #expect(fresh.setDisplay == .synced(n: 2))        // once truth re-lands, health may be asserted
+    }
+
+    // MARK: Adding to an ALREADY-LIVE set (N>=3) — join by a RISE above base; abandon preserves the set
+
+    @Test func addingThirdStickWaitsForCountAboveBase() {
+        var s = synced(followers: [report(followerA)])    // live 2-stick set, F=1
+        s.set.formingBase = 1
+        s.set.phase = .forming(candidate: candidate)
+        let (still, _) = AppReducer.reduce(s, .ble(.followerStatus(count: 1, members: [report(followerA)])))
+        #expect(still.set.phase == .forming(candidate: candidate))   // F still 1 == base → NOT a false confirm
+        let (done, _) = AppReducer.reduce(still, .ble(.followerStatus(count: 2, members: [report(followerA), report(candidate)])))
+        #expect(done.set.phase == .synced)                            // F rose to 2 → confirmed
+    }
+
+    @Test func abandonAddToLiveSetPreservesIt() {
+        var s = synced(followers: [report(followerA)])
+        s.set.formingBase = 1
+        s.set.phase = .forming(candidate: candidate)
+        let (out, effects) = AppReducer.reduce(s, .timer(.joinDeadline(candidate: candidate)))
+        #expect(out.set.phase == .synced)                 // the existing 2-stick set survives the failed add
+        #expect(!effects.contains(.send(.disband)))       // must NOT dissolve the live set
+    }
+
+    @Test func abandonFirstFollowerAddDisbandsLoneLeader() {
+        var s = AppState.initial(hasPrimed: true, lastPeripheralID: leader)
+        s.connection = .connected
+        s.set.formingBase = 0                             // first follower: A is a lone leader
+        s.set.phase = .forming(candidate: candidate)
+        let (out, effects) = AppReducer.reduce(s, .timer(.joinDeadline(candidate: candidate)))
+        #expect(out.set.phase == .failed)
+        #expect(effects.contains(.send(.disband)))        // no zombie leader
+    }
+
+    // MARK: A drop mid-add must cancel the join deadline so it can't fire a false .failed while blind (HIGH 4)
+
+    @Test func disconnectMidFormingCancelsJoinDeadline() {
+        var s = AppState.initial(hasPrimed: true, lastPeripheralID: leader)
+        s.connection = .connected
+        s.set.phase = .forming(candidate: candidate)
+        let (_, effects) = AppReducer.reduce(s, .ble(.disconnected(reason: nil)))
+        #expect(effects.contains(.cancelJoinDeadline))
     }
 }

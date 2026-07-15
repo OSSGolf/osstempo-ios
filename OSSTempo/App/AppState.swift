@@ -34,6 +34,8 @@ nonisolated struct AppState: Equatable {
     var lastConnectedID: PeripheralID?      // for the reconnect ladder / persistence
 
     var set: SetState = .initial            // the parallel multi-stick "sync" axis (SetState.swift)
+    var setNotice: SetNotice?               // transient toast for an async set outcome (ended / disband failed)
+    var noticeSeq: Int = 0                  // monotonic token source so repeat notices re-fire (reducer is pure)
 
     static func initial(hasPrimed: Bool, lastPeripheralID: PeripheralID?) -> AppState {
         AppState(
@@ -64,23 +66,27 @@ nonisolated struct AppState: Equatable {
     /// (connection, set), so it is exhaustively unit-testable and can never assert
     /// more than the app observes.
     var setDisplay: SetDisplay {
+        // Blind guard (UX §7 Rule B): every set state is observable ONLY over the live BLE link to the
+        // leader (…0012). If that link isn't up we assert NOTHING about the set — for the transient
+        // add/disband phases too, not just .synced (else a mid-add drop shows "Linking…" while blind).
+        let blind: Bool = { if case .connected = connection { return false }; return true }()
         switch set.phase {
         case .solo:       return .none
-        case .scanForAdd: return .scanningForAdd
-        case .forming:    return .forming
-        case .failed:     return .failed
-        case .disbanding: return .disbanding
+        case .scanForAdd: return blind ? .reconnectingControls : .scanningForAdd
+        case .forming:    return blind ? .reconnectingControls : .forming
+        case .failed:     return blind ? .reconnectingControls : .failed
+        case .disbanding: return blind ? .reconnectingControls : .disbanding
         case .synced:
-            // Blind guard (UX §7 Rule B): set health is readable ONLY over the live
-            // BLE link to the leader (…0012). If that link isn't up we assert nothing
-            // about the set — only the phone-link truth.
-            guard case .connected = connection else { return .reconnectingControls }
+            if blind { return .reconnectingControls }
+            // Just reconnected but haven't re-read …0012 yet: the count/members are stale from before the
+            // drop. Assert no health until a fresh report lands, so the chip can't flash a stale green/count.
+            if !set.statusFresh { return .reconnectingControls }
             let f = set.followerCount
             let n = f + 1
             let stale = set.reLinkingCount
             if stale == 0 { return .synced(n: n) }
-            if n == 2 { return .syncedRosterAmber(n: 2) }   // one re-link at N==2: chip GREEN, roster amber
-            return .reLinking(healthy: n - stale, total: n) // N>=3: chip "k of N"
+            if n == 2 { return .syncedRosterAmber(n: 2) }        // one re-link at N==2: chip GREEN, roster amber
+            return .reLinking(healthy: max(0, n - stale), total: n) // N>=3: chip "k of N" (clamp: truncated …0012 can't go negative)
         }
     }
 }

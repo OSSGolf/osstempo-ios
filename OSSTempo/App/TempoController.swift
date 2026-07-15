@@ -282,6 +282,8 @@ final class TempoController {
         state.set = .initial               // deliberate leave: drop the set view (else setDisplay shows a
                                            // frozen "Reconnecting" while idle, and a stale set leaks into
                                            // a connect to a different trainer via forgetDevice()).
+        joinDeadlineTask?.cancel(); joinDeadlineTask = nil        // no add/disband timer may outlive the link (HIGH 4)
+        disbandTimeoutTask?.cancel(); disbandTimeoutTask = nil
         transport.send(.disconnect)
     }
 
@@ -292,6 +294,8 @@ final class TempoController {
     }
 
     func clearError() { state.lastError = nil }
+
+    func clearSetNotice() { state.setNotice = nil }
 
     // MARK: Intents — sync (multi-stick)
 
@@ -309,11 +313,20 @@ final class TempoController {
     func cancelAddScan() {
         transport.send(.stopScan)
         transport.send(.cancelCandidate)                   // abort any in-flight candidate link (Fix C/D)
+        joinDeadlineTask?.cancel(); joinDeadlineTask = nil
+        // Adding to an ALREADY-LIVE set (F>0)? Cancelling must preserve it — just drop the candidate and
+        // stay synced. Disbanding/clearing here would dissolve the whole set the user still has (BLOCKER 2).
+        if state.set.followerCount > 0 {
+            state.set.phase = .synced
+            state.set.pendingKey = nil
+            state.set.candidateScan = []
+            return
+        }
+        // First-follower add: A was told becomeLeader → tear it back down and drop the (empty) set view.
         switch state.set.phase {
-        case .forming, .failed: transport.send(.disband)   // A was told becomeLeader — tear it back down
+        case .forming, .failed: transport.send(.disband)
         default: break
         }
-        joinDeadlineTask?.cancel(); joinDeadlineTask = nil
         state.set = .initial
     }
 
@@ -322,6 +335,7 @@ final class TempoController {
     func addStick(_ candidate: PeripheralID) {
         guard isDeviceConnected else { return }
         let key = SessionKey(raw: UUID())
+        state.set.formingBase = state.set.followerCount   // join = a RISE above this; also marks add-to-live-set
         state.set.phase = .forming(candidate: candidate)
         state.set.pendingKey = key
         transport.send(.stopScan)

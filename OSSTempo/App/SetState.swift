@@ -19,6 +19,21 @@ import Foundation
 /// `.reLinking` == the leader's last-heard-age for this follower is stale (UX §7 / §13-ask-1).
 nonisolated enum MemberHealth: Sendable, Equatable { case synced, reLinking }
 
+/// A transient, user-facing set outcome the async lifecycle can't otherwise surface (the reducer
+/// computes these but they were previously silent — a set could END or a disband FAIL with no UI, UX §5.5/§8).
+/// `id` is a monotonic token so an identical repeated notice still re-triggers the toast.
+nonisolated struct SetNotice: Sendable, Equatable, Identifiable {
+    enum Kind: Sendable, Equatable { case ended, failed }
+    let id: Int
+    let kind: Kind
+    var text: String {
+        switch kind {
+        case .ended:  return "Sync ended"
+        case .failed: return "Couldn't end sync — your sticks are still linked. Tap Stop syncing again."
+        }
+    }
+}
+
 /// One follower as the leader surfaces it on …0012. `settled` == the clock-locked flag (§13-ask-5).
 nonisolated struct SetMember: Sendable, Equatable, Identifiable {
     let id: PeripheralID
@@ -43,6 +58,10 @@ nonisolated struct SetState: Sendable, Equatable {
     var candidateScan: [DiscoveredDevice] = []      // candidates found while adding
     var pendingKey: SessionKey?                     // session key held while forming (joinSession after candidateConnected)
     var disbandRetried = false                      // one disband re-send before reconciling to "still linked" (UX §5.5)
+    var formingBase: Int = 0                         // F at add-start: join is confirmed by a RISE above this, and
+                                                    // abandoning an add to an ALREADY-LIVE set (base>0) must not disband it
+    var statusFresh: Bool = false                   // has a …0012 landed since the current connect? Gates .synced so a
+                                                    // reconnect can't flash the pre-drop (stale) count before the re-read
 
     static let initial = SetState()
 

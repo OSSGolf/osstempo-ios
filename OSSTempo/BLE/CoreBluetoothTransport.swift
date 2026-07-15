@@ -61,6 +61,8 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
     private var candidate: CBPeripheral?
     private var candidateID: PeripheralID?
     private var candidateSessionChar: CBCharacteristic?
+    private var candidateGen = 0                        // invalidates a stale candidate watchdog on teardown
+    private let candidateTimeout: TimeInterval = 8.0    // covers connect + discover + joinSession + firmware BLE-drop
 
     override init() {
         (events, cont) = AsyncStream<BLEEvent>.makeStream(bufferingPolicy: .unbounded)
@@ -141,6 +143,11 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
     /// not object identity — a stale CBPeripheral could otherwise be misrouted to the primary). Fix C.
     private func isCandidate(_ p: CBPeripheral) -> Bool { p.identifier == candidateID?.raw }
 
+    /// True iff `p` is the CURRENT primary link. A cancelled/replaced candidate's `cancelPeripheralConnection`
+    /// is async, so its `didDisconnect`/`didFailToConnect` can arrive AFTER `candidateID` was nilled — those
+    /// must be ignored, NOT misrouted into a primary teardown (which would report the good stick as dropped).
+    private func isPrimary(_ p: CBPeripheral) -> Bool { p.identifier == peripheral?.identifier }
+
     private func connectCandidate(_ id: PeripheralID) {
         ensureCentral()
         if let existing = candidate { central?.cancelPeripheralConnection(existing) }   // Fix C: no leaked prior candidate
@@ -149,9 +156,19 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
         candidate = p; candidateID = id; candidateSessionChar = nil
         p.delegate = self
         central?.connect(p, options: nil)
+        // CoreBluetooth's connect never times out; arm a watchdog so a candidate that never connects OR
+        // never drops BLE after joinSession (rejected/buggy follower) can't leak the connection forever.
+        candidateGen += 1
+        let gen = candidateGen
+        bleQueue.asyncAfter(deadline: .now() + candidateTimeout) { [weak self] in
+            guard let self, self.candidateGen == gen, self.candidateID == id else { return }
+            self.clearCandidate()
+            self.emit(.candidateFailed(id))
+        }
     }
 
     private func clearCandidate() {
+        candidateGen += 1                                                 // invalidate any pending candidate watchdog
         if let p = candidate { central?.cancelPeripheralConnection(p) }   // Fix D: release the BLE slot on failure/abort
         candidate = nil; candidateID = nil; candidateSessionChar = nil
     }
@@ -194,6 +211,9 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
     private func beginConnect(_ id: PeripheralID, warm: Bool) {
         wantScan = false
         central?.stopScan()
+        // Fix: never leak a prior primary. A connect/reconnect to a DIFFERENT device while one is live
+        // must cancel the old link (its later disconnect is then ignored by the isPrimary guard).
+        if let old = peripheral, old.identifier != id.raw { central?.cancelPeripheralConnection(old) }
         let target: CBPeripheral?
         if warm, let lk = lastKnown, lk.identifier == id.raw {
             target = lk                                              // warm reconnect (most reliable)
@@ -319,6 +339,7 @@ nonisolated extension CoreBluetoothTransport: CBCentralManagerDelegate {
             emit(.candidateFailed(id))
             return
         }
+        guard isPrimary(peripheral) else { return }   // stale/replaced candidate's async failure — not the primary
         clearConnectionState()
         emit(.connectFailed(PeripheralID(raw: peripheral.identifier)))
     }
@@ -328,6 +349,10 @@ nonisolated extension CoreBluetoothTransport: CBCentralManagerDelegate {
             clearCandidate()   // the candidate drops BLE by design after joinSession — expected, silent
             return
         }
+        // A cancelled/replaced candidate (candidateID already nilled) or an already-torn-down primary lands
+        // here too; only the CURRENT primary's drop is a real disconnect. Otherwise we'd falsely report the
+        // live stick as gone whenever the user cancels an add after the candidate connected.
+        guard isPrimary(peripheral) else { return }
         clearConnectionState()
         emit(.disconnected(reason: error?.localizedDescription))
     }
@@ -422,6 +447,8 @@ nonisolated extension CoreBluetoothTransport: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
-        chars = [:]   // static GATT; if this ever fires, force re-discovery on next connect
+        // static GATT; if this ever fires, drop ALL cached handles (incl. the sync chars) so a stale
+        // …0012/…0013 ref can't be used, and force full re-discovery on the next connect.
+        chars = [:]; followerStatusChar = nil; sessionCmdChar = nil
     }
 }
