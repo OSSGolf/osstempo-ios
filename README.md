@@ -5,6 +5,8 @@ tempo trainer (firmware + hardware spec live in the separate `osstempo` repo). C
 Bluetooth, pick a mode, trigger strokes, and tune the swing with a live on-strip reach preview.
 Dev-only — no App Store.
 
+Part of [OSSGolf](https://ossgolf.com), open source golf projects.
+
 ## Architecture
 
 Four layers, one-way dependencies, Swift 6 strict concurrency:
