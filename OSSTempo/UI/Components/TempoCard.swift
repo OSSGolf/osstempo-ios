@@ -12,6 +12,7 @@ import SwiftUI
 struct TempoCard: View {
     let settings: TempoSettings
     let followLinked: Bool
+    var flipped: Bool = false          // mirror the mini strip glyphs with the hero strip
     let onDrag: (Param, Int) -> Void
     let onCommit: (Param, Int) -> Void
     let onToggleFollowLink: (Bool) -> Void
@@ -61,6 +62,7 @@ struct TempoCard: View {
     private func glyph(_ p: Param) -> StripGlyph {
         StripGlyph(aspect: p.glyphAspect,
                    amberFrac: min(max(0.5 + Double(settings.active.reachLeds) / 143.0, 0.5), 0.97),
+                   flipped: flipped,
                    showExtent: settings.mode == .full)
     }
 }

@@ -36,6 +36,7 @@ enum A11yID {
     static let previewIndicator = "preview-indicator"     // visible only while previewing
 
     static let railsToggle = "rails-toggle"
+    static let flipToggle = "flip-toggle"
     static let aimDotToggle = "aim-dot-toggle"
     static let aimWhenPicker = "aim-when-picker"
     static let overflowMenu = "overflow-menu"

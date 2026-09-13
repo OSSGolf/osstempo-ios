@@ -68,6 +68,10 @@ nonisolated enum BLEEvent: Sendable, Equatable {
     case discovered(DiscoveredDevice)
     case connecting(PeripheralID), connectFailed(PeripheralID)
     case servicesReady, servicesUnsupported, syncComplete
+    /// Optional characteristics this device does not implement (see `Param.optionalParams`).
+    /// Advisory, emitted just before `.servicesReady` and only when non-empty, so older firmware
+    /// still connects and the UI can disable exactly the affected controls instead of guessing.
+    case paramsUnsupported(Set<Param>)
     case value(Param, Int)
     case writeAck(WriteToken), writeFailed(Param, token: WriteToken)
     case disconnected(reason: String?)

@@ -14,6 +14,7 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
 
     enum Scenario: String {
         case normal, writeFail, dropConnect, btOff, missingChar, bootFull
+        case missingFlip   // firmware predating …0014: connects fine, orientation control disabled
         case hangConnect   // yields .connecting then nothing (exercises the connect-timeout)
         case addFail       // candidate connects but never joins (follower-count never rises → join deadline)
         case disbandLost   // disband write "lost": no teardown observed (exercises the re-send/reconcile)
@@ -28,6 +29,7 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
     private let scenario: Scenario
     private var device: TempoSettings
     private var deviceControl: Control
+    private var deviceFlip = 0                  // …0014, device-local orientation (lives outside TempoSettings)
     private var centralEmitted = false
     private var firstDataWriteFailed = false
 
@@ -90,7 +92,9 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
                 cont.yield(.connecting(id)); return   // no servicesReady → connect-timeout fires
             }
             cont.yield(.connecting(id))
-            cont.yield(scenario == .missingChar ? .servicesUnsupported : .servicesReady)
+            if scenario == .missingChar { cont.yield(.servicesUnsupported); return }
+            if scenario == .missingFlip { cont.yield(.paramsUnsupported([.flip])) }
+            cont.yield(.servicesReady)
         case .disconnect:
             cont.yield(.disconnected(reason: nil))
         case .subscribeControl:
@@ -179,6 +183,7 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         cont.yield(.value(.holdMs, device.global.holdMs))
         cont.yield(.value(.restMs, device.global.restMs))
         cont.yield(.value(.railsLit, device.global.railsLit))
+        if scenario != .missingFlip { cont.yield(.value(.flip, deviceFlip)) }
         cont.yield(.value(.control, Int(deviceControl.rawValue)))
         for p in Param.perModeParams {
             cont.yield(.value(p, device.active.value(for: p) ?? 0))
@@ -204,6 +209,8 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
             deviceControl = Control(rawValue: UInt8(v)) ?? deviceControl
         case .mode:
             device.mode = Mode(rawValue: UInt8(v)) ?? .putt          // refreshModeChars: active profile changes
+        case .flip:
+            deviceFlip = v                                           // device-local orientation, not in TempoSettings
         default:
             device.apply(v, for: param)
         }

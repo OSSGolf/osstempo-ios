@@ -20,6 +20,22 @@ nonisolated struct AppState: Equatable {
     var connection: ConnectionState
     var settings: TempoSettings
     var control: Control
+
+    /// Physical strip orientation (0 normal / 1 mirrored end-for-end), as last read from or written
+    /// to the connected stick. Device-owned, exactly like `control` — and deliberately NOT part of
+    /// `TempoSettings`/`GlobalSettings`, because that is what a saved `Configuration` snapshots:
+    /// orientation describes how a stick is lying on the ground, not how a stroke is shaped, so
+    /// loading a practice setup must never rotate the strip. Keeping it out of the type means that
+    /// invariant is structural rather than a comment someone has to remember.
+    ///
+    /// It is a cache of the CONNECTED device. A user with two sticks sees whichever they last
+    /// talked to; the connect read-back is authoritative.
+    var flip: Int = 0
+
+    /// Optional characteristics the connected device does not implement (`Param.optionalParams`).
+    /// Drives disabling the affected control rather than pretending a write happened.
+    var unsupportedParams: Set<Param> = []
+
     var discovered: [DiscoveredDevice]
     var previewActive: Bool
     var reachDragActive: Bool

@@ -63,7 +63,10 @@ struct ControlView: View {
                         onReachEnd: { controller.endReachPreview() },
                         onReachAdjust: { controller.commit(.reachLeds, $0) },
                         railsLit: s.global.railsLit != 0,
+                        flipped: state.flip != 0,
                         stickCount: controller.state.displayedStickCount)   // honesty-gated N (same source as the chip)
+                    rowDivider
+                    flipRow
                 }
 
                 TransportBar(control: state.control, isEnabled: controlsEnabled,
@@ -71,6 +74,7 @@ struct ControlView: View {
 
                 TempoCard(settings: s,
                           followLinked: controller.isFollowLinkedActive,
+                          flipped: state.flip != 0,
                           onDrag: { controller.drag($0, $1) },
                           onCommit: { controller.commit($0, $1) },
                           onToggleFollowLink: { controller.setFollowLinked($0) })
@@ -178,6 +182,35 @@ struct ControlView: View {
             rowDivider
             paramRow(.restMs, "Rest", s.global.restMs, 0...8000, unit: "ms")
         }
+    }
+
+    /// Orientation lives on the hero strip card, not in "Look" (brightness / dot visibility) and not
+    /// in the shared parameter sections. Two reasons. It is direct manipulation: the toggle sits on
+    /// the exact picture it transforms, so the strip mirrors under the user's thumb as they tap. And
+    /// it is the one control here that is NOT part of the saved setup — it describes the physical
+    /// stick, so putting it beside brightness and rails, which a configuration does snapshot, would
+    /// invite exactly the "did I just change my 7-iron?" confusion the storage design avoids.
+    private var flipRow: some View {
+        let unsupported = state.unsupportedParams.contains(.flip)
+        let connected: Bool = { if case .connected = state.connection { return true } else { return false } }()
+        let disabled = unsupported || !connected
+        return Toggle(isOn: Binding(
+            get: { state.flip != 0 },
+            set: { controller.setFlip($0) }
+        )) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Reverse stick direction").font(Fonts.label(.subheadline, weight: .medium))
+                Text(unsupported ? "This stick's firmware is older than this setting. Reflash it to reverse the strip."
+                                 : (connected ? Param.flip.caption : "Connect a stick to reverse it."))
+                    .font(.caption2).foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .tint(Theme.green)
+        .foregroundStyle(Theme.textPrimary)
+        .disabled(disabled)
+        .opacity(disabled ? 0.55 : 1)
+        .accessibilityIdentifier(A11yID.flipToggle)
+        .accessibilityValue(state.flip != 0 ? "Reversed" : "Normal")
     }
 
     private var lookSection: some View {

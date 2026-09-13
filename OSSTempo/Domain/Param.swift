@@ -4,7 +4,7 @@
 //
 //  The GATT parameter registry — the single source of truth mapping each tunable
 //  to its characteristic UUID, byte width, scope, clamp range, and NOTIFY flag.
-//  Mirrored from the firmware (`tempo_trainer.ino`), verified 16/16.
+//  Mirrored from the firmware (`tempo_trainer.ino`), verified 17/17.
 //
 
 import Foundation
@@ -12,13 +12,21 @@ import Foundation
 nonisolated enum Param: CaseIterable, Sendable {
     case backswingMs, downswingMs, reachLeds, brightness, control,
          getReadyMs, holdMs, restMs, mode, topHoldMs, release, followMs, railsLit,
-         aim2Enabled, aim2Led, aim2When
+         aim2Enabled, aim2Led, aim2When, flip
 
     enum Width: Sendable { case u8, u16 }
 
     /// Ownership, not persistence. Only `.runtime` (control) is non-persisted on
     /// the device; `.perMode` and `.global` are both persisted to NVS.
     enum Scope: Sendable { case perMode, global, runtime }
+
+    /// Characteristics a device may legitimately not have. Everything else is required: a stick
+    /// missing one is not a tempo trainer. `flip` (0014) is newer than the rest of the table, so an
+    /// un-reflashed stick must still connect and work — it just cannot be reoriented. Keeping the
+    /// gate at "all required present" rather than "all present" is what stops one new tunable from
+    /// turning every older stick into an "incompatible device".
+    static let optionalParams: Set<Param> = [.flip]
+    static var requiredParams: [Param] { allCases.filter { !optionalParams.contains($0) } }
 
     /// Per-mode characteristics that `refreshModeChars()` rewrites on a mode switch.
     static let perModeParams: [Param] = [.backswingMs, .downswingMs, .reachLeds, .topHoldMs, .release, .followMs,
@@ -43,6 +51,7 @@ nonisolated enum Param: CaseIterable, Sendable {
         case .aim2Enabled: return "000f"
         case .aim2Led:     return "0010"
         case .aim2When:    return "0011"
+        case .flip:        return "0014"      // 0012/0013 are the sync command/status chars, not Params
         }
     }
 
@@ -52,7 +61,7 @@ nonisolated enum Param: CaseIterable, Sendable {
     var width: Width {
         switch self {
         case .reachLeds, .brightness, .control, .mode, .release, .railsLit,
-             .aim2Enabled, .aim2Led, .aim2When: return .u8
+             .aim2Enabled, .aim2Led, .aim2When, .flip: return .u8
         case .backswingMs, .downswingMs, .getReadyMs, .holdMs, .restMs, .topHoldMs, .followMs: return .u16
         }
     }
@@ -61,7 +70,7 @@ nonisolated enum Param: CaseIterable, Sendable {
         switch self {
         case .backswingMs, .downswingMs, .reachLeds, .topHoldMs, .release, .followMs,
              .aim2Enabled, .aim2Led, .aim2When: return .perMode
-        case .brightness, .getReadyMs, .holdMs, .restMs, .mode, .railsLit: return .global
+        case .brightness, .getReadyMs, .holdMs, .restMs, .mode, .railsLit, .flip: return .global
         case .control: return .runtime
         }
     }
@@ -73,7 +82,7 @@ nonisolated enum Param: CaseIterable, Sendable {
         case .getReadyMs: return 1000
         case .backswingMs, .downswingMs, .holdMs, .restMs, .topHoldMs, .followMs: return 10
         case .reachLeds, .brightness, .release, .mode, .control, .railsLit,
-             .aim2Enabled, .aim2Led, .aim2When: return 1
+             .aim2Enabled, .aim2Led, .aim2When, .flip: return 1
         }
     }
 
@@ -95,6 +104,7 @@ nonisolated enum Param: CaseIterable, Sendable {
         case .aim2Enabled: return 0...1
         case .aim2Led:     return 1...142         // absolute LED index, 1...NUM_LEDS-2
         case .aim2When:    return 0...3           // 0 address / 1 top / 2 downswing / 3 impact
+        case .flip:        return 0...1           // 0 normal / 1 strip mirrored end-for-end
         }
     }
 

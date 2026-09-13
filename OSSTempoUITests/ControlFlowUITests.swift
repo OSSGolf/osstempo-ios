@@ -57,6 +57,16 @@ final class ControlFlowUITests: XCTestCase {
         XCTAssertTrue(app.switches["rails-toggle"].waitForExistence(timeout: 3))
     }
 
+    func testFlipToggleOnTheStripCard() {
+        // Orientation sits on the hero strip card, not in "Look": it is the one control here that
+        // is not part of the saved setup, and it belongs on the picture it transforms.
+        let app = connectedApp()
+        openActiveEditor(app)
+        let toggle = app.switches["flip-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+        XCTAssertTrue(toggle.isEnabled, "a connected stick with current firmware can be reversed")
+    }
+
     func testTransportSetPointShowsPreview() {
         let app = connectedApp()
         openActiveEditor(app)

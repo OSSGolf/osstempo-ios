@@ -31,6 +31,10 @@ struct StripGlyph: View {
     let aspect: StripAspect
     /// Amber (top-of-backswing) position as a fraction of the strip width, from center + reach.
     var amberFrac: Double = 0.80
+    /// Mirror the glyph with the hero strip. These are little pictures of the same 144-LED layout,
+    /// drawn in the same visual language and sitting on the same screen — so if the strip above
+    /// runs right-to-left and these still run left-to-right, they contradict each other.
+    var flipped: Bool = false
     /// Show the red full-extent dots at the ends (full-swing mode).
     var showExtent: Bool = false
     /// 0...1 dim for the brightness aspect.
@@ -44,7 +48,10 @@ struct StripGlyph: View {
             .accessibilityHidden(true)   // the caption carries the meaning for VoiceOver
     }
 
-    private var followFrac: Double { 1 - amberFrac }   // mirror of amber across center
+    /// Amber's drawn position. Every other landmark is expressed relative to this or to centre,
+    /// so mirroring here mirrors the whole glyph — arrows, bars and hold marks included.
+    private var amber: Double { flipped ? 1 - amberFrac : amberFrac }
+    private var followFrac: Double { 1 - amber }        // mirror of amber across center
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize) {
         let midY = size.height / 2
@@ -64,7 +71,7 @@ struct StripGlyph: View {
         }
 
         let cx = size.width * 0.5
-        let ax = size.width * amberFrac
+        let ax = size.width * amber
         let fx = size.width * followFrac
 
         // Aspect-specific annotation drawn under the reference dots.
@@ -110,7 +117,7 @@ struct StripGlyph: View {
 
         // Purple weight-shift dot, a couple of LEDs to the follow (left) side of impact.
         if aspect == .aimDot {
-            ctx.fill(dot(size.width * 0.44, midY, 3), with: .color(Theme.purple))
+            ctx.fill(dot(size.width * (flipped ? 0.56 : 0.44), midY, 3), with: .color(Theme.purple))
         }
     }
 

@@ -77,7 +77,9 @@ nonisolated enum VisualizerModel {
         String(format: "%.1f : 1", s.tempoRatio)
     }
 
-    static func accessibilitySummary(_ s: TempoSettings, _ control: Control) -> String {
+    /// `flipped` is spoken because the mirror is the one piece of state a VoiceOver user cannot
+    /// perceive from the visualizer at all.
+    static func accessibilitySummary(_ s: TempoSettings, _ control: Control, flipped: Bool = false) -> String {
         let modeName = s.mode == .putt ? "Putt" : "Full swing"
         let reach = s.active.reachLeds
         let cm = Int((Double(reach) * StrokeKinematics.cmPerLed).rounded())
@@ -88,6 +90,7 @@ nonisolated enum VisualizerModel {
         case .single:  stateText = "Single stroke"
         case .preview: stateText = "Aiming"
         }
-        return "\(modeName) mode. Tempo \(ratioText(s)). Reach \(reach) LEDs, \(cm) centimeters. \(stateText)."
+        let orientation = flipped ? " Strip reversed." : ""
+        return "\(modeName) mode. Tempo \(ratioText(s)). Reach \(reach) LEDs, \(cm) centimeters. \(stateText).\(orientation)"
     }
 }

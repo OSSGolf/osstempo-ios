@@ -20,6 +20,12 @@ struct StripView: View {
     let onReachEnd: () -> Void
     let onReachAdjust: (Int) -> Void   // VoiceOver: atomic ±1 commit (no drag state)
     var railsLit: Bool = true
+    /// Mirror the drawn strip end-for-end, matching a stick running in the reversed orientation.
+    /// Applies to EVERY band: the app can only ever read the connected stick's orientation
+    /// (followers go BLE-quiet while synced), and drawing some bands mirrored and others not would
+    /// assert that the others are definitely unmirrored — which the app does not know — while also
+    /// breaking the one thing stacked strips exist to say, that a set moves in lockstep.
+    var flipped: Bool = false
     var stickCount: Int = 1            // set size (followers + 1). >1 stacks N SYNCED strips so a paired
                                        // set reads as multiple sticks even though they animate identically.
 
@@ -48,7 +54,7 @@ struct StripView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(stickRows > 1 ? "Stroke visualizer for \(stickRows) sticks and reach control"
                                           : "Stroke visualizer and reach control")
-        .accessibilityValue(VisualizerModel.accessibilitySummary(settings, control))
+        .accessibilityValue(VisualizerModel.accessibilitySummary(settings, control, flipped: flipped))
         .accessibilityIdentifier(A11yID.reachHandle)
         .accessibilityAdjustableAction { direction in
             // Atomic ±1 commit — never enters the drag-disable/preview state, so a
@@ -111,9 +117,9 @@ struct StripView: View {
         }
     }
 
-    private func xFrac(ledFromCenter: Double) -> Double {
-        0.5 + ledFromCenter / Double(Self.ledCount - 1)
-    }
+    /// All index↔position arithmetic, including the flip, lives in the pure `StripGeometry`
+    /// (Domain) so it is unit-testable without standing up a View.
+    private var geo: StripGeometry { StripGeometry(flipped: flipped) }
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize, comet elapsed: TimeInterval?, midY: Double) {
         // Faint dot bed.
@@ -130,7 +136,7 @@ struct StripView: View {
         let showRefs: Bool = { if case .staticBall = visualizerMode { return false } else { return true } }()
         if showRefs {
             for dot in VisualizerModel.referenceDots(settings) where railsVisible || dot.role == .aim2 {
-                let x = size.width * xFrac(ledFromCenter: Double(dot.ledFromCenter))
+                let x = size.width * geo.xFrac(ledFromCenter: Double(dot.ledFromCenter))
                 ctx.fill(circle(x, midY, 4), with: .color(color(for: dot.role)))
             }
         } else {
@@ -149,21 +155,20 @@ struct StripView: View {
             return
         }
 
-        // Comet, clipped to the active segment's bounds (mirrors the firmware bounding).
+        // Comet, clipped to the active segment's bounds (mirrors the firmware bounding). Head,
+        // trail and clip are all computed in LED space and only then mapped to x, so the tail still
+        // trails the head and the clip still admits it when the strip is mirrored.
+        let half = StrokeKinematics.half
         let p = StrokeKinematics.position(at: elapsed, settings)
         let pPrev = StrokeKinematics.position(at: elapsed - 0.02, settings)
         let dir: Double = p >= pPrev ? 1 : -1
         let bounds = StrokeKinematics.cometBounds(at: elapsed, settings)
-        let loX = size.width * xFrac(ledFromCenter: bounds.lo * StrokeKinematics.half)
-        let hiX = size.width * xFrac(ledFromCenter: bounds.hi * StrokeKinematics.half)
-        let headX = size.width * xFrac(ledFromCenter: p * StrokeKinematics.half)
-        let step = size.width / Double(Self.ledCount - 1)
-        for k in 0..<6 {
-            let x = headX - dir * Double(k) * step * 1.2
-            guard x >= loX - 1 && x <= hiX + 1 else { continue }   // bound the comet to the rails
-            let r = 3.5 - Double(k) * 0.45
-            guard r > 0 else { continue }
-            ctx.fill(circle(x, midY, r), with: .color(Theme.comet.opacity(1 - Double(k) * 0.16)))
+        let dots = geo.cometTail(head: p * half, dir: dir,
+                                 bounds: (lo: bounds.lo * half, hi: bounds.hi * half),
+                                 tolerance: StripGeometry.slopLeds(width: Double(size.width)))
+        for dot in dots {
+            let x = size.width * geo.xFrac(ledFromCenter: dot.ledFromCenter)
+            ctx.fill(circle(x, midY, dot.radius), with: .color(Theme.comet.opacity(dot.opacity)))
         }
     }
 
@@ -183,7 +188,7 @@ struct StripView: View {
     // MARK: Reach handle
 
     private func reachHandle(width: CGFloat, midY: Double) -> some View {
-        let x = width * xFrac(ledFromCenter: Double(settings.active.reachLeds))
+        let x = width * geo.xFrac(ledFromCenter: Double(settings.active.reachLeds))
         let dim = (control == .idle)
         return Circle()
             .stroke(Theme.amber.opacity(dim ? 0.5 : 1), lineWidth: 2.5)
@@ -195,15 +200,15 @@ struct StripView: View {
 
     private func ledFromX(_ x: CGFloat, width: CGFloat) -> Int {
         guard width > 0 else { return settings.active.reachLeds }
-        let ledFromCenter = (Double(x / width) - 0.5) * Double(Self.ledCount - 1)
-        return Int(ledFromCenter.rounded()).clamped(to: Param.reachLeds.clampRange)
+        let led = geo.ledFromCenter(xFrac: Double(x / width))   // exact inverse of geo.xFrac
+        return Int(led.rounded()).clamped(to: Param.reachLeds.clampRange)
     }
 
     private func reachGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 3)
             .onChanged { g in
                 if !dragging && !dragRejected {
-                    let handleX = width * xFrac(ledFromCenter: Double(settings.active.reachLeds))
+                    let handleX = width * geo.xFrac(ledFromCenter: Double(settings.active.reachLeds))
                     if abs(g.startLocation.x - handleX) <= Self.grabRadius {
                         dragging = true
                         onReachBegin()

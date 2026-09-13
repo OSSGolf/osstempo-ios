@@ -605,6 +605,23 @@ intent.
   with `-parallel-testing-enabled NO` (parallel clones hit launch races on this machine).
 
 ### 14.2 Features added after first ship (review-converged)
+- **`0014 flip`** (u8, global, persisted on the device, default 0) — runs the stroke the other way
+  down the stick, for left-handers or a stick lying the other way round. The firmware mirrors the
+  finished LED frame end-for-end at its single output choke point, so every element flips together
+  and no stroke math changes.
+
+  Three decisions worth keeping: (a) orientation lives on **`AppState`**, beside `control`, *not* in
+  `GlobalSettings` — `Configuration.applied(to:)` assigns `s.global` wholesale, so a config-borne
+  flip would rotate a physical stick every time a saved setup was loaded. Keeping it out of the type
+  makes that invariant structural rather than a comment. (b) It is **device-local**: it is not
+  carried in the sync beacon, so a leader can never rotate a follower's strip. A follower is
+  BLE-quiet while in a set, so orientation is set before joining. (c) It is the only **optional**
+  `Param`, so older firmware still connects (§ README BLE contract).
+
+  On screen, `StripGeometry` (Domain) owns the index↔position mapping and the comet trail, in LED
+  space, so the mirror is a pure, testable transform: mapping and inverse stay exact inverses (or a
+  mirrored reach drag collapses to minimum reach), and the tail still trails the head inside an
+  ordered clip (or the comet vanishes). `StripView` is a renderer over it.
 - **GATT grew to 13 characteristics** — added `000e railsLit` (u8, global, persisted, default 1):
   keep the green impact + amber backswing (and red extents, full) dots lit as the comet's bounding
   "walls". Exposed as a toggle in the Look section.

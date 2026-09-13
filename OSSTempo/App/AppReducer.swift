@@ -76,6 +76,10 @@ nonisolated enum AppReducer {
 
         case .connecting(let id):
             s.lastConnectedID = id
+            // Capability is per-device: start each connection assuming everything is supported and
+            // let service discovery say otherwise, or a stick with old firmware would leave the
+            // orientation control disabled for the next, newer stick the user connects to.
+            s.unsupportedParams = []
             switch s.connection {
             case .reconnecting:
                 break   // stay; the per-attempt connect-timeout is already armed
@@ -130,6 +134,9 @@ nonisolated enum AppReducer {
         case .value(let param, let v):
             applyValue(&s, param, v)
 
+        case .paramsUnsupported(let params):
+            s.unsupportedParams = params
+
         case .writeAck(let token):
             guard case .connected = s.connection else { s.inFlightValue[token] = nil; break }
             if let param = s.pending.first(where: { $0.value == token })?.key {
@@ -141,7 +148,7 @@ nonisolated enum AppReducer {
         case .writeFailed(let param, let token):
             guard case .connected = s.connection else { s.inFlightValue[token] = nil; break }
             if s.pending[param] == token {
-                if let last = s.lastConfirmed[param] { s.settings.apply(last, for: param) }  // revert
+                if let last = s.lastConfirmed[param] { applyConfirmed(&s, param, last) }     // revert
                 s.pending[param] = nil
                 s.lastError = .writeFailed(param)
                 effects.append(.haptic(.warning))
@@ -181,6 +188,14 @@ nonisolated enum AppReducer {
         }
     }
 
+    /// Route a device-authoritative value into the slot that owns it. `flip` lives on `AppState`
+    /// rather than in `TempoSettings` (see `AppState.flip`), so both the read-back path and the
+    /// write-failure revert have to go through here rather than `settings.apply` alone.
+    private static func applyConfirmed(_ s: inout AppState, _ param: Param, _ v: Int) {
+        if param == .flip { s.flip = v.clamped(to: Param.flip.clampRange); return }
+        s.settings.apply(v, for: param)
+    }
+
     private static func applyValue(_ s: inout AppState, _ param: Param, _ v: Int) {
         guard s.isConnectedPhase else { return }   // phase-guard: drop orphaned progress
 
@@ -197,12 +212,12 @@ nonisolated enum AppReducer {
             if param.scope == .perMode {
                 s.syncBuffer[param] = v             // hold until mode lands (flushed at syncComplete)
             } else {
-                s.settings.apply(v, for: param)
+                applyConfirmed(&s, param, v)
                 s.lastConfirmed[param] = v
             }
         } else {                                    // connected
             if s.pending[param] != nil { return }   // stale-read guard: a read can't clobber a fresh edit
-            s.settings.apply(v, for: param)
+            applyConfirmed(&s, param, v)
             s.lastConfirmed[param] = v
         }
     }

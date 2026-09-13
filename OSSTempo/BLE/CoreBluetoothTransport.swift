@@ -243,7 +243,7 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
     private func beginInitialSync() {
         pendingReads = []; reReadIssued = []
         // mode first, then globals + control + active per-mode chars.
-        let order: [Param] = [.mode, .brightness, .getReadyMs, .holdMs, .restMs, .railsLit, .control] + Param.perModeParams
+        let order: [Param] = [.mode, .brightness, .getReadyMs, .holdMs, .restMs, .railsLit, .flip, .control] + Param.perModeParams
         for p in order where chars[p] != nil { pendingReads.insert(p) }
         for p in order { if let ch = chars[p] { peripheral?.readValue(for: ch) } }
     }
@@ -402,11 +402,19 @@ nonisolated extension CoreBluetoothTransport: CBPeripheralDelegate {
         for ch in found {
             if let param = Self.paramByUUID[ch.uuid] { chars[param] = ch }
         }
-        // Require all 16 tuning characteristics resolved, else this isn't a compatible device.
-        let missing = Param.allCases.filter { chars[$0] == nil }
+        // Require every REQUIRED tuning characteristic; a stick missing one is not a tempo trainer.
+        // Optional ones (Param.optionalParams — currently just …0014 flip, which post-dates the rest
+        // of the table) are reported instead, so firmware older than a given tunable still connects
+        // and works, with only that one control disabled.
+        let missing = Param.requiredParams.filter { chars[$0] == nil }
         guard missing.isEmpty else {
-            Log.ble.error("incompatible: missing \(missing.count) characteristic(s) with tails [\(missing.map { $0.tail }.joined(separator: ", "), privacy: .public)]")
+            Log.ble.error("incompatible: missing \(missing.count) required characteristic(s) with tails [\(missing.map { $0.tail }.joined(separator: ", "), privacy: .public)]")
             emit(.servicesUnsupported); return
+        }
+        let unsupported = Param.optionalParams.filter { chars[$0] == nil }
+        if !unsupported.isEmpty {
+            Log.ble.info("device lacks optional characteristic(s) [\(unsupported.map { $0.tail }.sorted().joined(separator: ", "), privacy: .public)] — those controls stay disabled")
+            emit(.paramsUnsupported(unsupported))
         }
         emit(.servicesReady)
     }

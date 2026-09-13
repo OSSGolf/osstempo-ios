@@ -50,6 +50,14 @@ UI tests run against an in-memory mock via the `-uitestMockBLE` launch argument 
 
 ## BLE contract
 
-13 characteristics, tails `0002`–`000e`, service `6e400001-b5a3-f393-e0a9-e50e24dcca9e`, all
-little-endian. The registry is mirrored in `OSSTempo/Domain/Param.swift` and verified against the
-firmware. See the GATT table in the `osstempo` repo's `README.md`.
+17 tunable characteristics — tails `0002`–`0011` plus `0014` — on service
+`6e400001-b5a3-f393-e0a9-e50e24dcca9e`, all little-endian. (`0012`/`0013` are the multi-stick
+follower-status and session-command channels; they are not tunables and are optional.) The registry
+is mirrored in `OSSTempo/Domain/Param.swift` and verified against the firmware. See the GATT table
+in the `osstempo` repo's `README.md`.
+
+**Compatibility.** Every tunable except `0014 flip` is required: a device missing one is rejected as
+incompatible. `flip` post-dates the rest of the table and is listed in `Param.optionalParams`, so a
+stick flashed with older firmware still connects and works — the reverse-direction toggle is simply
+disabled with an explanation. After reflashing a stick with a changed characteristic set, toggle the
+iPhone's Bluetooth (or forget the device) to drop the cached GATT table.

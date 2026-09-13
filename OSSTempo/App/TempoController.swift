@@ -67,7 +67,12 @@ final class TempoController {
 
         let hasPrimed = defaults.bool(forKey: Keys.hasPrimed)
         let lastID = defaults.string(forKey: Keys.lastPeripheralID).flatMap(UUID.init).map(PeripheralID.init)
-        state = .initial(hasPrimed: hasPrimed, lastPeripheralID: lastID)
+        // Built in a local: mutating self.state here would touch self before init completes.
+        // Seed orientation from the cache for the stick we last talked to, so a cold launch draws
+        // the strip the way that stick actually runs instead of snapping when the read-back lands.
+        var initialState = AppState.initial(hasPrimed: hasPrimed, lastPeripheralID: lastID)
+        if let lastID { initialState.flip = defaults.integer(forKey: Keys.flipPrefix + lastID.raw.uuidString) }
+        state = initialState
 
         let loaded = store.load()   // local: reading the @Observable property here would touch self
         configurations = loaded
@@ -114,6 +119,10 @@ final class TempoController {
         static let lastPeripheralID = "lastPeripheralID"
         static let activeConfigID = "activeConfigID"
         static let hasSeeded = "hasSeededConfigs"
+        /// Prefix for the per-stick orientation cache; the peripheral UUID is appended.
+        /// Cached only so the visualizer opens in the right orientation before the connect
+        /// read-back lands — the device NVS stays authoritative (DESIGN.md §2).
+        static let flipPrefix = "flip."
     }
 
     func stop() {
@@ -135,9 +144,13 @@ final class TempoController {
     private func handle(_ event: AppEvent) {
         let wasConnectedPhase = state.isConnectedPhase
         let wasConnected = isConnected(state)
+        let priorFlip = state.flip
         let (newState, effects) = AppReducer.reduce(state, event)
         state = newState
         for effect in effects { run(effect) }
+        // The connect read-back is authoritative for orientation; keep the local cache in step so
+        // the next cold launch draws this stick the way it actually runs.
+        if state.flip != priorFlip { cacheFlip(state.flip) }
         // Safety net: a disconnect/teardown mid-drag must strand nothing.
         if wasConnectedPhase, !state.isConnectedPhase, (state.previewActive || state.reachDragActive) {
             forceClearPreview()
@@ -704,6 +717,34 @@ final class TempoController {
     private func rawWrite(_ param: Param, _ value: Int) {
         guard isDeviceConnected else { return }
         transport.send(.write(param, value: value, token: mint()))
+    }
+
+    /// Toggle the physical strip orientation on the connected stick.
+    ///
+    /// Its own intent rather than `commit(_:_:)` because orientation is device state, not part of a
+    /// saved configuration: `commit` ends by re-stamping and disk-saving the active config, which
+    /// for a value the library does not contain would be a write for nothing. Reconciliation is
+    /// kept, though — a failed write reverts the toggle (AppReducer `.writeFailed`).
+    func setFlip(_ on: Bool) {
+        guard !state.unsupportedParams.contains(.flip) else { return }
+        let v = on ? 1 : 0
+        // Make sure a revert has something to revert TO. `activate`/`resetToDefaults` clear
+        // lastConfirmed wholesale, and without a value there the failure path silently leaves the
+        // toggle showing a state the stick never reached.
+        if state.lastConfirmed[.flip] == nil { state.lastConfirmed[.flip] = state.flip }
+        state.flip = v
+        cacheFlip(v)
+        if isDeviceConnected {
+            let token = mintAndTrack(.flip, v)
+            writeScheduler.commit(.flip, v, token)
+        }
+        emitHaptic(.selection)
+    }
+
+    /// Remember this stick's orientation locally (display continuity only — see `Keys.flipPrefix`).
+    private func cacheFlip(_ v: Int) {
+        guard let id = state.lastConnectedID else { return }
+        defaults.set(v, forKey: Keys.flipPrefix + id.raw.uuidString)
     }
 
     private func persistLast(_ id: PeripheralID?) {

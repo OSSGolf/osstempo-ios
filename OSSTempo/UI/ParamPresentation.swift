@@ -28,6 +28,7 @@ extension Param {
         case .aim2Enabled: return "A purple dot on the target side to cue your weight shift and hitting down (full swing)."
         case .aim2Led:     return "Where the purple dot sits. It skips the ball, top, and end dots."
         case .aim2When:    return "When the purple dot appears. It stays lit until the next rep."
+        case .flip:        return "Runs the stroke the other way down the stick. For left-handers, or when the stick is lying the other way round."
         case .control, .mode: return ""
         }
     }
@@ -46,7 +47,9 @@ extension Param {
         case .brightness:  return .brightness
         case .railsLit:    return .rails
         case .aim2Enabled, .aim2Led, .aim2When: return .aimDot
-        case .reachLeds, .control, .mode: return .backswing
+        // The backswing glyph is the right picture for orientation: it draws the ball and an arrow
+        // out to the amber, and it mirrors with the toggle — so it shows the new direction directly.
+        case .flip, .reachLeds, .control, .mode: return .backswing
         }
     }
 
