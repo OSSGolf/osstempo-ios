@@ -34,13 +34,19 @@ struct StripGlyph: View {
     /// Mirror the glyph with the hero strip. These are little pictures of the same 144-LED layout,
     /// drawn in the same visual language and sitting on the same screen — so if the strip above
     /// runs right-to-left and these still run left-to-right, they contradict each other.
-    var flipped: Bool = false
+    var flipped: Bool
     /// Show the red full-extent dots at the ends (full-swing mode).
     var showExtent: Bool = false
     /// 0...1 dim for the brightness aspect.
     var brightnessFrac: Double = 1
 
     private static let bedDots = 31
+
+    /// Amber's unmirrored position for a reach, shared by every caller so the mapping is written
+    /// once. Kept clear of the very ends so the marker stays visible at extreme reach.
+    static func amberFrac(reachLeds: Int) -> Double {
+        min(max(StripGeometry(flipped: false).xFrac(ledFromCenter: Double(reachLeds)), 0.5), 0.97)
+    }
 
     var body: some View {
         Canvas { ctx, size in draw(ctx, size) }

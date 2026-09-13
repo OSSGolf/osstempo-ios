@@ -378,6 +378,11 @@ nonisolated extension CoreBluetoothTransport: CBPeripheralDelegate {
             peripheral.discoverCharacteristics([Self.sessionCmdUUID], for: svc)   // candidate: just …0013
             return
         }
+        // clearCandidate() nils candidateID before the disconnect completes, so a discovery callback
+        // already in flight for a cancelled/timed-out candidate would otherwise fall through here and
+        // be treated as the primary — wiping its characteristic table and reporting the healthy
+        // leader as incompatible. The central-manager callbacks already guard this way.
+        guard isPrimary(peripheral) else { return }
         peripheral.discoverCharacteristics(Self.charUUIDs + [Self.followerStatusUUID, Self.sessionCmdUUID], for: svc)
     }
 
@@ -394,6 +399,7 @@ nonisolated extension CoreBluetoothTransport: CBPeripheralDelegate {
             else { let id = candidateID; clearCandidate(); if let id { emit(.candidateFailed(id)) } }
             return
         }
+        guard isPrimary(peripheral) else { return }   // see didDiscoverServices
         chars = [:]
         let found = service.characteristics ?? []
         followerStatusChar = found.first { $0.uuid == Self.followerStatusUUID }   // …0012 (optional)

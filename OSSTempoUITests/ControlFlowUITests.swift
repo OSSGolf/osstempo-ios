@@ -65,6 +65,22 @@ final class ControlFlowUITests: XCTestCase {
         let toggle = app.switches["flip-toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 3))
         XCTAssertTrue(toggle.isEnabled, "a connected stick with current firmware can be reversed")
+        XCTAssertEqual(toggle.value as? String, "0", "starts unreversed")
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "1", "the toggle reflects the reversed stick")
+    }
+
+    /// Firmware predating 0014 must still connect and drive everything else — only this one
+    /// control is unavailable, and it says why rather than silently doing nothing.
+    func testFlipToggleDisabledOnOlderFirmware() {
+        let app = connectedApp(["-uitestScenario", "missingFlip"])
+        openActiveEditor(app)
+        let toggle = app.switches["flip-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+        XCTAssertFalse(toggle.isEnabled, "a stick without 0014 cannot be reversed")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] 'firmware'"))
+                         .firstMatch.waitForExistence(timeout: 3),
+                      "the disabled toggle explains itself")
     }
 
     func testTransportSetPointShowsPreview() {

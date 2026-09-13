@@ -40,7 +40,9 @@ nonisolated struct TempoSettings: Equatable, Sendable {
 
     /// Read any param's current value from the appropriate scope. `mode` and `flip` are
     /// device-global but live OUTSIDE `GlobalSettings` (on `AppState`), so the caller supplies them.
-    func value(for param: Param, control: Control, flip: Int = 0) -> Int? {
+    /// `flip` has no default on purpose: it silently reported 0 for a reversed stick in the one
+    /// place a bring-up instrument reads this. A new caller should have to say what it means.
+    func value(for param: Param, control: Control, flip: Int) -> Int? {
         switch param.scope {
         case .perMode: return active.value(for: param)
         case .runtime: return Int(control.rawValue)

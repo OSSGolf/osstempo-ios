@@ -38,15 +38,17 @@ import Testing
 
     @Test func valueForReadsCorrectScope() {
         let s = TempoSettings()
-        #expect(s.value(for: .reachLeds, control: .loop) == 58)
-        #expect(s.value(for: .brightness, control: .loop) == 40)
-        #expect(s.value(for: .control, control: .preview) == 3)
-        #expect(s.value(for: .mode, control: .loop) == 0)
+        #expect(s.value(for: .reachLeds, control: .loop, flip: 0) == 58)
+        #expect(s.value(for: .brightness, control: .loop, flip: 0) == 40)
+        #expect(s.value(for: .control, control: .preview, flip: 0) == 3)
+        #expect(s.value(for: .mode, control: .loop, flip: 0) == 0)
+        // `flip` is answered from the caller, not from TempoSettings — see AppState.flip.
+        #expect(s.value(for: .flip, control: .loop, flip: 1) == 1)
     }
 
     @Test func railsLitRoutesThroughGlobal() {
         var s = TempoSettings()
-        #expect(s.value(for: .railsLit, control: .loop) == 1)   // default on
+        #expect(s.value(for: .railsLit, control: .loop, flip: 0) == 1)   // default on
         s.apply(0, for: .railsLit)
         #expect(s.global.railsLit == 0)
         #expect(Param.railsLit.scope == .global)

@@ -622,7 +622,7 @@ intent.
   space, so the mirror is a pure, testable transform: mapping and inverse stay exact inverses (or a
   mirrored reach drag collapses to minimum reach), and the tail still trails the head inside an
   ordered clip (or the comet vanishes). `StripView` is a renderer over it.
-- **GATT grew to 13 characteristics** — added `000e railsLit` (u8, global, persisted, default 1):
+- **`000e railsLit`** (u8, global, persisted, default 1) (u8, global, persisted, default 1):
   keep the green impact + amber backswing (and red extents, full) dots lit as the comet's bounding
   "walls". Exposed as a toggle in the Look section.
 - **Comet bounding** — the on-strip comet and the on-screen visualizer are clipped per-segment to

@@ -25,7 +25,8 @@ struct StripView: View {
     /// (followers go BLE-quiet while synced), and drawing some bands mirrored and others not would
     /// assert that the others are definitely unmirrored — which the app does not know — while also
     /// breaking the one thing stacked strips exist to say, that a set moves in lockstep.
-    var flipped: Bool = false
+    var flipped: Bool             // no default: a missing orientation is a silently wrong picture,
+                                  // not a missing convenience, so make it a compile error
     var stickCount: Int = 1            // set size (followers + 1). >1 stacks N SYNCED strips so a paired
                                        // set reads as multiple sticks even though they animate identically.
 
@@ -155,20 +156,11 @@ struct StripView: View {
             return
         }
 
-        // Comet, clipped to the active segment's bounds (mirrors the firmware bounding). Head,
-        // trail and clip are all computed in LED space and only then mapped to x, so the tail still
-        // trails the head and the clip still admits it when the strip is mirrored.
-        let half = StrokeKinematics.half
-        let p = StrokeKinematics.position(at: elapsed, settings)
-        let pPrev = StrokeKinematics.position(at: elapsed - 0.02, settings)
-        let dir: Double = p >= pPrev ? 1 : -1
-        let bounds = StrokeKinematics.cometBounds(at: elapsed, settings)
-        let dots = geo.cometTail(head: p * half, dir: dir,
-                                 bounds: (lo: bounds.lo * half, hi: bounds.hi * half),
-                                 tolerance: StripGeometry.slopLeds(width: Double(size.width)))
-        for dot in dots {
-            let x = size.width * geo.xFrac(ledFromCenter: dot.ledFromCenter)
-            ctx.fill(circle(x, midY, dot.radius), with: .color(Theme.comet.opacity(dot.opacity)))
+        // Comet, clipped to the active segment's bounds (mirrors the firmware bounding). The whole
+        // composition lives in StripGeometry so the LED-space contract is enforced where it is
+        // chosen — see that type's header for the three ways doing it here would break when mirrored.
+        for dot in geo.cometDots(at: elapsed, settings, width: Double(size.width)) {
+            ctx.fill(circle(dot.x, midY, dot.radius), with: .color(Theme.comet.opacity(dot.opacity)))
         }
     }
 
@@ -188,7 +180,7 @@ struct StripView: View {
     // MARK: Reach handle
 
     private func reachHandle(width: CGFloat, midY: Double) -> some View {
-        let x = width * geo.xFrac(ledFromCenter: Double(settings.active.reachLeds))
+        let x = width * geo.handleXFrac(reachLeds: settings.active.reachLeds)
         let dim = (control == .idle)
         return Circle()
             .stroke(Theme.amber.opacity(dim ? 0.5 : 1), lineWidth: 2.5)
@@ -199,16 +191,14 @@ struct StripView: View {
     }
 
     private func ledFromX(_ x: CGFloat, width: CGFloat) -> Int {
-        guard width > 0 else { return settings.active.reachLeds }
-        let led = geo.ledFromCenter(xFrac: Double(x / width))   // exact inverse of geo.xFrac
-        return Int(led.rounded()).clamped(to: Param.reachLeds.clampRange)
+        geo.reachLed(fromX: Double(x), width: Double(width), fallback: settings.active.reachLeds)
     }
 
     private func reachGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 3)
             .onChanged { g in
                 if !dragging && !dragRejected {
-                    let handleX = width * geo.xFrac(ledFromCenter: Double(settings.active.reachLeds))
+                    let handleX = width * geo.handleXFrac(reachLeds: settings.active.reachLeds)
                     if abs(g.startLocation.x - handleX) <= Self.grabRadius {
                         dragging = true
                         onReachBegin()

@@ -26,7 +26,7 @@ nonisolated enum Param: CaseIterable, Sendable {
     /// gate at "all required present" rather than "all present" is what stops one new tunable from
     /// turning every older stick into an "incompatible device".
     static let optionalParams: Set<Param> = [.flip]
-    static var requiredParams: [Param] { allCases.filter { !optionalParams.contains($0) } }
+    static let requiredParams: [Param] = allCases.filter { !optionalParams.contains($0) }
 
     /// Per-mode characteristics that `refreshModeChars()` rewrites on a mode switch.
     static let perModeParams: [Param] = [.backswingMs, .downswingMs, .reachLeds, .topHoldMs, .release, .followMs,

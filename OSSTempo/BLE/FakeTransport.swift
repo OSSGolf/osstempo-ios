@@ -47,9 +47,10 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         DiscoveredDevice(id: Self.candidateID, name: "PuttTempo", rssi: -55)
     }
 
-    init(scenario: Scenario = .normal) {
+    init(scenario: Scenario = .normal, deviceFlip: Int = 0) {
         (events, cont) = AsyncStream<BLEEvent>.makeStream(bufferingPolicy: .unbounded)
         self.scenario = scenario
+        self.deviceFlip = deviceFlip        // lets a test model a stick that is ALREADY reversed
         var s = TempoSettings.default
         if scenario == .bootFull {
             s.mode = .full

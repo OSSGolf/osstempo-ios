@@ -43,7 +43,7 @@ struct DiagnosticsView: View {
     }
 
     private func charRow(_ param: Param) -> some View {
-        let value = state.settings.value(for: param, control: state.control) ?? 0
+        let value = state.settings.value(for: param, control: state.control, flip: state.flip) ?? 0
         let bytes = [UInt8](GATTCodec.encode(param, value))
         let hex = bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
         return HStack {

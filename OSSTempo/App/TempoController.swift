@@ -71,7 +71,10 @@ final class TempoController {
         // Seed orientation from the cache for the stick we last talked to, so a cold launch draws
         // the strip the way that stick actually runs instead of snapping when the read-back lands.
         var initialState = AppState.initial(hasPrimed: hasPrimed, lastPeripheralID: lastID)
-        if let lastID { initialState.flip = defaults.integer(forKey: Keys.flipPrefix + lastID.raw.uuidString) }
+        if let lastID {
+            initialState.flip = defaults.integer(forKey: Keys.flipPrefix + lastID.raw.uuidString)
+                .clamped(to: Param.flip.clampRange)
+        }
         state = initialState
 
         let loaded = store.load()   // local: reading the @Observable property here would touch self
@@ -148,9 +151,19 @@ final class TempoController {
         let (newState, effects) = AppReducer.reduce(state, event)
         state = newState
         for effect in effects { run(effect) }
-        // The connect read-back is authoritative for orientation; keep the local cache in step so
-        // the next cold launch draws this stick the way it actually runs.
-        if state.flip != priorFlip { cacheFlip(state.flip) }
+        // Seed from this stick's cache the moment we know which stick it is, so switching between
+        // two differently-oriented sticks does not draw the previous one's orientation until the
+        // read-back lands.
+        if case .ble(.connecting(let id)) = event {
+            state.flip = defaults.integer(forKey: Keys.flipPrefix + id.raw.uuidString)
+                .clamped(to: Param.flip.clampRange)
+        }
+        // Cache on CONFIRMATION rather than on change. Connecting a second stick that happens to
+        // share the displayed orientation changes nothing, so a change-triggered cache would never
+        // write that stick's key — and a missing key reads back as 0, i.e. "not reversed".
+        var flipConfirmed = false
+        if case .ble(.value(.flip, _)) = event { flipConfirmed = true }
+        if flipConfirmed || state.flip != priorFlip { cacheFlip(state.flip) }
         // Safety net: a disconnect/teardown mid-drag must strand nothing.
         if wasConnectedPhase, !state.isConnectedPhase, (state.previewActive || state.reachDragActive) {
             forceClearPreview()
@@ -301,6 +314,10 @@ final class TempoController {
     }
 
     func forgetDevice() {
+        if let id = state.lastConnectedID {          // drop this stick's cached orientation with it
+            defaults.removeObject(forKey: Keys.flipPrefix + id.raw.uuidString)
+        }
+        state.flip = 0
         persistLast(nil)
         state.lastConnectedID = nil
         disconnect()
@@ -726,7 +743,9 @@ final class TempoController {
     /// for a value the library does not contain would be a write for nothing. Reconciliation is
     /// kept, though — a failed write reverts the toggle (AppReducer `.writeFailed`).
     func setFlip(_ on: Bool) {
-        guard !state.unsupportedParams.contains(.flip) else { return }
+        // Device-only intent, like every sibling: without a link this would cache a claim about
+        // hardware that was never written, and the next cold launch would seed the strip from it.
+        guard isDeviceConnected, !state.unsupportedParams.contains(.flip) else { return }
         let v = on ? 1 : 0
         // Make sure a revert has something to revert TO. `activate`/`resetToDefaults` clear
         // lastConfirmed wholesale, and without a value there the failure path silently leaves the

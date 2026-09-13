@@ -210,7 +210,6 @@ struct ControlView: View {
         .disabled(disabled)
         .opacity(disabled ? 0.55 : 1)
         .accessibilityIdentifier(A11yID.flipToggle)
-        .accessibilityValue(state.flip != 0 ? "Reversed" : "Normal")
     }
 
     private var lookSection: some View {
@@ -300,7 +299,8 @@ struct ControlView: View {
 
     private func glyph(_ p: Param) -> StripGlyph {
         StripGlyph(aspect: p.glyphAspect,
-                   amberFrac: min(max(0.5 + Double(s.active.reachLeds) / 143.0, 0.5), 0.97),
+                   amberFrac: StripGlyph.amberFrac(reachLeds: s.active.reachLeds),
+                   flipped: state.flip != 0,
                    showExtent: s.mode == .full,
                    brightnessFrac: Double(s.global.brightness) / 255.0)
     }

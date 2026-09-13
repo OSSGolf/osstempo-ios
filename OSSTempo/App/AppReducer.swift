@@ -161,6 +161,7 @@ nonisolated enum AppReducer {
         case .disconnected:
             s.pending = [:]
             s.inFlightValue = [:]
+            s.unsupportedParams = []        // a fact about a link we no longer have
             // NOTE: `s.set` is deliberately NOT cleared on a link drop. A formed set outlives
             // the phone (plan §1.0-b); while the app↔leader link is down it is BLIND, and
             // `setDisplay` returns `.reconnectingControls` (asserting no set health) until a

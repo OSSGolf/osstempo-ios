@@ -52,63 +52,70 @@ import Foundation
 
     // MARK: The comet
 
-    private let fullBounds = (lo: -71.0, hi: 71.0)
+    private static let width = 350.0
 
-    /// Trap 1. `dir` is produced in LED space; if the trail offset is applied in screen space the
-    /// tail draws in FRONT of the head once mirrored. In LED space it cannot.
-    @Test func tailTrailsTheHeadInBothOrientations() {
-        for geo in [normal, mirrored] {
-            for dir in [1.0, -1.0] {
-                let dots = geo.cometTail(head: 0, dir: dir, bounds: fullBounds, tolerance: 1)
-                #expect(dots.count == StripGeometry.tailDots)
-                for (k, dot) in dots.enumerated() {
-                    // Every trailing dot sits behind the head, i.e. opposite the direction of travel.
-                    #expect(dot.ledFromCenter * dir <= 1e-12, "flipped=\(geo.flipped) dir=\(dir) k=\(k)")
-                    if k > 0 { #expect(dot.opacity < dots[k - 1].opacity) }
-                }
-            }
-        }
-    }
-
-    /// Trap 2, the worst one. `cometBounds` guarantees lo ≤ hi in LED space. Mirroring the mapping
-    /// first would invert that ordering in screen space, so the clip would reject every dot and the
-    /// comet would vanish outright. Swept densely over a whole cycle, in both modes.
-    @Test func cometIsNeverEmptyWhenMirrored() {
+    /// Traps 1 and 2 together, swept densely over a whole cycle in both modes. These assert on the
+    /// DRAWN point positions, which is the only level at which either trap is observable: building
+    /// the trail in point space points it ahead of the head when mirrored, and mirroring the bounds
+    /// inverts their ordering so the clip rejects every dot and the comet disappears.
+    @Test func cometIsDrawnCorrectlyInBothOrientations() {
         for mode in Mode.allCases {
             var s = TempoSettings(); s.mode = mode
             let cycle = StrokeKinematics.cycleDuration(s)
-            let half = StrokeKinematics.half
-            var t = StrokeKinematics.getReadyDuration(s)          // past the countdown: comet is moving
+            var t = StrokeKinematics.getReadyDuration(s) + 0.001   // past the countdown
+            var samples = 0
             while t < cycle {
-                let p = StrokeKinematics.position(at: t, s)
-                let prev = StrokeKinematics.position(at: t - 0.02, s)
-                let dir: Double = p >= prev ? 1 : -1
-                let b = StrokeKinematics.cometBounds(at: t, s)
-                let bounds = (lo: b.lo * half, hi: b.hi * half)
-                let plain = normal.cometTail(head: p * half, dir: dir, bounds: bounds, tolerance: 1)
-                let flip = mirrored.cometTail(head: p * half, dir: dir, bounds: bounds, tolerance: 1)
+                let plain = normal.cometDots(at: t, s, width: Self.width)
+                let flip = mirrored.cometDots(at: t, s, width: Self.width)
+
+                // Trap 2: the comet must never vanish, in either orientation.
                 #expect(!plain.isEmpty, "mode \(mode) t=\(t): unmirrored comet empty")
-                #expect(flip == plain, "mode \(mode) t=\(t): mirroring changed the comet in LED space")
+                #expect(flip.count == plain.count, "mode \(mode) t=\(t): mirroring dropped dots")
+
+                // The mirrored dots are the reflections of the unmirrored ones about the centre,
+                // with radius and opacity untouched.
+                let centre = Self.width / 2
+                for (a, b) in zip(plain, flip) {
+                    #expect(abs((a.x - centre) + (b.x - centre)) < 1e-9,
+                            "mode \(mode) t=\(t): \(a.x) and \(b.x) are not reflections")
+                    #expect(a.radius == b.radius && a.opacity == b.opacity)
+                }
+
+                // Trap 1: the tail trails the head on screen, whichever way the strip runs.
+                for dots in [plain, flip] where dots.count > 1 {
+                    let travel = dots[1].x - dots[0].x            // head -> first trailing dot
+                    for k in 1..<dots.count {
+                        let step = dots[k].x - dots[k - 1].x
+                        #expect(step * travel > 0, "mode \(mode) t=\(t): tail reverses at k=\(k)")
+                        #expect(dots[k].opacity < dots[k - 1].opacity)
+                        #expect(dots[k].radius < dots[k - 1].radius)
+                    }
+                }
+                samples += 1
                 t += 0.005
+            }
+            #expect(samples > 100, "sweep too sparse to mean anything")
+        }
+    }
+
+    @Test func noCometDuringTheGetReadyCountdown() {
+        let s = TempoSettings()                                   // 1 s countdown
+        #expect(normal.cometDots(at: 0.5, s, width: Self.width).isEmpty)
+        #expect(mirrored.cometDots(at: 0.5, s, width: Self.width).isEmpty)
+    }
+
+    /// Trap 3, at the layer where it is chosen: the drawn handle and the drag readout must agree.
+    @Test func reachLedAgreesWithTheDrawnHandle() {
+        for geo in [normal, mirrored] {
+            for reach in Param.reachLeds.clampRange {
+                let handleX = Self.width * geo.handleXFrac(reachLeds: reach)
+                #expect(geo.reachLed(fromX: handleX, width: Self.width, fallback: -1) == reach,
+                        "flipped=\(geo.flipped) reach=\(reach) read back wrong")
             }
         }
     }
 
-    /// The tail is computed once, in LED space, and only the mapping differs — so the drawn
-    /// positions are exact reflections while radius and opacity are untouched.
-    @Test func drawnTailReflectsExactly() {
-        let dots = normal.cometTail(head: 40, dir: 1, bounds: fullBounds, tolerance: 1)
-        for dot in dots {
-            let a = normal.xFrac(ledFromCenter: dot.ledFromCenter)
-            let b = mirrored.xFrac(ledFromCenter: dot.ledFromCenter)
-            #expect(abs((a - 0.5) + (b - 0.5)) < 1e-12)
-        }
-    }
-
-    @Test func boundsClipStillExcludesDotsOutsideTheSegment() {
-        // Backswing envelope [impact, amber]: the tail behind a head at impact is clipped away.
-        let dots = mirrored.cometTail(head: 0, dir: 1, bounds: (lo: 0, hi: 58), tolerance: 0)
-        #expect(dots.count == 1, "only the head sits inside [0, 58]; got \(dots.count)")
-        #expect(dots[0].ledFromCenter == 0)
+    @Test func reachLedFallsBackAtZeroWidth() {
+        #expect(mirrored.reachLed(fromX: 10, width: 0, fallback: 42) == 42)
     }
 }

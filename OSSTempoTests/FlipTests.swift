@@ -57,17 +57,16 @@ import Foundation
         #expect(s == TempoSettings())
     }
 
-    @Test func configurationCannotCaptureOrApplyOrientation() {
+    @Test func configurationPayloadContainsNoOrientation() throws {
         var settings = TempoSettings(mode: .putt)
         settings.global.brightness = 200
         let config = Configuration.snapshot(of: settings, name: "Putt", sortIndex: 0)
-        // Round-tripping a config through the store cannot smuggle orientation in either.
-        let data = try! JSONEncoder().encode(config)
-        let back = try! JSONDecoder().decode(Configuration.self, from: data)
+        let json = try #require(String(data: try JSONEncoder().encode(config), encoding: .utf8))
+        // The stored shape itself must have no orientation field. If someone moves flip into
+        // GlobalSettings, this is where it shows up — encoded into every saved practice setup.
+        #expect(!json.lowercased().contains("flip"), "orientation leaked into the saved shape: \(json)")
+        let back = try JSONDecoder().decode(Configuration.self, from: Data(json.utf8))
         #expect(back == config)
-        // Applying it changes mode/profile/globals and nothing else — there is no flip to apply.
-        let applied = back.applied(to: TempoSettings(mode: .full))
-        #expect(applied.global.brightness == 200)
     }
 
     @Test func accessibilitySummarySpeaksOrientation() {
@@ -135,9 +134,9 @@ import Foundation
 @MainActor
 @Suite struct FlipControllerTests {
 
-    private func connect(_ scenario: FakeTransport.Scenario = .normal)
+    private func connect(_ scenario: FakeTransport.Scenario = .normal, deviceFlip: Int = 0)
         async -> (TempoController, FakeTransport, UserDefaults, String) {
-        let fake = FakeTransport(scenario: scenario)
+        let fake = FakeTransport(scenario: scenario, deviceFlip: deviceFlip)
         let suite = "test-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
@@ -196,6 +195,43 @@ import Foundation
         // physically lying the other way round.
         #expect(c.state.flip == 1)
         #expect(!writeTrace(fake.receivedCommands[start...]).contains { $0.hasPrefix("flip:") })
+    }
+
+    /// The cache has to be written from the device READ-BACK, not only from a local toggle:
+    /// a stick the user never toggles in this session must still be remembered.
+    ///
+    /// Two mechanisms keep the per-stick key honest and they overlap, so neither is individually
+    /// load-bearing here: `.connecting(id)` re-seeds `state.flip` from THAT stick's key before the
+    /// read-back, and the read-back then caches on confirmation rather than on change. Removing
+    /// either alone leaves this passing; removing both reopens the case where connecting a second
+    /// stick that shares the displayed orientation never writes its key, and an absent key reads
+    /// back as "not reversed".
+    @Test func orientationReportedByTheDeviceIsCachedWithoutAnyLocalToggle() async {
+        let (c, _, defaults, _) = await connect(deviceFlip: 1)
+        #expect(c.state.flip == 1, "the device's orientation did not reach the app")
+        let key = TempoController.Keys.flipPrefix + FakeTransport.deviceID.raw.uuidString
+        #expect(defaults.integer(forKey: key) == 1, "read-back orientation was never cached")
+    }
+
+    @Test func forgettingAStickForgetsItsOrientation() async {
+        let (c, _, defaults, _) = await connect(deviceFlip: 1)
+        let key = TempoController.Keys.flipPrefix + FakeTransport.deviceID.raw.uuidString
+        #expect(defaults.integer(forKey: key) == 1)
+        c.forgetDevice()
+        #expect(c.state.flip == 0)
+        #expect(defaults.object(forKey: key) == nil, "a forgotten stick left its orientation behind")
+    }
+
+    @Test func setFlipDoesNothingWhileDisconnected() async {
+        let (c, fake, defaults, _) = await connect()
+        c.disconnect()
+        await drain(c) { c.state.connection != .connected }
+        let start = fake.receivedCommands.count
+        c.setFlip(true)
+        #expect(c.state.flip == 0, "no optimistic change without a link to honour it")
+        #expect(writeTrace(fake.receivedCommands[start...]).isEmpty)
+        let key = TempoController.Keys.flipPrefix + FakeTransport.deviceID.raw.uuidString
+        #expect(defaults.integer(forKey: key) == 0, "cached a claim about hardware never written to")
     }
 
     @Test func orientationIsCachedPerStickAndSeedsTheNextLaunch() async {
