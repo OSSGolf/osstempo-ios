@@ -29,7 +29,12 @@ your Team under Signing & Capabilities (bundle id `com.ossgolf.OSSTempo`), then 
 # Build
 xcodebuild build -scheme OSSTempo -destination 'platform=iOS Simulator,name=iPhone 17'
 
-# Test (use iPhone 17 — iPhone 16 isn't installed for iOS 26.5; parallel off avoids clone races)
+# Test — prefer the wrapper, which keeps the run from leaking disk (see below)
+Tools/test.sh
+Tools/test.sh -only-testing:OSSTempoTests
+
+# The raw command it wraps (iPhone 17 — iPhone 16 isn't installed for iOS 26.5;
+# parallel off avoids clone races)
 xcodebuild test -scheme OSSTempo -destination 'platform=iOS Simulator,name=iPhone 17' \
   -parallel-testing-enabled NO
 
@@ -38,7 +43,35 @@ swift Tools/generate_icon.swift
 ```
 
 UI tests run against an in-memory mock via the `-uitestMockBLE` launch argument (scenarios:
-`writeFail | dropConnect | btOff | missingChar | bootFull`).
+`writeFail | dropConnect | btOff | missingChar | missingFlip | bootFull`).
+
+
+### Test runs and disk
+
+`xcodebuild test` grows disk on every run, and none of it is the test target's
+doing. Measured over two consecutive full runs:
+
+| | run N | run N+1 |
+|---|---|---|
+| simulator device data | +54 MB | +18 MB |
+| DerivedData | +2 MB | +1 MB |
+
+Booting iOS wakes Biome, Spotlight indexing, the icon and mapped-image caches and
+MobileAsset, all of which write into the simulator's data directory and are never
+reclaimed. A device that has never been booted is ~17 MB; the one used for these
+tests reached 2.5 GB in about a dozen runs.
+
+`Tools/test.sh` writes the result bundle to a scratch path and removes it, shuts
+the simulator down when the run ends, and erases the device once it passes a size
+cap (`CAP_MB`, default 1024). Erasing is gated on the cap rather than done every
+run because a freshly erased device pays the whole first-boot population cost
+again — erasing every time would trade a slow leak for constant churn. Pass
+`NO_ERASE=1` to report without erasing.
+
+Separately, `~/Library/Logs/CoreSimulator/<UDID>/` keeps one directory per
+simulator that has ever existed, and deleting a device does not delete its logs.
+`Tools/reclaim-sim-disk.sh` reports those and the over-cap devices; it is a dry
+run unless you pass `--apply` (and `--erase-devices` to wipe devices too).
 
 ## Hardware test
 
