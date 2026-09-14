@@ -63,9 +63,13 @@ tests reached 2.5 GB in about a dozen runs.
 
 `Tools/test.sh` writes the result bundle to a scratch path and removes it, shuts
 the simulator down when the run ends, and erases the device once it passes a size
-cap (`CAP_MB`, default 1024). Erasing is gated on the cap rather than done every
-run because a freshly erased device pays the whole first-boot population cost
-again — erasing every time would trade a slow leak for constant churn. Pass
+cap (`CAP_MB`, default 4096).
+
+The cap has to sit well above the first-boot cost or it defeats itself. An erased
+device is 17 MB and its next full run takes it to ~1970 MB, because first boot is
+what writes the bulk of that. So a cap under ~2.5 GB fires on every single run and
+rewrites ~2 GB each time — strictly worse than the leak. Above the floor, growth is
+the slow 20-50 MB per run in the table, so the default lasts dozens of runs. Pass
 `NO_ERASE=1` to report without erasing.
 
 Separately, `~/Library/Logs/CoreSimulator/<UDID>/` keeps one directory per

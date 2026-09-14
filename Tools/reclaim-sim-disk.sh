@@ -21,7 +21,7 @@
 # Settings", but do not point it at a simulator whose state you care about.
 set -eu
 
-APPLY=0; ERASE=0; CAP_MB=${CAP_MB:-1024}
+APPLY=0; ERASE=0; CAP_MB=${CAP_MB:-4096}   # a booted+used device floors around 2 GB
 for a in "$@"; do
   case $a in
     --apply) APPLY=1 ;;

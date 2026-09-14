@@ -21,21 +21,23 @@
 #   * erases the device once it passes a size cap, which is the only thing that
 #     actually reclaims the accumulated churn.
 #
-# Erasing is gated on the cap rather than done every run on purpose: a freshly
-# erased device pays the whole first-boot population cost again (hundreds of MB
-# written and then thrown away), so erasing every time trades a slow leak for
-# constant churn. The cap keeps the resting size bounded and pays that cost
-# rarely.
+# Erasing is gated on a cap rather than done every run on purpose, and the cap has
+# to sit well ABOVE the first-boot cost or it defeats itself. Measured here: an
+# erased device is 17 MB, and its next full test run takes it to ~1970 MB, because
+# first boot is what populates the bulk of that data. Growth after that is the slow
+# 20-50 MB per run above. So a cap anywhere under ~2.5 GB fires on literally every
+# run, and each firing rewrites ~2 GB — strictly worse than the leak it is meant to
+# fix. The default leaves headroom for dozens of runs above the first-boot floor.
 #
 # Usage:
 #   Tools/test.sh                      # full suite
 #   Tools/test.sh -only-testing:OSSTempoTests
-#   CAP_MB=500 Tools/test.sh           # erase sooner
+#   CAP_MB=6000 Tools/test.sh          # erase later (do not set below ~2500)
 #   NO_ERASE=1 Tools/test.sh           # never erase (just report)
 set -eu
 
 DEVICE=${DEVICE:-iPhone 17}
-CAP_MB=${CAP_MB:-1024}
+CAP_MB=${CAP_MB:-4096}      # must exceed the ~2 GB first-boot floor; see above
 SCHEME=${SCHEME:-OSSTempo}
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
