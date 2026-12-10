@@ -36,6 +36,9 @@ final class TempoController {
     /// from the minutes the app wrote and re-aligned with the minutes left the stick reports.
     private(set) var autoOffDeadline: Date?
 
+    /// How a running training drill hears about the stick (see `DrillRunner`). Set by the runner.
+    @ObservationIgnored var drillHooks: DrillHooks?
+
     @ObservationIgnored private let transport: TempoTransport
     @ObservationIgnored private let scheduler: Scheduler
     @ObservationIgnored private let defaults: UserDefaults
@@ -167,9 +170,17 @@ final class TempoController {
         let wasConnected = isConnected(state)
         let priorFlip = state.flip
         let wasOff = state.control == .off
+        let wasSingle = state.control == .single
         let (newState, effects) = AppReducer.reduce(state, event)
         state = newState
         for effect in effects { run(effect) }
+        // A single stroke ends with the stick settling on Stop and saying so on `control` (NOTIFY).
+        // That report, not a clock here, is what moves a training drill on, so its count follows
+        // what the stick actually played.
+        if wasSingle, state.control == .idle, case .ble(.value(.control, _)) = event { drillHooks?.strokeEnded() }
+        // The stick turned itself off (auto-off timer), or the link went: a drill can no longer run.
+        if !wasOff, state.control == .off { drillHooks?.interrupted(.stickOff) }
+        if wasConnected, !isConnected(state) { drillHooks?.interrupted(.linkLost) }
         // The stick turned itself off in the middle of a reach drag. The drag was holding it in
         // preview, so what to return to is what the drag interrupted, which only this shell knows.
         if !wasOff, state.control == .off, state.previewActive { state.controlBeforeOff = priorControl }
@@ -465,6 +476,7 @@ final class TempoController {
     /// Transport: Stop / Set point / Run / Once. Choosing one while the stick is off turns it on in
     /// that state, since any control value other than off does. Off itself goes through `setPower`.
     func setControl(_ control: Control) {
+        drillHooks?.interrupted(.userTransport)     // the golfer took the stick back from a drill
         if control == .off { setPower(false); return }
         state.control = control
         rawWrite(.control, Int(control.rawValue))
@@ -479,6 +491,7 @@ final class TempoController {
     /// nothing to turn off, so this changes nothing rather than showing a state the stick is not in.
     func setPower(_ on: Bool) {
         guard state.canPower else { return }
+        drillHooks?.interrupted(.userTransport)
         if on {
             guard state.control == .off else { return }
             let target = Control.afterPowerOn(from: state.controlBeforeOff)
@@ -681,6 +694,51 @@ final class TempoController {
         return PuttDistance.standardPresets()
     }
 
+    // MARK: Training drills (driven by DrillRunner)
+
+    /// Whether strokes are being played on a connected stick, so the stick reports their end.
+    var isTrainerConnected: Bool { isDeviceConnected }
+
+    /// The backswing length for a putt of `feet` in a drill: the golfer's own length if a putt
+    /// preset of that distance has one saved, else the suggestion at the current tempo.
+    func drillReach(feet: Double) -> Int {
+        if let preset = puttPresets.first(where: { $0.feet == feet }) { return puttReach(for: preset) }
+        return PuttDistance.suggestedReachLeds(feet: feet, downswingMs: puttDownswingMs)
+    }
+
+    /// Put a drill putt on the stick: putt mode, its backswing length, and `control` (Set point to
+    /// show it, Once to play it). Unlike `commit`, this never touches the saved configuration: a
+    /// drill borrows the stick, and `endDrill()` hands it back. No haptic: the phone is on the grass.
+    func playDrillStep(reachLeds: Int, control: Control) {
+        if state.settings.mode != .putt {
+            state.settings.mode = .putt
+            rawWrite(.mode, Int(Mode.putt.rawValue))
+        }
+        let v = reachLeds.clamped(to: Param.reachLeds.clampRange)
+        if state.settings.active.reachLeds != v {
+            state.settings.apply(v, for: .reachLeds)
+            if canWrite(.reachLeds) { writeScheduler.commit(.reachLeds, v, mintAndTrack(.reachLeds, v)) }
+        }
+        if state.control != control {
+            state.control = control
+            rawWrite(.control, Int(control.rawValue))
+        }
+    }
+
+    /// Stop the stick between drill states (a pause, or the end), with no haptic.
+    func idleForDrill() {
+        guard state.control != .idle, state.control != .off else { return }
+        state.control = .idle
+        rawWrite(.control, Int(Control.idle.rawValue))
+    }
+
+    /// Hand the stick back after a drill: re-load the active configuration, which the drill's
+    /// backswing lengths (and perhaps its switch to putt mode) left behind.
+    func endDrill() {
+        idleForDrill()
+        if let id = activeConfigID, configurations.contains(where: { $0.id == id }) { activate(id, haptic: false) }
+    }
+
     // MARK: Follow-through (on/off)
 
     /// Turn the follow-through on or off for the active mode. The firmware treats `followMs`
@@ -746,6 +804,7 @@ final class TempoController {
     /// the globals. Reuses the raw-write path (device is authoritative on read-back).
     func activate(_ id: UUID, haptic: Bool = true) {
         guard let config = configurations.first(where: { $0.id == id }) else { return }
+        drillHooks?.interrupted(.userTransport)     // loading another setup takes the stick from a drill
         for p in Param.perModeParams { writeScheduler.cancelPending(p) }
         state.pending = [:]; state.inFlightValue = [:]
 
