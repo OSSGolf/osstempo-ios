@@ -132,10 +132,14 @@ nonisolated enum AppReducer {
             effects.append(.setLastPeripheral(s.lastConnectedID))
 
         case .value(let param, let v):
-            applyValue(&s, param, v)
+            applyValue(&s, &effects, param, v)
 
         case .paramsUnsupported(let params):
             s.unsupportedParams = params
+
+        case .firmware(let version, let model):
+            if let version { s.firmwareVersion = version }
+            if let model { s.firmwareModel = model }
 
         case .writeAck(let token):
             guard case .connected = s.connection else { s.inFlightValue[token] = nil; break }
@@ -148,7 +152,14 @@ nonisolated enum AppReducer {
         case .writeFailed(let param, let token):
             guard case .connected = s.connection else { s.inFlightValue[token] = nil; break }
             if s.pending[param] == token {
-                if let last = s.lastConfirmed[param] { applyConfirmed(&s, param, last) }     // revert
+                if param == .autoOff {
+                    // Minutes left keep moving, so the last confirmed figure is out of date by
+                    // however long ago it was read. Drop the display and ask the stick instead.
+                    clearAutoOff(&s, &effects)
+                    effects.append(.send(.read(.autoOff)))
+                } else if let last = s.lastConfirmed[param] {
+                    applyConfirmed(&s, &effects, param, last)                              // revert
+                }
                 s.pending[param] = nil
                 s.lastError = .writeFailed(param)
                 effects.append(.haptic(.warning))
@@ -162,6 +173,8 @@ nonisolated enum AppReducer {
             s.pending = [:]
             s.inFlightValue = [:]
             s.unsupportedParams = []        // a fact about a link we no longer have
+            s.firmwareVersion = nil; s.firmwareModel = nil   // likewise
+            loseSightOfPower(&s, &effects)
             // NOTE: `s.set` is deliberately NOT cleared on a link drop. A formed set outlives
             // the phone (plan §1.0-b); while the app↔leader link is down it is BLIND, and
             // `setDisplay` returns `.reconnectingControls` (asserting no set health) until a
@@ -192,16 +205,57 @@ nonisolated enum AppReducer {
     /// Route a device-authoritative value into the slot that owns it. `flip` lives on `AppState`
     /// rather than in `TempoSettings` (see `AppState.flip`), so both the read-back path and the
     /// write-failure revert have to go through here rather than `settings.apply` alone.
-    private static func applyConfirmed(_ s: inout AppState, _ param: Param, _ v: Int) {
+    private static func applyConfirmed(_ s: inout AppState, _ effects: inout [Effect], _ param: Param, _ v: Int) {
         if param == .flip { s.flip = v.clamped(to: Param.flip.clampRange); return }
+        if param == .autoOff {
+            // A read of the minutes left. A running timer keeps the duration chosen for it; it is
+            // only forgotten once the stick says nothing is armed.
+            let minutes = v.clamped(to: Param.autoOff.clampRange)
+            if minutes == 0 { clearAutoOff(&s, &effects); return }
+            s.autoOffMinutes = minutes
+            effects.append(.syncAutoOff(minutes: minutes))
+            return
+        }
         s.settings.apply(v, for: param)
     }
 
-    private static func applyValue(_ s: inout AppState, _ param: Param, _ v: Int) {
+    /// The stick's run state as it reports it (a read on connect, or a NOTIFY). Going off ends the
+    /// auto-off timer, and remembers what the stick was doing so turning it on can return there.
+    /// It never produces a write: an off stick that the app connects to stays off.
+    private static func applyControl(_ s: inout AppState, _ effects: inout [Effect], _ control: Control) {
+        if control == .off {
+            if case .syncing = s.connection {
+                s.controlBeforeOff = nil            // already off when we connected: what came before is unknown
+            } else if s.control != .off {
+                s.controlBeforeOff = s.control
+            }
+            clearAutoOff(&s, &effects)
+        }
+        s.control = control
+    }
+
+    /// Stop mirroring the auto-off countdown. No effect is emitted when nothing was armed.
+    private static func clearAutoOff(_ s: inout AppState, _ effects: inout [Effect]) {
+        s.autoOffPick = nil
+        guard s.autoOffMinutes > 0 else { return }
+        s.autoOffMinutes = 0
+        effects.append(.cancelAutoOff)
+    }
+
+    /// The link is gone, and with it any view of the stick's power state. The timer keeps counting
+    /// on the stick and "off" may stop being true (a power cycle boots running), so neither is
+    /// held on screen: the strip goes back to the hardware-free preview, and the next connect
+    /// reads both back.
+    private static func loseSightOfPower(_ s: inout AppState, _ effects: inout [Effect]) {
+        clearAutoOff(&s, &effects)
+        if s.control == .off { s.control = Control.afterPowerOn(from: s.controlBeforeOff) }
+    }
+
+    private static func applyValue(_ s: inout AppState, _ effects: inout [Effect], _ param: Param, _ v: Int) {
         guard s.isConnectedPhase else { return }   // phase-guard: drop orphaned progress
 
         if param == .control {
-            if let c = Control(rawValue: UInt8(v.clamped(to: Param.control.clampRange))) { s.control = c }
+            if let c = Control(rawValue: UInt8(v.clamped(to: Param.control.clampRange))) { applyControl(&s, &effects, c) }
             return
         }
         if param == .mode {
@@ -213,12 +267,12 @@ nonisolated enum AppReducer {
             if param.scope == .perMode {
                 s.syncBuffer[param] = v             // hold until mode lands (flushed at syncComplete)
             } else {
-                applyConfirmed(&s, param, v)
+                applyConfirmed(&s, &effects, param, v)
                 s.lastConfirmed[param] = v
             }
         } else {                                    // connected
             if s.pending[param] != nil { return }   // stale-read guard: a read can't clobber a fresh edit
-            applyConfirmed(&s, param, v)
+            applyConfirmed(&s, &effects, param, v)
             s.lastConfirmed[param] = v
         }
     }
@@ -298,6 +352,13 @@ nonisolated enum AppReducer {
             effects.append(.send(.reconnect(id)))
             effects.append(.armConnectTimeout)
 
+        case .autoOffExpired:
+            // The stick turns itself off at this moment and says so on `control`. Showing it now
+            // means the screen does not wait on a notify that is late or lost; the notify, when it
+            // lands, finds the state already off and changes nothing.
+            guard case .connected = s.connection, s.autoOffMinutes > 0 else { break }
+            applyControl(&s, &effects, .off)
+
         case .joinDeadline(let candidate):
             // T_JOIN+margin elapsed with no follower-count rise → the join failed. The candidate has
             // self-reverted (plan §6) and is re-selectable.
@@ -348,6 +409,7 @@ nonisolated enum AppReducer {
         s.connection = .bluetoothUnavailable(bt)
         if let error { s.lastError = error }
         s.discovered = []
+        loseSightOfPower(&s, &effects)
         effects.append(.cancelConnectTimeout)
         effects.append(.cancelReconnect)
     }

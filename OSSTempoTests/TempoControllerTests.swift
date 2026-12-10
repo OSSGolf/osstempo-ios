@@ -234,8 +234,8 @@ import Foundation
         c.resetToDefaults()
         let trace = writeTrace(fake.receivedCommands[start...])
         #expect(trace == [
-            "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1",
-            "backswingMs:700", "downswingMs:350", "reachLeds:58", "topHoldMs:0", "release:0", "followMs:350",
+            "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1", "tail:0", "through:0", "rollingStart:0",
+            "backswingMs:650", "downswingMs:325", "reachLeds:23", "topHoldMs:0", "release:0", "followMs:350",
             "aim2Enabled:0", "aim2Led:70", "aim2When:1",
             "readActiveState",
         ])
@@ -298,51 +298,170 @@ import Foundation
 
     // MARK: Follow-through link
 
-    @Test func puttConnectDerivesFollowLinked() async {
-        // Putt defaults have follow == downswing (350), so the link derives as on.
-        let (c, _, _) = await connect()
-        #expect(c.isFollowLinked(.putt))
-        #expect(c.isFollowLinkedActive)
-    }
-
-    @Test func bootFullDerivesFollowUnlinked() async {
-        // Full boot profile has follow (320) != downswing (280): must read as unlinked
-        // and never clobber the device's custom follow value.
+    @Test func connectKeepsTheDevicesFollowThroughValue() async {
+        // The follow-through number is the device's own; connecting must never rewrite it.
         let (c, _, _) = await connect(.bootFull)
         #expect(c.state.settings.mode == .full)
-        #expect(!c.isFollowLinked(.full))
         #expect(c.state.settings.active.followMs == 320)
     }
 
-    @Test func linkedDownswingEditMirrorsFollow() async {
+    @Test func downswingEditNoLongerTouchesFollowThrough() async {
+        // The firmware derives the follow-through time from the downswing itself, so the app
+        // writes downswing alone — the old "mirror into followMs" write is gone.
         let (c, fake, _) = await connect()
-        #expect(c.isFollowLinkedActive)
         let start = fake.receivedCommands.count
         c.commit(.downswingMs, 500)
         #expect(c.state.settings.active.downswingMs == 500)
-        #expect(c.state.settings.active.followMs == 500)   // mirrored
+        #expect(c.state.settings.active.followMs == 350)
         let trace = writeTrace(fake.receivedCommands[start...])
         #expect(trace.contains("downswingMs:500"))
-        #expect(trace.contains("followMs:500"))
+        #expect(!trace.contains { $0.hasPrefix("followMs:") })
     }
 
-    @Test func unlinkedDownswingEditLeavesFollow() async {
-        let (c, _, _) = await connect()
-        c.setFollowLinked(false)
-        c.commit(.downswingMs, 500)
-        #expect(c.state.settings.active.downswingMs == 500)
-        #expect(c.state.settings.active.followMs == 350)   // untouched
-        #expect(!c.isFollowLinkedActive)
+    @Test func tailWritesReachTheStickAndFollowTheGlobals() async {
+        let (c, fake, _) = await connect()
+        #expect(c.state.settings.global.tailLen == 0)             // device default: no tail
+        let start = fake.receivedCommands.count
+        c.commit(.tail, 8)
+        #expect(c.state.settings.global.tailLen == 8)
+        c.commit(.tail, 99)                                       // clamped to the firmware's 20
+        #expect(c.state.settings.global.tailLen == 20)
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(trace.contains("tail:8"))
+        #expect(trace.contains("tail:20"))
     }
 
-    @Test func relinkSnapsFollowToDownswing() async {
+    @Test func stickWithoutTheTailSettingIsNeverWrittenIt() async {
+        // Firmware predating …0015: the control is disabled, and bulk writes (reset, loading a
+        // configuration) must skip the missing characteristic instead of failing on it.
+        let (c, fake, _) = await connect(.missingTail)
+        #expect(c.state.unsupportedParams.contains(.tail))
+        let start = fake.receivedCommands.count
+        c.commit(.tail, 8)
+        c.resetToDefaults()
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(!trace.contains { $0.hasPrefix("tail:") })
+        #expect(trace.contains("railsLit:1"))                     // the rest of the reset still goes out
+        #expect(c.state.lastError == nil)
+    }
+
+    @Test func puttBackswingTimeSetsTheDownswingAtTwoToOne() async {
+        let (c, fake, _) = await connect()                        // putt 650 / 325
+        let start = fake.receivedCommands.count
+        c.commit(.backswingMs, 900)
+        #expect(c.state.settings.active.backswingMs == 900)
+        #expect(c.state.settings.active.downswingMs == 450)       // computed, never set by hand
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(trace.contains("backswingMs:900"))
+        #expect(trace.contains("downswingMs:450"))
+        c.commit(.backswingMs, 150)                               // 75 would be under the firmware's 100 ms floor
+        #expect(c.state.settings.active.downswingMs == 100)
+    }
+
+    @Test func fullSwingBackswingLeavesTheDownswingAlone() async {
+        let (c, _, _) = await connect(.bootFull)                  // full swing keeps its own ratio
+        let down = c.state.settings.active.downswingMs
+        c.commit(.backswingMs, 1200)
+        #expect(c.state.settings.active.downswingMs == down)
+    }
+
+    // MARK: Putt-length presets
+
+    private func preset(_ c: TempoController, _ feet: Double) -> PuttPreset {
+        c.puttPresets.first { $0.feet == feet }!
+    }
+
+    @Test func startsOnTheFiveFootPuttWithTheStandardLengths() async {
         let (c, _, _) = await connect()
-        c.setFollowLinked(false)
-        c.commit(.downswingMs, 500)
-        #expect(c.state.settings.active.followMs == 350)
-        c.setFollowLinked(true)
-        #expect(c.isFollowLinkedActive)
-        #expect(c.state.settings.active.followMs == 500)   // snapped to downswing
+        #expect(c.puttPresets.map(\.feet) == [5, 10, 15, 20, 30])
+        #expect(c.activePuttPreset?.feet == 5)
+        #expect(c.state.settings.active.reachLeds == 23)          // the stick's default IS the 5 ft suggestion
+        #expect(!c.puttReachIsUnsaved)
+    }
+
+    @Test func choosingAPuttLengthSetsTheBackswingOnTheStick() async {
+        let (c, fake, _) = await connect()
+        let start = fake.receivedCommands.count
+        c.selectPuttPreset(preset(c, 15).id)
+        #expect(c.activePuttPreset?.feet == 15)
+        #expect(c.state.settings.active.reachLeds == 41)
+        #expect(writeTrace(fake.receivedCommands[start...]).contains("reachLeds:41"))
+    }
+
+    @Test func aCustomLengthWorksStraightAway() async {
+        let (c, _, _) = await connect()
+        c.addPuttPreset(feet: 3)
+        #expect(c.puttPresets.map(\.feet) == [3, 5, 10, 15, 20, 30])   // kept in order
+        #expect(c.activePuttPreset?.feet == 3)
+        #expect(c.state.settings.active.reachLeds == 18)          // suggested, no setup needed
+        c.addPuttPreset(feet: 3)                                  // adding it again just selects it
+        #expect(c.puttPresets.count == 6)
+    }
+
+    @Test func adjustSaveAndGoBackToSuggested() async {
+        let (c, _, _) = await connect()
+        c.selectPuttPreset(preset(c, 10).id)                      // suggested 33
+        c.commit(.reachLeds, 37)                                  // the golfer drags the amber dot
+        #expect(c.puttReachIsUnsaved)
+        c.savePuttReachToActivePreset()
+        #expect(preset(c, 10).savedReachLeds == 37)
+        #expect(!c.puttReachIsUnsaved)
+        c.selectPuttPreset(preset(c, 5).id)
+        c.selectPuttPreset(preset(c, 10).id)                      // coming back restores THEIR length
+        #expect(c.state.settings.active.reachLeds == 37)
+        c.resetActivePuttPresetToSuggested()
+        #expect(preset(c, 10).savedReachLeds == nil)
+        #expect(c.state.settings.active.reachLeds == 33)
+    }
+
+    @Test func changingTheTempoMovesASuggestedLengthButNotASavedOne() async {
+        let (c, _, _) = await connect()                           // 5 ft, suggested 23 at 650 / 325
+        c.commit(.backswingMs, 800)                               // downswing 400: slower stroke, longer backswing
+        #expect(c.state.settings.active.reachLeds == PuttDistance.suggestedReachLeds(feet: 5, downswingMs: 400))
+        #expect(!c.puttReachIsUnsaved)
+        c.commit(.reachLeds, 20); c.savePuttReachToActivePreset() // now it is the golfer's own
+        c.commit(.backswingMs, 650)
+        #expect(c.state.settings.active.reachLeds == 20)          // left alone
+    }
+
+    @Test func removingAPuttLengthKeepsAtLeastOneAndMovesOffTheRemovedOne() async {
+        let (c, _, _) = await connect()
+        c.removePuttPreset(preset(c, 5).id)                       // the active one
+        #expect(c.puttPresets.map(\.feet) == [10, 15, 20, 30])
+        #expect(c.activePuttPreset?.feet == 10)
+        for p in c.puttPresets.dropFirst() { c.removePuttPreset(p.id) }
+        c.removePuttPreset(c.puttPresets[0].id)                   // the last one stays
+        #expect(c.puttPresets.count == 1)
+    }
+
+    @Test func puttLengthsSurviveARelaunch() {
+        let suite = "test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        func launch() -> TempoController {
+            TempoController(transport: FakeTransport(scenario: .normal), scheduler: ManualScheduler(),
+                            defaults: defaults, store: FakeConfigurationStore(), testMode: true)
+        }
+        let first = launch()
+        first.addPuttPreset(feet: 8)
+        first.commit(.reachLeds, 31); first.savePuttReachToActivePreset()
+        let second = launch()
+        #expect(second.puttPresets.map(\.feet) == [5, 8, 10, 15, 20, 30])
+        #expect(second.activePuttPreset?.feet == 8)
+        #expect(second.activePuttPreset?.savedReachLeds == 31)
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    @Test func followThroughTogglesBetweenOffAndTheModeDefault() async {
+        let (c, fake, _) = await connect()
+        let start = fake.receivedCommands.count
+        c.setFollowThrough(false)
+        #expect(c.state.settings.active.followMs == 0)
+        c.setFollowThrough(true)
+        #expect(c.state.settings.active.followMs == Profile.puttDefault.followMs)
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(trace.contains("followMs:0"))
+        #expect(trace.contains("followMs:\(Profile.puttDefault.followMs)"))
     }
 
     // MARK: Aiming dot (full-swing purple weight-shift dot)
@@ -393,7 +512,7 @@ import Foundation
             "mode:1",
             "backswingMs:900", "downswingMs:300", "reachLeds:60", "topHoldMs:150", "release:55", "followMs:300",
             "aim2Enabled:0", "aim2Led:70", "aim2When:1",
-            "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1",
+            "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1", "tail:0", "through:0", "rollingStart:0",
             "readActiveState",
         ])
     }

@@ -187,6 +187,7 @@ struct ConfigurationsView: View {
             // A stroke is animating during a continuous loop or a single rep; the static
             // set-point preview is not "practicing", so it reads as ready-to-run.
             let running = controller.state.control == .loop || controller.state.control == .single
+            let stickOff = controller.state.control == .off
             HStack(spacing: 14) {
                 Button { controller.setControl(running ? .idle : .loop) } label: {
                     Image(systemName: running ? "stop.fill" : "play.fill")
@@ -196,7 +197,7 @@ struct ConfigurationsView: View {
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(running ? "Stop" : "Run")
+                .accessibilityLabel(running ? "Stop" : (stickOff ? "Turn on and run" : "Run"))
                 .accessibilityIdentifier(A11yID.nowPracticingPlay)
 
                 Button { showEditor = true } label: {
@@ -206,7 +207,8 @@ struct ConfigurationsView: View {
                                 .foregroundStyle(Theme.textPrimary).lineLimit(1)
                             HStack(spacing: 6) {
                                 if running { RunningBars() }
-                                Text("\(active.mode == .putt ? "Putt" : "Full swing") · \(active.ratioText)")
+                                Text("\(active.mode == .putt ? "Putt" : "Full swing") · \(active.ratioText)"
+                                     + (stickOff ? " · Stick off" : ""))
                                     .font(.caption2).foregroundStyle(Theme.textSecondary)
                                 if controller.state.set.hasSet {
                                     let n = controller.state.set.followerCount + 1

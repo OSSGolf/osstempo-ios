@@ -99,7 +99,7 @@ The default **SwiftData** template (`Item.swift`, sample `ContentView`) is **del
 | 0003 | `downswingMs` (top→impact) | uint16 LE | 100–5000 | per-mode | 350 / 300 |
 | 0004 | `reachLeds` (amber) | uint8 | 1–71 | per-mode | 58 / 60 |
 | 0005 | `brightness` | uint8 | 0–255 (u8, no clamp) | global | 40 |
-| 0006 | `control` | uint8 | 0–3 | runtime | (boots to 1) |
+| 0006 | `control` | uint8 | 0–4 (4 = off, §14.2) | runtime | (boots to 1) |
 | 0007 | `getReadyMs` | uint16 LE | 0–10000 | global | 1000 |
 | 0008 | `holdMs` (finish hold) | uint16 LE | 0–10000 | global | 600 |
 | 0009 | `restMs` | uint16 LE | 0–20000 | global | 3000 |
@@ -196,7 +196,7 @@ OSSTempo.xctestplan                 // splits unit vs UI; centralizes -uitestMoc
 ### 5.1 `Mode`, `Control`
 ```swift
 enum Mode: UInt8, CaseIterable, Sendable { case putt = 0, full = 1 }
-enum Control: UInt8, Sendable { case idle = 0, loop = 1, single = 2, preview = 3 }
+enum Control: UInt8, Sendable { case idle = 0, loop = 1, single = 2, preview = 3, off = 4 }   // off: §14.2
 ```
 `Mode(rawValue:)`/`Control(rawValue:)` are the only byte-validation path; out-of-range → `nil`, **dropped** (never force-unwrapped) — tested.
 
@@ -605,6 +605,92 @@ intent.
   with `-parallel-testing-enabled NO` (parallel clones hit launch races on this machine).
 
 ### 14.2 Features added after first ship (review-converged)
+- **`0018` rolling start** (2026-11-18, tracking a firmware change). u8, global, optional,
+  persisted on the stick, default 0, wired exactly like `0016 through`: `Param.rollingStart`,
+  `GlobalSettings.startMode` (so a `Configuration` saves it and one written before it existed
+  decodes as 0), the controller's `globalParams`, and a toggle under Get-ready in Timing. With 1,
+  the last `leadInMs = min(leg, getReady)` of the countdown shows the comet approaching
+  from the target side, where `leg` is the putt backswing or the full swing's centre-to-red-end
+  time (truncated to whole ms, as the firmware's `rollLegMs`) and `D` is the distance that leg
+  covers (putt reach; 71.5 LEDs for the full swing). In that window
+  `position(u) = CENTER − D·((getReady − u)/leg)`: a steady approach from `D` away that lasts a
+  full backswing leg. The backswing's first leg then uses `rollEase(ph) = ph + ph² − ph³` instead
+  of its usual ease (Grober's `puttBackEase`; `easeInOut` on the full swing's centre-to-red leg),
+  so it leaves the ball at that same speed, `D/leg`, slows to rest at the end of the leg, and the
+  comet rolls through the green dot with no pause. (The first version mirrored the backswing
+  through the ball, which decelerated to rest on the dot and read as a pause; the second, until
+  2026-11-19, used a quarter sine, `sin(ph·π/2)`, with a faster `D·π/(2·leg)` approach lasting
+  `leg·2/π`.) Everything after that leg and the cycle length are unchanged. `cometBounds` is
+  the whole strip during the approach, and `StripGeometry.cometDots` takes the travel direction
+  from `StrokeKinematics.isLeadIn` there rather than from a finite difference, which points the
+  wrong way on the approach's first frame. `StripView` draws the ball last and solid during the
+  approach, as the firmware repaints the ball LED over the comet. The approach uses the
+  firmware's truncated leg; `fullOffset` keeps the app's untruncated segment times for the leg
+  itself, as it does everywhere else, so on a full swing the two speeds differ by under 0.2%.
+- **Off / on and the `0017` auto-off timer** (2026-11-18, tracking a firmware change). `Control`
+  gained `off = 4`: strip dark, CPU clocked down, BLE still up; any other control value turns the
+  stick back on, and it is runtime-only. `0017` (u16 LE minutes, 0–600, runtime, optional) arms a
+  countdown on the stick that ends in `control = 4` plus a NOTIFY; 0 cancels; a read gives whole
+  minutes left, rounded up. `Param.autoOff` is `.runtime` scope beside `control`, so the earlier
+  statement that `control` is the only runtime value is superseded.
+
+  Decisions worth keeping: (a) the state lives on **`AppState`** (`controlBeforeOff`,
+  `autoOffMinutes`, `autoOffPick`), never in `TempoSettings`, so a `Configuration` cannot carry it;
+  the intents are `setPower` / `setAutoOff` / `toggleAutoOff`, not `commit`. (b) **The app never
+  wakes an off stick by itself.** The reducer's `applyControl` only reflects what the stick reports
+  (connect read-back or NOTIFY) and emits no write; `beginReachPreview` / `endReachPreview` skip
+  their `control` writes while off, including when the stick turns itself off mid-drag. An explicit
+  transport choice (Stop / Set point / Run / Once, or the now-practicing play button) does turn it
+  on, in that state. (c) Turning on returns to `Control.afterPowerOn(from: controlBeforeOff)`:
+  the prior state, `loop` when unknown (the stick was already off at connect), `idle` after a
+  `single`. (d) The countdown is a **mirror**: `Effect.armAutoOff` (a duration just written) and
+  `.syncAutoOff` (minutes the stick reported) drive `TempoController.autoOffDeadline` plus one
+  `Scheduler` sleep that feeds `TimerEvent.autoOffExpired`, which shows off without waiting for the
+  NOTIFY. A reported figure only restarts the mirror when it disagrees with it, because the stick's
+  whole-minute read is coarser than a running countdown. (e) A failed `0017` write does not revert
+  to `lastConfirmed` (minutes left go stale); it clears the display and issues `BLECommand.read
+  (.autoOff)`. (f) On link loss neither off nor the timer is held on screen; the next connect reads
+  both. (g) `0017` doubles as the capability marker for the off state: firmware without it reads
+  4 as preview, so `AppState.canPower` gates the power button as well as the timer.
+- **Follow-through became an on/off; `0015 tail`; firmware version** (2026-11-16, tracking a
+  firmware change). The comet now holds its impact speed through the follow-through, so its
+  duration is derived from the downswing (`StrokeKinematics.followDurationMs`, ported with the
+  firmware's integer truncation) and `000d followMs` is only the switch (0 = off). The Tempo card's
+  follow-through slider and its "linked to downswing" chain were removed for a toggle that shows
+  the derived time; `ParamRow.Link` went with them. `0015 tail` (u8, global, 0–20 LEDs, default 0,
+  saved in a `Configuration`) is the comet's trail length and is **optional** like `0014`; the
+  controller's `canWrite` skips any unsupported characteristic so a reset or config load on older
+  firmware does not raise a write error. The strip preview takes `tailLeds` explicitly because a
+  stick without the setting draws its fixed 6-LED legacy tail whatever the app's value says.
+  Firmware identity is read from the Device Information Service (`0x180A`) into
+  `AppState.firmwareVersion` / `firmwareModel`, shown in Diagnostics, cleared on disconnect, and
+  gates nothing. Earlier sections of this document describing `followMs` as a duration are
+  superseded by this entry. Holding impact speed all the way is now only the constant through-swing
+  style; see the `0016 through` entry below for the pendulum default.
+- **Grober putt, `0016 through`, computed downswing** (2026-11-16). The putt up to impact is
+  Grober's resonant pendulum, X(θ) = sin θ − sin 2θ / 2 with the top at 2π/3 (arXiv:0903.1762):
+  takeaway from rest, zero acceleration at impact, impact speed 1.61× the downswing average. It
+  replaced the old quarter-sine backswing, which left the ball at full speed. `0016 through` (u8,
+  global, optional) selects the through-swing: 0 pendulum or 1 constant speed (holds impact speed,
+  `downLeg / slope`, so it finishes sooner); both are identical up to impact and leave it at
+  arrival speed. Since 2026-11-19 (tracking a firmware change) the pendulum is the default and is
+  the downswing's last leg mirrored through the ball: it lasts exactly that leg (the putt
+  downswing; the full swing's far-end-to-ball leg) with progress `1 − downEase(1 − ph)`, and comes
+  to rest at the finish. Before that it was a quarter sine π/2 times as long as the constant
+  style, and the default was 1. `GlobalSettings()` now starts at 0; a saved configuration keeps
+  the value it was saved with, and one saved before the field existed still decodes as 1. In putt mode the user sets only reach and backswing time: the
+  controller writes `downswingMs = backswingMs / 2` and zeroes `release`, and the Tempo card shows
+  the downswing read-only. The full swing is unchanged apart from the through-swing style.
+- **Putt-length presets** (2026-11-16). `PuttPreset { feet, savedReachLeds? }` and the pure
+  `PuttDistance.suggestedReachLeds(feet:downswingMs:)` live in Domain; the controller owns the list
+  (`puttPresets`, `activePuttPresetID`, persisted as JSON in UserDefaults) and the intents: select
+  (writes reach), add (clamped 1–60 ft, half-foot steps, selected at once on its suggestion), remove
+  (never the last), save the current reach as the golfer's own, reset to suggested. A preset with no
+  saved length FOLLOWS the tempo: changing the backswing time re-derives its reach, because the
+  same putt needs less backswing at a quicker stroke; a saved length is never touched. The default
+  putt profile (650 / 325 ms, reach 23) is the 5 ft suggestion, in the firmware too, so a fresh stick
+  and a fresh app agree with nothing unsaved. Green speed (stimp 10) and ball/head speed ratio
+  (1.6) are constants in `PuttDistance`; a green-speed setting is the obvious next step.
 - **`0014 flip`** (u8, global, persisted on the device, default 0) — runs the stroke the other way
   down the stick, for left-handers or a stick lying the other way round. The firmware mirrors the
   finished LED frame end-for-end at its single output choke point, so every element flips together

@@ -71,8 +71,9 @@ import Foundation
 
     @Test func invalidModeAndControlBytesAreNil() {
         #expect(Mode(rawValue: 2) == nil)
-        #expect(Control(rawValue: 4) == nil)
+        #expect(Control(rawValue: 5) == nil)
         #expect(Mode(rawValue: 0) == .putt)
         #expect(Control(rawValue: 3) == .preview)
+        #expect(Control(rawValue: 4) == .off)
     }
 }

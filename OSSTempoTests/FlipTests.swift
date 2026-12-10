@@ -22,12 +22,13 @@ import Foundation
         #expect(!Param.flip.notifies)
     }
 
-    @Test func flipIsTheOnlyOptionalCharacteristic() {
-        // Optional so a stick flashed before 0014 existed still connects and works, with only this
-        // control disabled. Everything else missing means it is not a tempo trainer.
-        #expect(Param.optionalParams == [.flip])
+    @Test func onlyThePostLaunchCharacteristicsAreOptional() {
+        // Optional so a stick flashed before 0014 - 0018 existed still connects and works, with only
+        // those controls disabled. Everything else missing means it is not a tempo trainer.
+        #expect(Param.optionalParams == [.flip, .tail, .through, .autoOff, .rollingStart])
         #expect(!Param.requiredParams.contains(.flip))
-        #expect(Param.requiredParams.count == Param.allCases.count - 1)
+        #expect(!Param.requiredParams.contains(.tail))
+        #expect(Param.requiredParams.count == Param.allCases.count - Param.optionalParams.count)
     }
 
     /// The landmine guard. `flip` is `.global` scope but deliberately does NOT live in
@@ -49,8 +50,8 @@ import Foundation
 
     @Test func settingsRouteFlipToTheCallerNotGlobalSettings() {
         var s = TempoSettings()
-        #expect(s.value(for: .flip, control: .loop, flip: 1) == 1)
-        #expect(s.value(for: .flip, control: .loop, flip: 0) == 0)
+        #expect(s.value(for: .flip, control: .loop, flip: 1, autoOff: 0) == 1)
+        #expect(s.value(for: .flip, control: .loop, flip: 0, autoOff: 0) == 0)
         // apply() must ignore it: TempoSettings is what a Configuration snapshots.
         s.apply(1, for: .flip)
         #expect(s.global == GlobalSettings.default)

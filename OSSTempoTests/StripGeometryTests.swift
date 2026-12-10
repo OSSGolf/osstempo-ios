@@ -65,8 +65,8 @@ import Foundation
             var t = StrokeKinematics.getReadyDuration(s) + 0.001   // past the countdown
             var samples = 0
             while t < cycle {
-                let plain = normal.cometDots(at: t, s, width: Self.width)
-                let flip = mirrored.cometDots(at: t, s, width: Self.width)
+                let plain = normal.cometDots(at: t, s, tailLeds: StripGeometry.legacyTailLeds, width: Self.width)
+                let flip = mirrored.cometDots(at: t, s, tailLeds: StripGeometry.legacyTailLeds, width: Self.width)
 
                 // Trap 2: the comet must never vanish, in either orientation.
                 #expect(!plain.isEmpty, "mode \(mode) t=\(t): unmirrored comet empty")
@@ -100,8 +100,22 @@ import Foundation
 
     @Test func noCometDuringTheGetReadyCountdown() {
         let s = TempoSettings()                                   // 1 s countdown
-        #expect(normal.cometDots(at: 0.5, s, width: Self.width).isEmpty)
-        #expect(mirrored.cometDots(at: 0.5, s, width: Self.width).isEmpty)
+        #expect(normal.cometDots(at: 0.5, s, tailLeds: 6, width: Self.width).isEmpty)
+        #expect(mirrored.cometDots(at: 0.5, s, tailLeds: 6, width: Self.width).isEmpty)
+    }
+
+    @Test func tailLengthSetsHowManyDotsTrailTheHead() {
+        var s = TempoSettings()                                   // putt
+        s.apply(58, for: .reachLeds)                              // a long backswing, so a 12-LED tail fits inside it
+        // Mid-downswing: the head is well inside the through-stroke envelope, so nothing is clipped.
+        let t = StrokeKinematics.getReadyDuration(s) + 0.65 + 0.2
+        #expect(normal.cometDots(at: t, s, tailLeds: 0, width: Self.width).count == 1)    // head only
+        #expect(normal.cometDots(at: t, s, tailLeds: 6, width: Self.width).count == 6)    // the legacy look
+        let long = normal.cometDots(at: t, s, tailLeds: 12, width: Self.width)
+        #expect(long.count == 11)
+        #expect(long.first?.opacity == 1)                         // head is full strength…
+        #expect((long.last?.opacity ?? 1) < 0.25)                 // …and the tail's end is faint
+        #expect(zip(long, long.dropFirst()).allSatisfy { $0.radius > $1.radius })
     }
 
     /// Trap 3, at the layer where it is chosen: the drawn handle and the drag readout must agree.

@@ -16,7 +16,7 @@ extension Param {
         switch self {
         case .backswingMs: return "Time from the ball to the top of the backswing."
         case .downswingMs: return "Time from the top down to impact. This sets your tempo."
-        case .followMs:    return "Time from impact out to the finish."
+        case .followMs:    return "Carry on past the ball to the finish, leaving at the speed the stroke had at impact."
         case .reachLeds:   return "Backswing length, how far the aim dot sits from the ball."
         case .release:     return "Shapes how the downswing gathers speed, from a smooth pendulum to a late lag that snaps through impact. Tempo stays the same."
         case .topHoldMs:   return "Pause at the top before the downswing starts."
@@ -28,7 +28,11 @@ extension Param {
         case .aim2Enabled: return "A purple dot on the target side to cue your weight shift and hitting down (full swing)."
         case .aim2Led:     return "Where the purple dot sits. It skips the ball, top, and end dots."
         case .aim2When:    return "When the purple dot appears. It stays lit until the next rep."
+        case .through:     return "After the ball. Pendulum mirrors the downswing and takes the same time. Constant speed holds impact speed, so it finishes sooner. The stroke is the same up to impact."
+        case .tail:        return "Length of the fading trail behind the moving light. 0 is a crisp dot with no trail."
         case .flip:        return "Runs the stroke the other way down the stick. For left-handers, or when the stick is lying the other way round."
+        case .rollingStart: return "The light rolls in from the target side and straight through the green dot without stopping, so you can see it coming and pick it up on the way back."
+        case .autoOff:     return "Turns the stick off after a set time. The countdown runs on the stick, so it still happens with the app closed."
         case .control, .mode: return ""
         }
     }
@@ -37,11 +41,11 @@ extension Param {
     var glyphAspect: StripAspect {
         switch self {
         case .backswingMs: return .backswing
-        case .downswingMs: return .downswing
-        case .followMs:    return .followThrough
+        case .downswingMs, .tail: return .downswing
+        case .followMs, .through: return .followThrough
         case .release:     return .release
         case .topHoldMs:   return .topHold
-        case .getReadyMs:  return .getReady
+        case .getReadyMs, .rollingStart: return .getReady
         case .holdMs:      return .finishHold
         case .restMs:      return .rest
         case .brightness:  return .brightness
@@ -49,7 +53,7 @@ extension Param {
         case .aim2Enabled, .aim2Led, .aim2When: return .aimDot
         // The backswing glyph is the right picture for orientation: it draws the ball and an arrow
         // out to the amber, and it mirrors with the toggle — so it shows the new direction directly.
-        case .flip, .reachLeds, .control, .mode: return .backswing
+        case .flip, .reachLeds, .control, .mode, .autoOff: return .backswing
         }
     }
 

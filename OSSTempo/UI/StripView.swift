@@ -20,6 +20,7 @@ struct StripView: View {
     let onReachEnd: () -> Void
     let onReachAdjust: (Int) -> Void   // VoiceOver: atomic ±1 commit (no drag state)
     var railsLit: Bool = true
+    var tailLeds: Int                  // comet tail the stick is drawing (no default, same reason as `flipped`)
     /// Mirror the drawn strip end-for-end, matching a stick running in the reversed orientation.
     /// Applies to EVERY band: the app can only ever read the connected stick's orientation
     /// (followers go BLE-quiet while synced), and drawing some bands mirrored and others not would
@@ -123,11 +124,13 @@ struct StripView: View {
     private var geo: StripGeometry { StripGeometry(flipped: flipped) }
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize, comet elapsed: TimeInterval?, midY: Double) {
-        // Faint dot bed.
+        // Faint dot bed: the unlit LEDs. With the stick off it is all there is to draw.
+        let stickOff: Bool = { if case .dark = visualizerMode { return true } else { return false } }()
         for i in 0..<Self.ledCount {
             let x = size.width * Double(i) / Double(Self.ledCount - 1)
-            ctx.fill(circle(x, midY, 1.1), with: .color(Theme.comet.opacity(0.10)))
+            ctx.fill(circle(x, midY, 1.1), with: .color(Theme.comet.opacity(stickOff ? 0.06 : 0.10)))
         }
+        if stickOff { return }
 
         // Reference dots (the rails). Skipped in staticBall; while animating they mirror the
         // device's railsLit toggle (hidden when off). The purple aim2 dot is exempt: the
@@ -146,21 +149,27 @@ struct StripView: View {
 
         guard let elapsed else { return }
 
-        // During the get-ready countdown the comet rests at center; pulse the green impact instead.
-        let cycle = StrokeKinematics.cycleDuration(settings)
-        let tt = cycle > 0 ? elapsed.truncatingRemainder(dividingBy: cycle) : 0
-        if tt < StrokeKinematics.getReadyDuration(settings) {
-            let level = sin((tt - tt.rounded(.down)) * .pi)   // smooth 0→1→0 each second
-            ctx.fill(circle(size.width * 0.5, midY, 5),
-                     with: .color(Theme.green.opacity(0.25 + 0.75 * level)))
-            return
-        }
-
         // Comet, clipped to the active segment's bounds (mirrors the firmware bounding). The whole
         // composition lives in StripGeometry so the LED-space contract is enforced where it is
         // chosen — see that type's header for the three ways doing it here would break when mirrored.
-        for dot in geo.cometDots(at: elapsed, settings, width: Double(size.width)) {
+        // It is empty during the get-ready countdown, apart from the rolling-start approach.
+        for dot in geo.cometDots(at: elapsed, settings, tailLeds: tailLeds, width: Double(size.width)) {
             ctx.fill(circle(dot.x, midY, dot.radius), with: .color(Theme.comet.opacity(dot.opacity)))
+        }
+
+        // During the get-ready countdown the comet rests at center; pulse the green impact instead.
+        let cycle = StrokeKinematics.cycleDuration(settings)
+        let tt = cycle > 0 ? elapsed.truncatingRemainder(dividingBy: cycle) : 0
+        guard tt < StrokeKinematics.getReadyDuration(settings) else { return }
+        if StrokeKinematics.isLeadIn(at: elapsed, settings) {
+            // Rolling start: the ball is drawn last and solid, so it stays green as the comet
+            // passes through it (the firmware repaints the ball LED over the comet the same way).
+            ctx.fill(circle(size.width * 0.5, midY, 5), with: .color(Theme.base))
+            ctx.fill(circle(size.width * 0.5, midY, 5), with: .color(Theme.green))
+        } else {
+            let level = sin((tt - tt.rounded(.down)) * .pi)   // smooth 0→1→0 each second
+            ctx.fill(circle(size.width * 0.5, midY, 5),
+                     with: .color(Theme.green.opacity(0.25 + 0.75 * level)))
         }
     }
 
@@ -181,9 +190,10 @@ struct StripView: View {
 
     private func reachHandle(width: CGFloat, midY: Double) -> some View {
         let x = width * geo.handleXFrac(reachLeds: settings.active.reachLeds)
-        let dim = (control == .idle)
+        // Stopped: dimmed. Off: fainter still, but kept, because reach can be set on a dark stick.
+        let strength: Double = control == .off ? 0.3 : (control == .idle ? 0.5 : 1)
         return Circle()
-            .stroke(Theme.amber.opacity(dim ? 0.5 : 1), lineWidth: 2.5)
+            .stroke(Theme.amber.opacity(strength), lineWidth: 2.5)
             .background(Circle().fill(Theme.amber.opacity(dragging ? 0.3 : 0.12)))
             .frame(width: 26, height: 26)
             .position(x: x, y: midY)
@@ -259,6 +269,11 @@ struct StripView: View {
                 Text("· aiming")
                     .font(.caption2).foregroundStyle(Theme.amber.opacity(0.8))
                     .accessibilityIdentifier(A11yID.previewIndicator)
+            }
+            if control == .off {
+                Text("· stick off")
+                    .font(.caption2).foregroundStyle(Theme.textSecondary)
+                    .accessibilityIdentifier(A11yID.offIndicator)
             }
         }
     }

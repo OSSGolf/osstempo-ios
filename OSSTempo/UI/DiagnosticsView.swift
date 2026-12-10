@@ -24,6 +24,10 @@ struct DiagnosticsView: View {
                     if let id = state.lastConnectedID {
                         row("Last device", id.raw.uuidString)
                     }
+                    if case .connected = state.connection {
+                        row("Firmware", state.firmwareVersion ?? "Not reported (older firmware)")
+                        if let model = state.firmwareModel { row("Board", model) }
+                    }
                 }
                 Section("Characteristics") {
                     ForEach(Param.allCases, id: \.self) { param in
@@ -43,7 +47,8 @@ struct DiagnosticsView: View {
     }
 
     private func charRow(_ param: Param) -> some View {
-        let value = state.settings.value(for: param, control: state.control, flip: state.flip) ?? 0
+        let value = state.settings.value(for: param, control: state.control, flip: state.flip,
+                                         autoOff: state.autoOffMinutes) ?? 0
         let bytes = [UInt8](GATTCodec.encode(param, value))
         let hex = bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
         return HStack {

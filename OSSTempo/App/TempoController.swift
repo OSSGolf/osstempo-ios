@@ -21,16 +21,20 @@ final class TempoController {
 
     private(set) var state: AppState
 
-    /// Explicit per-mode follow-through link override. Absent means "derive from the
-    /// values": linked iff follow == downswing. So a device whose follow already
-    /// differs (customized elsewhere) reads as unlinked without being clobbered, and
-    /// the common case (equal) reads as linked. Observed, so the chain UI reacts.
-    private(set) var followLinkedOverride: [Mode: Bool] = [:]
-
     /// The saved-configuration library and the id of the one currently loaded on the
     /// device. Observed, so the list and now-practicing bar react.
     private(set) var configurations: [Configuration] = []
     private(set) var activeConfigID: UUID?
+
+    /// Putt-length presets (5 / 10 / 15 / 20 / 30 ft plus any the golfer adds) and the one in use.
+    /// App-side only: the stick just holds a backswing length. Persisted in UserDefaults.
+    private(set) var puttPresets: [PuttPreset] = []
+    private(set) var activePuttPresetID: UUID?
+
+    /// When the stick's auto-off timer is due, as mirrored here; nil when none is running. The
+    /// timer lives on the stick. This is only what the countdown on screen is drawn from, started
+    /// from the minutes the app wrote and re-aligned with the minutes left the stick reports.
+    private(set) var autoOffDeadline: Date?
 
     @ObservationIgnored private let transport: TempoTransport
     @ObservationIgnored private let scheduler: Scheduler
@@ -38,6 +42,7 @@ final class TempoController {
     @ObservationIgnored private let store: ConfigurationStore
     @ObservationIgnored private var configSaveTask: Task<Void, Never>?
     @ObservationIgnored private let testMode: Bool
+    @ObservationIgnored private let now: () -> Date
 
     @ObservationIgnored private var writeScheduler: WriteScheduler!
     @ObservationIgnored private var tokenCounter: UInt64 = 0
@@ -49,6 +54,7 @@ final class TempoController {
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     @ObservationIgnored private var joinDeadlineTask: Task<Void, Never>?
     @ObservationIgnored private var disbandTimeoutTask: Task<Void, Never>?
+    @ObservationIgnored private var autoOffTask: Task<Void, Never>?
     @ObservationIgnored private var priorControl: Control = .loop
     @ObservationIgnored private var lastReachDrag: Int?
 
@@ -58,8 +64,10 @@ final class TempoController {
     private static let disbandTimeout: Double = 2    // short bound before re-send/reconcile (UX §5.5)
 
     init(transport: TempoTransport, scheduler: Scheduler, defaults: UserDefaults = .standard,
-         store: ConfigurationStore = JSONConfigurationStore(), testMode: Bool = false) {
+         store: ConfigurationStore = JSONConfigurationStore(), testMode: Bool = false,
+         now: @escaping () -> Date = { Date() }) {
         self.transport = transport
+        self.now = now
         self.scheduler = scheduler
         self.defaults = defaults
         self.store = store
@@ -76,6 +84,13 @@ final class TempoController {
                 .clamped(to: Param.flip.clampRange)
         }
         state = initialState
+
+        let presets = Self.loadPuttPresets(defaults)
+        puttPresets = presets
+        // Default to the 5 ft putt, which is what a fresh stick is set up for.
+        activePuttPresetID = defaults.string(forKey: Keys.activePuttPresetID).flatMap(UUID.init)
+            .flatMap { id in presets.contains { $0.id == id } ? id : nil }
+            ?? presets.first?.id
 
         let loaded = store.load()   // local: reading the @Observable property here would touch self
         configurations = loaded
@@ -126,6 +141,8 @@ final class TempoController {
         /// Cached only so the visualizer opens in the right orientation before the connect
         /// read-back lands — the device NVS stays authoritative (DESIGN.md §2).
         static let flipPrefix = "flip."
+        static let puttPresets = "puttPresets"
+        static let activePuttPresetID = "activePuttPresetID"
     }
 
     func stop() {
@@ -133,6 +150,7 @@ final class TempoController {
         pumpTask?.cancel()
         connectTimeoutTask?.cancel()
         reconnectTask?.cancel()
+        autoOffTask?.cancel()
         flushPendingConfigSave()   // don't lose an in-flight edit on teardown
         eventsCont.finish()
     }
@@ -148,9 +166,13 @@ final class TempoController {
         let wasConnectedPhase = state.isConnectedPhase
         let wasConnected = isConnected(state)
         let priorFlip = state.flip
+        let wasOff = state.control == .off
         let (newState, effects) = AppReducer.reduce(state, event)
         state = newState
         for effect in effects { run(effect) }
+        // The stick turned itself off in the middle of a reach drag. The drag was holding it in
+        // preview, so what to return to is what the drag interrupted, which only this shell knows.
+        if !wasOff, state.control == .off, state.previewActive { state.controlBeforeOff = priorControl }
         // Seed from this stick's cache the moment we know which stick it is, so switching between
         // two differently-oriented sticks does not draw the previous one's orientation until the
         // read-back lands.
@@ -231,7 +253,41 @@ final class TempoController {
             armDisbandTimeout()
         case .cancelDisbandTimeout:
             disbandTimeoutTask?.cancel(); disbandTimeoutTask = nil
+        case .armAutoOff(let minutes):
+            armAutoOff(minutes)
+        case .syncAutoOff(let minutes):
+            syncAutoOff(minutes)
+        case .cancelAutoOff:
+            autoOffTask?.cancel(); autoOffTask = nil
+            autoOffDeadline = nil
         }
+    }
+
+    /// Start mirroring an auto-off countdown of `minutes` from now. When it runs out the reducer
+    /// shows the stick as off, the same moment the stick does it for itself.
+    private func armAutoOff(_ minutes: Int) {
+        autoOffTask?.cancel()
+        let seconds = Double(minutes) * 60
+        autoOffDeadline = now().addingTimeInterval(seconds)
+        autoOffTask = Task { [weak self] in
+            guard let self else { return }
+            do { try await self.scheduler.sleep(seconds) } catch { return }
+            if Task.isCancelled { return }
+            self.feed(.timer(.autoOffExpired))
+        }
+    }
+
+    /// The stick reported its minutes left. It reports whole minutes, rounded up, which is coarser
+    /// than a countdown already running here: keep that one while the two agree, so re-reading the
+    /// stick (loading a configuration does) does not make the display jump back up to a round
+    /// minute. Restart from the stick's figure when they disagree or nothing is running here, which
+    /// is the first read after connecting.
+    private func syncAutoOff(_ minutes: Int) {
+        if let deadline = autoOffDeadline {
+            let left = deadline.timeIntervalSince(now())
+            if left > 0, Int((left / 60).rounded(.up)) == minutes { return }
+        }
+        armAutoOff(minutes)
     }
 
     private func armJoinDeadline(_ candidate: PeripheralID) {
@@ -406,26 +462,91 @@ final class TempoController {
         emitHaptic(.selection)
     }
 
+    /// Transport: Stop / Set point / Run / Once. Choosing one while the stick is off turns it on in
+    /// that state, since any control value other than off does. Off itself goes through `setPower`.
     func setControl(_ control: Control) {
+        if control == .off { setPower(false); return }
         state.control = control
         rawWrite(.control, Int(control.rawValue))
         emitHaptic(.selection)
     }
 
+    // MARK: Intents — power and auto-off timer
+
+    /// Turn the stick off (strip dark, still connected) or back on.
+    ///
+    /// Device-only, like `setFlip`: with no link, or on firmware without an off state, there is
+    /// nothing to turn off, so this changes nothing rather than showing a state the stick is not in.
+    func setPower(_ on: Bool) {
+        guard state.canPower else { return }
+        if on {
+            guard state.control == .off else { return }
+            let target = Control.afterPowerOn(from: state.controlBeforeOff)
+            state.control = target
+            rawWrite(.control, Int(target.rawValue))
+        } else {
+            guard state.control != .off else { return }
+            // A reach drag holds the stick in preview; return to what the drag interrupted.
+            state.controlBeforeOff = state.previewActive ? priorControl : state.control
+            forceClearPreview()
+            dropAutoOff()                       // turning off by hand ends the timer on the stick too
+            state.control = .off
+            rawWrite(.control, Int(Control.off.rawValue))
+        }
+        emitHaptic(.selection)
+    }
+
+    /// Set the stick's auto-off timer to `minutes` from now, or cancel it with 0.
+    ///
+    /// Its own intent rather than `commit(_:_:)` for the same reason as `setFlip`: the timer is
+    /// runtime state on the stick, not part of a saved configuration. Unavailable while the stick
+    /// is off, when there is nothing left to turn off.
+    func setAutoOff(minutes: Int) {
+        guard state.canPower, state.control != .off else { return }
+        let v = minutes.clamped(to: Param.autoOff.clampRange)
+        state.autoOffMinutes = v
+        state.autoOffPick = v > 0 ? v : nil
+        run(v > 0 ? .armAutoOff(minutes: v) : .cancelAutoOff)
+        let token = mintAndTrack(.autoOff, v)
+        writeScheduler.commit(.autoOff, v, token)
+        emitHaptic(.selection)
+    }
+
+    /// A tap on a duration: start that timer, or cancel it if it is the one already running.
+    func toggleAutoOff(minutes: Int) {
+        setAutoOff(minutes: state.autoOffPick == minutes ? 0 : minutes)
+    }
+
+    /// Forget the timer locally, with no write: for when the stick clears it itself.
+    private func dropAutoOff() {
+        writeScheduler.cancelPending(.autoOff)
+        if let t = state.pending[.autoOff] { state.inFlightValue[t] = nil; state.pending[.autoOff] = nil }
+        state.autoOffMinutes = 0
+        state.autoOffPick = nil
+        run(.cancelAutoOff)
+    }
+
     /// Commit a tunable on release (immediate, latest-wins).
     func commit(_ param: Param, _ value: Int) {
         let v = param == .aim2Led ? snapAim2Led(value) : value.clamped(to: param.clampRange)
-        // Snapshot the link BEFORE mutating: the link is derived as follow == downswing,
-        // and changing downswing would transiently make them differ (reading as unlinked).
-        let mirrorFollow = param == .downswingMs && isFollowLinked(state.settings.mode)
         state.settings.apply(v, for: param)
-        if isDeviceConnected {
+        if canWrite(param) {
             let token = mintAndTrack(param, v)
             writeScheduler.commit(param, v, token)
         }
-        // Mirror the downswing value straight into follow. Safe because downswing's UI
-        // range (100...1500) sits inside follow's clamp; revisit if that ever widens.
-        if mirrorFollow { commit(.followMs, v) }
+        // Putt: the backswing time is the only tempo input; the rest is computed from it.
+        if param == .backswingMs, state.settings.mode == .putt {
+            let followedSuggestion = isOnSuggestedPuttReach      // read BEFORE the downswing moves the suggestion
+            let derived = Self.puttDownswingMs(forBackswing: v)
+            if state.settings.active.downswingMs != derived { commit(.downswingMs, derived) }
+            if state.settings.active.release != 0 { commit(.release, 0) }   // pure pendulum, no lag shaping
+            // A quicker stroke needs less backswing for the same putt, so a preset that was on its
+            // suggested length follows the tempo. One the golfer saved for themselves is left alone.
+            if followedSuggestion, let preset = activePuttPreset {
+                let reach = puttReach(for: preset)
+                if state.settings.active.reachLeds != reach { commit(.reachLeds, reach) }
+            }
+        }
         // Reach moved the amber marker: re-snap the purple dot so it never sits under it.
         if param == .reachLeds, state.settings.mode == .full, state.settings.active.aim2Enabled != 0 {
             let snapped = snapAim2Led(state.settings.active.aim2Led)
@@ -437,27 +558,139 @@ final class TempoController {
     /// Live drag of a tunable (throttled trailing-edge).
     func drag(_ param: Param, _ value: Int) {
         let v = param == .aim2Led ? snapAim2Led(value) : value.clamped(to: param.clampRange)
-        let mirrorFollow = param == .downswingMs && isFollowLinked(state.settings.mode)
         state.settings.apply(v, for: param)
-        if isDeviceConnected {
+        if canWrite(param) {
             let token = mintAndTrack(param, v)
             writeScheduler.throttle(param, v, token)
         }
-        if mirrorFollow { drag(.followMs, v) }
+        if param == .backswingMs, state.settings.mode == .putt {
+            drag(.downswingMs, Self.puttDownswingMs(forBackswing: v))
+        }
         touchActiveConfig()
     }
 
-    // MARK: Follow-through link (app-side UX policy; no firmware/GATT change)
-
-    /// Whether follow-through tracks downswing for `mode`. Explicit override wins;
-    /// otherwise derived as follow == downswing.
-    func isFollowLinked(_ mode: Mode) -> Bool {
-        if let o = followLinkedOverride[mode] { return o }
-        let p = state.settings.profiles[Int(mode.rawValue)]
-        return p.followMs == p.downswingMs
+    /// Whether a write for `param` can go to the connected stick. A stick whose firmware lacks an
+    /// optional characteristic still takes every other write: loading a configuration or resetting
+    /// to defaults must skip the one it does not have, not fail and raise a write error for it.
+    private func canWrite(_ param: Param) -> Bool {
+        isDeviceConnected && !state.unsupportedParams.contains(param)
     }
 
-    var isFollowLinkedActive: Bool { isFollowLinked(state.settings.mode) }
+    // MARK: Putt tempo (2:1, computed)
+
+    /// A putt is set by two things only: how far back, and how long the backswing takes. The
+    /// downswing is half the backswing (Grober's resonant stroke is 2:1 by construction), and the
+    /// through-swing follows from the downswing in the firmware. Clamped to the firmware's floor.
+    static func puttDownswingMs(forBackswing ms: Int) -> Int {
+        (ms / 2).clamped(to: Param.downswingMs.clampRange)
+    }
+
+    // MARK: Putt-length presets
+
+    private var puttDownswingMs: Int { state.settings.profiles[Int(Mode.putt.rawValue)].downswingMs }
+    private var puttReachLeds: Int { state.settings.profiles[Int(Mode.putt.rawValue)].reachLeds }
+
+    var activePuttPreset: PuttPreset? { puttPresets.first { $0.id == activePuttPresetID } }
+
+    /// The suggested backswing length for a preset at the current putt tempo.
+    func suggestedPuttReach(for preset: PuttPreset) -> Int {
+        PuttDistance.suggestedReachLeds(feet: preset.feet, downswingMs: puttDownswingMs)
+    }
+
+    /// The backswing length a preset stands for: the golfer's own if they saved one, else the suggestion.
+    func puttReach(for preset: PuttPreset) -> Int { preset.savedReachLeds ?? suggestedPuttReach(for: preset) }
+
+    /// True when the stick's backswing length differs from what the active preset stands for,
+    /// i.e. the golfer has adjusted it and not yet saved or discarded the change.
+    var puttReachIsUnsaved: Bool {
+        guard let preset = activePuttPreset else { return false }
+        return puttReachLeds != puttReach(for: preset)
+    }
+
+    /// True when the active preset has no saved length and the stick is on its suggestion.
+    private var isOnSuggestedPuttReach: Bool {
+        guard let preset = activePuttPreset, preset.savedReachLeds == nil else { return false }
+        return puttReachLeds == suggestedPuttReach(for: preset)
+    }
+
+    /// Switch to a putt length: sets the backswing length on the stick straight away.
+    func selectPuttPreset(_ id: UUID) {
+        guard let preset = puttPresets.first(where: { $0.id == id }), state.settings.mode == .putt else { return }
+        activePuttPresetID = id
+        defaults.set(id.uuidString, forKey: Keys.activePuttPresetID)
+        emitHaptic(.selection)
+        commit(.reachLeds, puttReach(for: preset))
+    }
+
+    /// Add a putt length of the golfer's choosing (or select it if it already exists). It starts on
+    /// its suggested backswing, so it works the moment it is added.
+    @discardableResult
+    func addPuttPreset(feet: Double) -> UUID {
+        let f = (feet * 2).rounded() / 2                              // half-foot steps are plenty
+        let clamped = min(max(f, PuttDistance.feetRange.lowerBound), PuttDistance.feetRange.upperBound)
+        if let existing = puttPresets.first(where: { $0.feet == clamped }) {
+            selectPuttPreset(existing.id); return existing.id
+        }
+        let preset = PuttPreset(feet: clamped)
+        puttPresets.append(preset)
+        puttPresets.sort { $0.feet < $1.feet }
+        savePuttPresets()
+        selectPuttPreset(preset.id)
+        return preset.id
+    }
+
+    /// Remove a putt length. The last one cannot be removed; removing the active one moves to the nearest.
+    func removePuttPreset(_ id: UUID) {
+        guard puttPresets.count > 1, let index = puttPresets.firstIndex(where: { $0.id == id }) else { return }
+        puttPresets.remove(at: index)
+        savePuttPresets()
+        if activePuttPresetID == id {
+            selectPuttPreset(puttPresets[min(index, puttPresets.count - 1)].id)
+        }
+    }
+
+    /// Keep the stick's current backswing length as the golfer's own for the active putt length.
+    func savePuttReachToActivePreset() {
+        guard let index = puttPresets.firstIndex(where: { $0.id == activePuttPresetID }) else { return }
+        let reach = puttReachLeds
+        // Saving the suggestion itself stores nothing, so it keeps following the tempo.
+        puttPresets[index].savedReachLeds = reach == suggestedPuttReach(for: puttPresets[index]) ? nil : reach
+        savePuttPresets()
+        emitHaptic(.selection)
+    }
+
+    /// Discard the golfer's own length (and any unsaved adjustment) and go back to the suggestion.
+    func resetActivePuttPresetToSuggested() {
+        guard let index = puttPresets.firstIndex(where: { $0.id == activePuttPresetID }) else { return }
+        puttPresets[index].savedReachLeds = nil
+        savePuttPresets()
+        emitHaptic(.selection)
+        if state.settings.mode == .putt { commit(.reachLeds, suggestedPuttReach(for: puttPresets[index])) }
+    }
+
+    private func savePuttPresets() {
+        if let data = try? JSONEncoder().encode(puttPresets) { defaults.set(data, forKey: Keys.puttPresets) }
+    }
+
+    /// Stored presets, or the standard lengths on first run (or if the stored list is unreadable or empty).
+    private static func loadPuttPresets(_ defaults: UserDefaults) -> [PuttPreset] {
+        if let data = defaults.data(forKey: Keys.puttPresets),
+           let stored = try? JSONDecoder().decode([PuttPreset].self, from: data), !stored.isEmpty {
+            return stored.sorted { $0.feet < $1.feet }
+        }
+        return PuttDistance.standardPresets()
+    }
+
+    // MARK: Follow-through (on/off)
+
+    /// Turn the follow-through on or off for the active mode. The firmware treats `followMs`
+    /// (000d) as a switch only — 0 is off, anything else follows through at impact speed — so
+    /// the number written for "on" does not shape the stroke. The mode's default is used rather
+    /// than 1 so a stick on firmware that still reads it as a time gets a sensible one.
+    func setFollowThrough(_ on: Bool) {
+        emitHaptic(.selection)
+        commit(.followMs, on ? Profile.default(for: state.settings.mode).followMs : 0)
+    }
 
     /// Snap the purple aiming dot off any occupied LED (impact, amber, red extents),
     /// searching in the direction of travel first so a stepper hold skips cleanly.
@@ -477,17 +710,9 @@ final class TempoController {
         return v
     }
 
-    /// Toggle the chain for the active mode. Linking snaps follow to downswing (one
-    /// write); unlinking just frees the row to hold its own value.
-    func setFollowLinked(_ linked: Bool) {
-        followLinkedOverride[state.settings.mode] = linked
-        emitHaptic(.selection)
-        if linked { commit(.followMs, state.settings.active.downswingMs) }
-    }
-
     // MARK: Saved configurations (app-side library; the device holds only the loaded pair)
 
-    private static let globalParams: [Param] = [.brightness, .getReadyMs, .holdMs, .restMs, .railsLit]
+    private static let globalParams: [Param] = [.brightness, .getReadyMs, .holdMs, .restMs, .railsLit, .tail, .through, .rollingStart]
 
     /// First-run only (guarded by the caller): seed Putt + Full swing from the device's
     /// current state so the user never starts empty. The `hasSeeded` flag means an
@@ -525,7 +750,6 @@ final class TempoController {
         state.pending = [:]; state.inFlightValue = [:]
 
         state.settings = config.applied(to: state.settings)
-        followLinkedOverride[config.mode] = nil   // derive the follow-link from the config's values
 
         rawWrite(.mode, Int(config.mode.rawValue))
         for p in Param.perModeParams { rawWrite(p, config.profile.value(for: p) ?? 0) }
@@ -640,7 +864,7 @@ final class TempoController {
         let activeDefault = Profile.default(for: state.settings.mode)
         let globalsDefault = GlobalSettings.default
 
-        for p in [Param.brightness, .getReadyMs, .holdMs, .restMs, .railsLit] {
+        for p in Self.globalParams {
             rawWrite(p, globalsDefault.value(for: p) ?? 0)
         }
         for p in Param.perModeParams {
@@ -649,7 +873,6 @@ final class TempoController {
 
         state.settings.global = globalsDefault
         state.settings.active = activeDefault
-        followLinkedOverride[state.settings.mode] = nil   // defaults have follow == downswing → derives linked
         state.lastConfirmed = [:]
         if isDeviceConnected { transport.send(.readActiveState) }
     }
@@ -664,7 +887,9 @@ final class TempoController {
         // Disconnected: drag the handle to edit reach locally (no device preview). We still
         // raise reachDragActive so mode/transport disable during the drag, mirroring the
         // connected feel; there's no control write and nothing to restore on end.
-        guard isDeviceConnected else {
+        // The same goes for a stick that is off: the preview write would turn it back on. The
+        // new reach is still sent, and shows the next time the stick is turned on.
+        guard isDeviceConnected, state.control != .off else {
             state.reachDragActive = true
             return
         }
@@ -692,7 +917,9 @@ final class TempoController {
         lastReachDrag = nil
         state.reachDragActive = false
 
-        guard isDeviceConnected else {
+        // No device preview to leave: disconnected, never entered because the stick was off, or
+        // the stick turned itself off mid-drag. Restoring would wake it.
+        guard isDeviceConnected, state.previewActive, state.control != .off else {
             state.previewActive = false
             if let v = finalReach { commit(.reachLeds, v) }   // local: aim2 re-snap + config save
             return
@@ -732,7 +959,7 @@ final class TempoController {
     /// No-op when disconnected — the local state has already been updated by the caller,
     /// and it is (re)applied to the device when the active config is next loaded.
     private func rawWrite(_ param: Param, _ value: Int) {
-        guard isDeviceConnected else { return }
+        guard canWrite(param) else { return }
         transport.send(.write(param, value: value, token: mint()))
     }
 

@@ -19,4 +19,8 @@ nonisolated enum Effect: Equatable {
     // Sync axis (SetState.swift):
     case armJoinDeadline(candidate: PeripheralID), cancelJoinDeadline   // add-a-stick T_JOIN+margin
     case armDisbandTimeout, cancelDisbandTimeout                        // stop-syncing short bound
+    // Auto-off timer (…0017). The countdown runs on the stick; these keep the on-screen mirror of it.
+    case armAutoOff(minutes: Int)           // start the mirror from a duration just written
+    case syncAutoOff(minutes: Int)          // align the mirror with the minutes left the stick reported
+    case cancelAutoOff
 }

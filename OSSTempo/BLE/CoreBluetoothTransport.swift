@@ -34,6 +34,10 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
     // them leaves these nil and the sync commands no-op (the one-stick app is unaffected).
     nonisolated(unsafe) private static let followerStatusUUID = CBUUID(string: "6e400012-b5a3-f393-e0a9-e50e24dcca9e")
     nonisolated(unsafe) private static let sessionCmdUUID     = CBUUID(string: "6e400013-b5a3-f393-e0a9-e50e24dcca9e")
+    // Standard Device Information Service: what firmware the stick is running (optional, read-only).
+    nonisolated(unsafe) private static let deviceInfoUUID  = CBUUID(string: "180A")
+    nonisolated(unsafe) private static let firmwareRevUUID = CBUUID(string: "2A26")
+    nonisolated(unsafe) private static let modelNumberUUID = CBUUID(string: "2A24")
     private static let opChannel: UInt8 = 6              // CH_OP handed to the set (plan §5.1)
     // …0013 opcodes (Phase-5 firmware contract): 1 becomeLeader, 2 joinSession, 3 disband, 4 identify.
 
@@ -99,6 +103,8 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
             beginInitialSync()
         case .readPerModeChars:
             for p in Param.perModeParams { if let ch = chars[p] { peripheral?.readValue(for: ch) } }
+        case .read(let param):
+            if let ch = chars[param] { peripheral?.readValue(for: ch) }
         case .write(let param, let value, let token):
             handleWrite(param, value, token)
 
@@ -242,8 +248,8 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
 
     private func beginInitialSync() {
         pendingReads = []; reReadIssued = []
-        // mode first, then globals + control + active per-mode chars.
-        let order: [Param] = [.mode, .brightness, .getReadyMs, .holdMs, .restMs, .railsLit, .flip, .control] + Param.perModeParams
+        // mode first, then globals + control + the auto-off minutes left + active per-mode chars.
+        let order: [Param] = [.mode, .brightness, .getReadyMs, .holdMs, .restMs, .railsLit, .tail, .through, .rollingStart, .flip, .control, .autoOff] + Param.perModeParams
         for p in order where chars[p] != nil { pendingReads.insert(p) }
         for p in order { if let ch = chars[p] { peripheral?.readValue(for: ch) } }
     }
@@ -329,7 +335,7 @@ nonisolated extension CoreBluetoothTransport: CBCentralManagerDelegate {
             return
         }
         lastKnown = peripheral
-        peripheral.discoverServices([Self.serviceUUID])
+        peripheral.discoverServices([Self.serviceUUID, Self.deviceInfoUUID])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -384,9 +390,23 @@ nonisolated extension CoreBluetoothTransport: CBPeripheralDelegate {
         // leader as incompatible. The central-manager callbacks already guard this way.
         guard isPrimary(peripheral) else { return }
         peripheral.discoverCharacteristics(Self.charUUIDs + [Self.followerStatusUUID, Self.sessionCmdUUID], for: svc)
+        // Firmware identity, if the stick has it. Independent of the tempo service: older firmware
+        // simply has no such service and nothing below waits on it.
+        if let info = services.first(where: { $0.uuid == Self.deviceInfoUUID }) {
+            peripheral.discoverCharacteristics([Self.firmwareRevUUID, Self.modelNumberUUID], for: info)
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        // Device Information is advisory: read what is there and never let it affect the connect.
+        if service.uuid == Self.deviceInfoUUID {
+            guard error == nil, isPrimary(peripheral) else { return }
+            for ch in service.characteristics ?? []
+            where ch.uuid == Self.firmwareRevUUID || ch.uuid == Self.modelNumberUUID {
+                peripheral.readValue(for: ch)
+            }
+            return
+        }
         if let error {
             Log.ble.error("characteristic discovery error: \(error.localizedDescription, privacy: .public)")
             if isCandidate(peripheral) { let id = candidateID; clearCandidate(); if let id { emit(.candidateFailed(id)) }; return }
@@ -409,7 +429,7 @@ nonisolated extension CoreBluetoothTransport: CBPeripheralDelegate {
             if let param = Self.paramByUUID[ch.uuid] { chars[param] = ch }
         }
         // Require every REQUIRED tuning characteristic; a stick missing one is not a tempo trainer.
-        // Optional ones (Param.optionalParams — currently just …0014 flip, which post-dates the rest
+        // Optional ones (Param.optionalParams — …0014 flip, …0015 tail, …0016 through, …0017 auto-off and …0018 rolling start, which post-date the rest
         // of the table) are reported instead, so firmware older than a given tunable still connects
         // and works, with only that one control disabled.
         let missing = Param.requiredParams.filter { chars[$0] == nil }
@@ -426,6 +446,13 @@ nonisolated extension CoreBluetoothTransport: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        if characteristic.uuid == Self.firmwareRevUUID || characteristic.uuid == Self.modelNumberUUID {
+            guard error == nil, isPrimary(peripheral), let data = characteristic.value,
+                  let text = String(data: data, encoding: .utf8), !text.isEmpty else { return }
+            if characteristic.uuid == Self.firmwareRevUUID { emit(.firmware(version: text, model: nil)) }
+            else { emit(.firmware(version: nil, model: text)) }
+            return
+        }
         if characteristic.uuid == Self.followerStatusUUID {   // …0012 read / NOTIFY — the set-health channel
             if error == nil, let data = characteristic.value { parseFollowerStatus(data) }
             return

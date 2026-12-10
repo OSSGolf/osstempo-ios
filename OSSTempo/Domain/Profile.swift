@@ -58,7 +58,7 @@ nonisolated struct Profile: Equatable, Sendable, Codable {
         aim2When    = try c.decodeIfPresent(Int.self, forKey: .aim2When) ?? 1
     }
 
-    static let puttDefault = Profile(700, 350, 58, 0, 0, 350, 0, 70, 1)
+    static let puttDefault = Profile(650, 325, 23, 0, 0, 350, 0, 70, 1)   // 2:1 at the tour-average backswing, set up for a 5 ft putt; followMs is only "on"
     static let fullDefault = Profile(900, 300, 60, 150, 55, 300, 0, 70, 1)
 
     static func `default`(for mode: Mode) -> Profile {

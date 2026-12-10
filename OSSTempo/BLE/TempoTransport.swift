@@ -52,6 +52,7 @@ nonisolated enum BLECommand: Sendable, Equatable {
     case write(Param, value: Int, token: WriteToken)
     case readActiveState                                // globals + control + mode + ACTIVE per-mode
     case readPerModeChars
+    case read(Param)                                    // one characteristic, answered as a live `.value`
     case subscribeControl
     // Sync (multi-stick). …0013 = session-command write, …0012 = follower-status.
     case becomeLeader(SessionKey)                       // …0013: this stick starts a session (WiFi up)
@@ -72,6 +73,11 @@ nonisolated enum BLEEvent: Sendable, Equatable {
     /// Advisory, emitted just before `.servicesReady` and only when non-empty, so older firmware
     /// still connects and the UI can disable exactly the affected controls instead of guessing.
     case paramsUnsupported(Set<Param>)
+    /// What the stick says it is running, from the standard Device Information Service (0x180A):
+    /// Firmware Revision (0x2A26) and Model Number (0x2A24). Each arrives on its own read, so a nil
+    /// field means "not in this event", not "absent". A stick that never sends one predates the
+    /// service. Purely informational: nothing gates on it.
+    case firmware(version: String?, model: String?)
     case value(Param, Int)
     case writeAck(WriteToken), writeFailed(Param, token: WriteToken)
     case disconnected(reason: String?)

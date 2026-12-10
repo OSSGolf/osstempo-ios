@@ -229,4 +229,17 @@ import Foundation
         #expect(effects.contains(.send(.disconnect)))
         #expect(effects.contains(.armReconnect(attempt: 3)))
     }
+
+    // MARK: Firmware identity (Device Information Service)
+
+    @Test func firmwareFieldsMergeAndClearOnDisconnect() {
+        var s = base(.connected)
+        (s, _) = AppReducer.reduce(s, .ble(.firmware(version: "abc1234 Nov 16 2026 14:23:28", model: nil)))
+        (s, _) = AppReducer.reduce(s, .ble(.firmware(version: nil, model: "generic-esp32")))
+        #expect(s.firmwareVersion == "abc1234 Nov 16 2026 14:23:28")   // the second event did not wipe it
+        #expect(s.firmwareModel == "generic-esp32")
+        (s, _) = AppReducer.reduce(s, .ble(.disconnected(reason: nil)))
+        #expect(s.firmwareVersion == nil)                              // a fact about a link we no longer have
+        #expect(s.firmwareModel == nil)
+    }
 }

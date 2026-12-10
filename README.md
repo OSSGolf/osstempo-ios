@@ -43,7 +43,7 @@ swift Tools/generate_icon.swift
 ```
 
 UI tests run against an in-memory mock via the `-uitestMockBLE` launch argument (scenarios:
-`writeFail | dropConnect | btOff | missingChar | missingFlip | bootFull`).
+`writeFail | dropConnect | btOff | missingChar | missingFlip | missingAutoOff | missingRollingStart | bootFull`).
 
 
 ### Test runs and disk
@@ -87,14 +87,73 @@ run unless you pass `--apply` (and `--erase-devices` to wipe devices too).
 
 ## BLE contract
 
-17 tunable characteristics — tails `0002`–`0011` plus `0014` — on service
+21 characteristics — tails `0002`–`0011` plus `0014`–`0018` — on service
 `6e400001-b5a3-f393-e0a9-e50e24dcca9e`, all little-endian. (`0012`/`0013` are the multi-stick
 follower-status and session-command channels; they are not tunables and are optional.) The registry
 is mirrored in `OSSTempo/Domain/Param.swift` and verified against the firmware. See the GATT table
 in the `osstempo` repo's `README.md`.
 
-**Compatibility.** Every tunable except `0014 flip` is required: a device missing one is rejected as
-incompatible. `flip` post-dates the rest of the table and is listed in `Param.optionalParams`, so a
-stick flashed with older firmware still connects and works — the reverse-direction toggle is simply
-disabled with an explanation. After reflashing a stick with a changed characteristic set, toggle the
+**Compatibility.** Every characteristic except `0014 flip`, `0015 tail`, `0016 through`,
+`0017 auto-off` and `0018 rolling start` is required: a device missing one is rejected as
+incompatible. Those five post-date the rest of the table and are listed in `Param.optionalParams`,
+so a stick flashed with older firmware still connects and works — the reverse-direction toggle, the
+comet-tail row, the Power card or the rolling-start toggle is simply disabled with an explanation,
+and bulk writes (reset, loading a configuration) skip
+the missing characteristic.
+
+**Off, on, and the auto-off timer.** `0006 control` takes 0 idle / 1 loop / 2 single / 3 preview /
+4 off. Off is a dark strip with Bluetooth still up; writing any other value turns the stick back
+on, and a power cycle boots running. The Power card's button writes 4, and on the way back writes
+whatever the stick was doing before (`Control.afterPowerOn`: running if that is unknown, Stop after
+a single stroke). The app never writes `control` on its own while the stick is off: connecting to
+an off stick shows it as off, and dragging reach skips its usual nudge into Set point.
+`0017` is the timer: uint16 LE minutes, 0-600, runtime only. Writing N starts a countdown on the
+stick, writing 0 cancels, and reading gives whole minutes left, rounded up. When it runs out the
+stick sets `control` to 4 and notifies. The card offers 5 / 10 / 15 / 25 / 30 minutes or a custom
+time, and shows "Off in 12:34" from the minutes it wrote, re-aligned with the stick's figure on
+connect. Neither value is part of a saved configuration. Firmware without `0017` has no off state
+either (it reads 4 as preview), so on such a stick the whole card is disabled.
+
+**Follow-through is an on/off.** The comet leaves the ball at the speed it had at impact, so the
+follow-through time follows from the downswing (`StrokeKinematics.followDurationMs`, a port of the
+firmware's `followDurMs`): the same time as the downswing leg for the pendulum style, less for
+constant speed. `000d followMs` is only the switch: 0 = off. The Tempo card shows a toggle with
+the derived time beside it.
+
+**A putt is two settings.** How far back (reach) and how long the backswing takes. The stroke up
+to impact is Grober's resonant pendulum (*Resonance in Putting*, arXiv:0903.1762), ported in
+`StrokeKinematics.puttBackEase` / `puttDownEase`; the downswing is always half the backswing
+(`TempoController.puttDownswingMs`, written whenever the backswing changes in putt mode), and the
+release and downswing rows are hidden in putt mode. `0016 through` picks what happens after the
+ball: 0 = pendulum, the default (the downswing's last leg mirrored through the ball, so it takes
+the same time and comes to rest at the finish), or 1 = constant speed (holds impact speed, so it
+finishes sooner). Full swing keeps its own downswing, release
+and top-hold controls.
+
+**Putt-length presets.** In putt mode the Putt length card offers 5 / 10 / 15 / 20 / 30 ft, plus
+any length the golfer adds. Choosing one sets the backswing length on the stick. Each starts on a
+suggested length from Grober's distance-control result (*Resonance as a Means of Distance Control
+in Putting*, arXiv:1103.2827): head speed = length / (0.62 x downswing time), roll distance going
+with its square, turned into centimetres by assuming a medium green (stimp 10) and a ball leaving
+at 1.6x head speed (`PuttDistance`). Those two assumptions vary by green and putter, so the golfer
+can drag the amber dot, save the result as their own for that length, or go back to the suggestion.
+Presets live in UserDefaults, app-side only; the stick just holds a backswing length. The firmware's
+default putt (650 / 325 ms, 23 LEDs) is the 5 ft suggestion.
+
+**Rolling start.** `0018` (uint8, global, persisted on the stick, default 0, saved in a
+configuration like `0016`) picks how the comet arrives at the end of the countdown: 0 = it appears
+on the green dot as the backswing begins, 1 = it first rolls in from the target side and straight
+through the dot without stopping. With 1 the backswing's first leg (the whole putt backswing; the
+full swing's run out to the red end) is `D·rollEase(t/leg)`, `rollEase(s) = s + s² − s³`, rather
+than its usual ease, so it leaves the dot already moving at `D/leg`, and the approach holds exactly
+that speed from `D` away on the target side, which takes a full backswing leg. It overlays the last
+`min(leg, getReady)` of the get-ready time and never lengthens the cycle; the top of the backswing and everything after it are unchanged.
+`StrokeKinematics.leadInMs` / `rollEase` / `position(at:)` port the firmware's `leadInMs` /
+`rollEase` / `positionAt`,
+and the strip preview draws the approach with the green dot on top. The toggle is in Timing, under
+Get-ready.
+
+**Firmware version.** The app reads the standard Device Information Service (`0x180A`: Firmware
+Revision `0x2A26`, Model Number `0x2A24`) and shows it under Diagnostics while connected. A stick
+that does not report one predates the service. After reflashing a stick with a changed characteristic set, toggle the
 iPhone's Bluetooth (or forget the device) to drop the cached GATT table.

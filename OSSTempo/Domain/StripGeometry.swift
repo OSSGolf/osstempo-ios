@@ -66,8 +66,14 @@ nonisolated struct StripGeometry: Equatable, Sendable {
         var opacity: Double
     }
 
-    static let tailDots = 6
+    /// Firmware older than the tail setting (…0015) draws a fixed tail of this many LEDs.
+    static let legacyTailLeds = 6
     private static let tailSpacingLeds = 1.2                // trailing dot pitch, in LEDs
+
+    /// How many dots trail the head for a tail of `tailLeds` LEDs. 0 LEDs is 0 dots: head only.
+    static func trailingDots(tailLeds: Int) -> Int {
+        Int((Double(max(tailLeds, 0)) / tailSpacingLeds).rounded())
+    }
 
     /// The comet — head plus fading tail — for a strip `width` points wide at cycle time
     /// `elapsed`, already mapped to point positions and clipped to the active segment.
@@ -77,30 +83,40 @@ nonisolated struct StripGeometry: Equatable, Sendable {
     /// guarantees `lo ≤ hi` there, so the tail trails the head and the clip admits it in either
     /// orientation. Doing any of this in point space inverts one or the other when mirrored.
     ///
-    /// Returns an empty array during the get-ready countdown, when there is no comet to draw.
-    func cometDots(at elapsed: TimeInterval, _ s: TempoSettings, width: Double) -> [DrawnDot] {
+    /// Returns an empty array during the get-ready countdown, when there is no comet to draw,
+    /// except for the rolling-start approach at its end (…0018).
+    ///
+    /// `tailLeds` is the stick's tail length (…0015). It is a parameter rather than read from `s`
+    /// because the caller knows something `s` does not: a stick without that setting draws its
+    /// fixed legacy tail whatever the app's saved value says.
+    func cometDots(at elapsed: TimeInterval, _ s: TempoSettings, tailLeds: Int, width: Double) -> [DrawnDot] {
         let cycle = StrokeKinematics.cycleDuration(s)
         let tt = cycle > 0 ? elapsed.truncatingRemainder(dividingBy: cycle) : 0
-        guard tt >= StrokeKinematics.getReadyDuration(s) else { return [] }
+        let leadIn = StrokeKinematics.isLeadIn(at: elapsed, s)
+        guard leadIn || tt >= StrokeKinematics.getReadyDuration(s) else { return [] }
 
         let half = StrokeKinematics.half
         let head = StrokeKinematics.position(at: elapsed, s) * half
         let prev = StrokeKinematics.position(at: elapsed - 0.02, s) * half
-        let dir: Double = head >= prev ? 1 : -1
+        // The approach always travels toward the backswing side. Comparing with 20 ms ago is
+        // wrong as it begins: before it, the comet was resting on the ball, ahead of where it enters.
+        let dir: Double = leadIn || head >= prev ? 1 : -1
         let b = StrokeKinematics.cometBounds(at: elapsed, s)
         let lo = b.lo * half, hi = b.hi * half
         let tolerance = Self.slopLeds(width: width)         // the old code's one-point clip slop
 
+        // k = 0 is the head; 1…trailing fade linearly down to a small faint dot at the tail's end.
+        // (At the legacy 6 LEDs this is exactly the old fixed taper: 0.45 pt and 0.16 per dot.)
+        let trailing = Self.trailingDots(tailLeds: tailLeds)
         var dots: [DrawnDot] = []
-        dots.reserveCapacity(Self.tailDots)
-        for k in 0..<Self.tailDots {
+        dots.reserveCapacity(trailing + 1)
+        for k in 0...trailing {
             let led = head - dir * Double(k) * Self.tailSpacingLeds
             guard led >= lo - tolerance, led <= hi + tolerance else { continue }
-            let radius = 3.5 - Double(k) * 0.45
-            guard radius > 0 else { continue }
+            let fade = trailing > 0 ? Double(k) / Double(trailing) : 0
             dots.append(DrawnDot(x: width * xFrac(ledFromCenter: led),
-                                 radius: radius,
-                                 opacity: 1 - Double(k) * 0.16))
+                                 radius: 3.5 - 2.25 * fade,
+                                 opacity: 1 - 0.8 * fade))
         }
         return dots
     }

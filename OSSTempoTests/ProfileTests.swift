@@ -9,7 +9,7 @@ import Testing
 @Suite struct ProfileTests {
 
     @Test func defaultsMatchFirmware() {
-        #expect(Profile.puttDefault == Profile(700, 350, 58, 0, 0, 350))
+        #expect(Profile.puttDefault == Profile(650, 325, 23, 0, 0, 350))
         #expect(Profile.fullDefault == Profile(900, 300, 60, 150, 55, 300))
         #expect(Profile.default(for: .putt) == .puttDefault)
         #expect(Profile.default(for: .full) == .fullDefault)
@@ -29,12 +29,12 @@ import Testing
 
     @Test func perFieldAccessors() {
         var p = Profile.puttDefault
-        #expect(p.value(for: .reachLeds) == 58)
+        #expect(p.value(for: .reachLeds) == 23)
         #expect(p.value(for: .brightness) == nil)   // not per-mode
         p.setValue(64, for: .reachLeds)
         #expect(p.reachLeds == 64)
         p.setValue(999, for: .control)              // ignored (not per-mode)
-        #expect(p == Profile(700, 350, 64, 0, 0, 350))
+        #expect(p == Profile(650, 325, 64, 0, 0, 350))
     }
 
     @Test func globalSettingsClampAndDefaults() {

@@ -9,9 +9,9 @@ import Testing
 @Suite struct TempoSettingsTests {
 
     @Test func ratioAndStroke() {
-        let s = TempoSettings()  // putt default 700/350
+        let s = TempoSettings()  // putt default 650/325
         #expect(s.tempoRatio == 2.0)
-        #expect(s.strokeMs == 1050)
+        #expect(s.strokeMs == 975)
 
         var full = s
         full.mode = .full        // 900/300
@@ -38,17 +38,17 @@ import Testing
 
     @Test func valueForReadsCorrectScope() {
         let s = TempoSettings()
-        #expect(s.value(for: .reachLeds, control: .loop, flip: 0) == 58)
-        #expect(s.value(for: .brightness, control: .loop, flip: 0) == 40)
-        #expect(s.value(for: .control, control: .preview, flip: 0) == 3)
-        #expect(s.value(for: .mode, control: .loop, flip: 0) == 0)
+        #expect(s.value(for: .reachLeds, control: .loop, flip: 0, autoOff: 0) == 23)
+        #expect(s.value(for: .brightness, control: .loop, flip: 0, autoOff: 0) == 40)
+        #expect(s.value(for: .control, control: .preview, flip: 0, autoOff: 0) == 3)
+        #expect(s.value(for: .mode, control: .loop, flip: 0, autoOff: 0) == 0)
         // `flip` is answered from the caller, not from TempoSettings — see AppState.flip.
-        #expect(s.value(for: .flip, control: .loop, flip: 1) == 1)
+        #expect(s.value(for: .flip, control: .loop, flip: 1, autoOff: 0) == 1)
     }
 
     @Test func railsLitRoutesThroughGlobal() {
         var s = TempoSettings()
-        #expect(s.value(for: .railsLit, control: .loop, flip: 0) == 1)   // default on
+        #expect(s.value(for: .railsLit, control: .loop, flip: 0, autoOff: 0) == 1)   // default on
         s.apply(0, for: .railsLit)
         #expect(s.global.railsLit == 0)
         #expect(Param.railsLit.scope == .global)

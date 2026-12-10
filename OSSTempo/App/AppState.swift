@@ -32,9 +32,28 @@ nonisolated struct AppState: Equatable {
     /// talked to; the connect read-back is authoritative.
     var flip: Int = 0
 
+    /// What the stick was doing when it was turned off, so turning it on returns there. Nil when
+    /// that is not known: the stick was already off when the app connected.
+    var controlBeforeOff: Control?
+
+    /// Minutes on the stick's auto-off timer (…0017) as last written or read; 0 = not armed. The
+    /// countdown itself runs on the stick, so this is only where the on-screen mirror of it starts
+    /// from (`TempoController.autoOffDeadline`). Runtime state like `control`: never part of a
+    /// saved `Configuration`, and cleared when the link drops because it can no longer be observed.
+    var autoOffMinutes: Int = 0
+
+    /// The duration chosen in the app for the running timer, so that choice can be shown as
+    /// selected and tapped again to cancel. Nil when the timer was found already running on connect.
+    var autoOffPick: Int?
+
     /// Optional characteristics the connected device does not implement (`Param.optionalParams`).
     /// Drives disabling the affected control rather than pretending a write happened.
     var unsupportedParams: Set<Param> = []
+
+    /// What the connected stick reports it is running (Device Information Service). Nil until it
+    /// answers, and nil for good on firmware that predates the service. Cleared on disconnect.
+    var firmwareVersion: String?
+    var firmwareModel: String?
 
     var discovered: [DiscoveredDevice]
     var previewActive: Bool
@@ -68,6 +87,14 @@ nonisolated struct AppState: Equatable {
             syncBuffer: [:],
             lastConnectedID: lastPeripheralID
         )
+    }
+
+    /// Whether the connected stick can be turned off and on from the app. The off state arrived in
+    /// the same firmware as the auto-off timer; older firmware reads `Control.off` as Set point, so
+    /// the timer characteristic being present is what says an off state exists.
+    var canPower: Bool {
+        if case .connected = connection { return !unsupportedParams.contains(.autoOff) }
+        return false
     }
 
     var isConnectedPhase: Bool {

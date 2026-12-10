@@ -63,6 +63,7 @@ struct ControlView: View {
                         onReachEnd: { controller.endReachPreview() },
                         onReachAdjust: { controller.commit(.reachLeds, $0) },
                         railsLit: s.global.railsLit != 0,
+                        tailLeds: shownTailLeds,
                         flipped: state.flip != 0,
                         stickCount: controller.state.displayedStickCount)   // honesty-gated N (same source as the chip)
                     rowDivider
@@ -72,14 +73,36 @@ struct ControlView: View {
                 TransportBar(control: state.control, isEnabled: controlsEnabled,
                              onSelect: { controller.setControl($0) })
 
+                PowerCard(isOff: state.control == .off,
+                          availability: powerAvailability,
+                          deadline: controller.autoOffDeadline,
+                          pick: state.autoOffPick,
+                          onPower: { controller.setPower($0) },
+                          onPick: { controller.toggleAutoOff(minutes: $0) },
+                          onCancel: { controller.setAutoOff(minutes: 0) })
+                    .disabled(state.reachDragActive)
+
+                if s.mode == .putt {
+                    PuttLengthCard(presets: controller.puttPresets,
+                                   activeID: controller.activePuttPresetID,
+                                   reachLeds: s.active.reachLeds,
+                                   suggestedReach: controller.activePuttPreset.map { controller.suggestedPuttReach(for: $0) },
+                                   isUnsaved: controller.puttReachIsUnsaved,
+                                   onSelect: { controller.selectPuttPreset($0) },
+                                   onAdd: { controller.addPuttPreset(feet: $0) },
+                                   onRemove: { controller.removePuttPreset($0) },
+                                   onSave: { controller.savePuttReachToActivePreset() },
+                                   onReset: { controller.resetActivePuttPresetToSuggested() })
+                }
+
                 TempoCard(settings: s,
-                          followLinked: controller.isFollowLinkedActive,
                           flipped: state.flip != 0,
+                          throughSupported: !state.unsupportedParams.contains(.through),
                           onDrag: { controller.drag($0, $1) },
                           onCommit: { controller.commit($0, $1) },
-                          onToggleFollowLink: { controller.setFollowLinked($0) })
+                          onSetFollowThrough: { controller.setFollowThrough($0) })
 
-                shapeSection
+                if s.mode == .full { shapeSection }   // a putt is a pure pendulum: nothing to shape
                 if s.mode == .full { aimDotSection }
                 timingSection
                 lookSection
@@ -161,15 +184,19 @@ struct ControlView: View {
         syncName()
     }
 
+    /// Power is device state, so the card needs a connected stick whose firmware has an off state.
+    private var powerAvailability: PowerCard.Availability {
+        guard case .connected = state.connection else { return .disconnected }
+        return state.unsupportedParams.contains(.autoOff) ? .unsupported : .available
+    }
+
     // MARK: Sections
 
     private var shapeSection: some View {
         SectionCard("Shape") {
             paramRow(.release, "Release", s.active.release, 0...100)
-            if s.mode == .full {
-                rowDivider
-                paramRow(.topHoldMs, "Top hold", s.active.topHoldMs, 0...2000, unit: "ms")
-            }
+            rowDivider
+            paramRow(.topHoldMs, "Top hold", s.active.topHoldMs, 0...2000, unit: "ms")
         }
     }
 
@@ -177,6 +204,8 @@ struct ControlView: View {
         SectionCard("Timing") {
             // Get-ready is a discrete countdown: N smooth impact pulses (1 s each).
             paramRow(.getReadyMs, "Get-ready", s.global.getReadyMs, 0...10000, unit: "s", divisor: 1000)
+            rowDivider
+            rollingStartRow
             rowDivider
             paramRow(.holdMs, "Finish hold", s.global.holdMs, 0...3000, unit: "ms")
             rowDivider
@@ -230,7 +259,54 @@ struct ControlView: View {
             .tint(Theme.green)
             .foregroundStyle(Theme.textPrimary)
             .accessibilityIdentifier(A11yID.railsToggle)
+            rowDivider
+            tailRow
         }
+    }
+
+    /// How the comet arrives at the end of the countdown. Beside get-ready because it plays out
+    /// inside that time: the approach overlays the last part of the countdown.
+    private var rollingStartRow: some View {
+        let unsupported = state.unsupportedParams.contains(.rollingStart)
+        return Toggle(isOn: Binding(
+            get: { s.global.startMode == StrokeKinematics.startRolling },
+            set: { controller.commit(.rollingStart, $0 ? StrokeKinematics.startRolling : 0) }
+        )) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Rolling start").font(Fonts.label(.subheadline, weight: .medium))
+                Text(unsupported ? "This stick's firmware is older than this setting. Reflash it to use a rolling start."
+                                 : Param.rollingStart.caption)
+                    .font(.caption2).foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .tint(Theme.green)
+        .foregroundStyle(Theme.textPrimary)
+        .disabled(unsupported)
+        .opacity(unsupported ? 0.55 : 1)
+        .accessibilityIdentifier(A11yID.rollingStartToggle)
+        .accessibilityLabel("Rolling start")
+        .accessibilityHint(unsupported ? "Not available on this stick's firmware" : Param.rollingStart.caption)
+    }
+
+    /// The tail the connected stick is actually drawing. A stick whose firmware predates the tail
+    /// setting ignores the app's value and draws its fixed legacy tail, so the preview shows that.
+    private var shownTailLeds: Int {
+        state.unsupportedParams.contains(.tail) ? StripGeometry.legacyTailLeds : s.global.tailLen
+    }
+
+    @ViewBuilder private var tailRow: some View {
+        let unsupported = state.unsupportedParams.contains(.tail)
+        VStack(spacing: 6) {
+            paramRow(.tail, "Comet tail", s.global.tailLen, Param.tail.clampRange, unit: "LEDs")
+                .disabled(unsupported)
+                .opacity(unsupported ? 0.55 : 1)
+            if unsupported {
+                Text("This stick's firmware is older than this setting. Reflash it to change the tail.")
+                    .font(.caption2).foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .accessibilityIdentifier(A11yID.tailRow)
     }
 
     // Full-swing only: an optional purple dot that appears at a chosen swing moment

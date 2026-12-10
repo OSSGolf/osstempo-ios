@@ -34,9 +34,28 @@ enum A11yID {
 
     static let reachHandle = "reach-handle"
     static let previewIndicator = "preview-indicator"     // visible only while previewing
+    static let offIndicator = "off-indicator"             // visible only while the stick is off
+
+    // Power and auto-off timer
+    static let powerToggle = "power-toggle"               // "Turn off" / "Turn on"
+    static let powerStatus = "power-status"               // "On" / "Off" / "Off in 12:34"
+    static func autoOffPick(_ minutes: Int) -> String { "auto-off-\(minutes)" }
+    static let autoOffCustom = "auto-off-custom"
+    static let autoOffCancel = "auto-off-cancel"
+    static let autoOffNote = "auto-off-note"              // why the timer is unavailable, when it is
 
     static let railsToggle = "rails-toggle"
     static let flipToggle = "flip-toggle"
+    static let followThroughToggle = "follow-through-toggle"
+    static let tailRow = "tail-row"
+    static let throughPicker = "through-swing-picker"
+    static let rollingStartToggle = "rolling-start-toggle"
+    static let computedDownswing = "computed-downswing"
+    static func puttLength(_ feet: Double) -> String { "putt-length-\(PuttDistance.label(feet: feet).replacingOccurrences(of: " ", with: ""))" }
+    static let puttLengthAdd = "putt-length-add"
+    static let puttLengthReadout = "putt-length-readout"
+    static let puttLengthSave = "putt-length-save"
+    static let puttLengthReset = "putt-length-reset"
     static let aimDotToggle = "aim-dot-toggle"
     static let aimWhenPicker = "aim-when-picker"
     static let overflowMenu = "overflow-menu"
@@ -72,5 +91,4 @@ enum A11yID {
     // Kept as "slider-readout-…" for UI-test stability even though the control is now
     // a numeric field (see ControlFlowUITests). Identifies the value TextField.
     static func sliderReadout(_ param: Param) -> String { "slider-readout-\(param)" }
-    static func chainLink(_ param: Param) -> String { "chain-link-\(param)" }
 }
