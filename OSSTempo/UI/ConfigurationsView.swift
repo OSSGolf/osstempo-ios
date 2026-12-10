@@ -20,9 +20,7 @@ struct ConfigurationsView: View {
     @State private var showConnection = false
 
     private var configs: [Configuration] { controller.configurations }
-    private var activeConfig: Configuration? {
-        controller.configurations.first { $0.id == controller.activeConfigID }
-    }
+    private var activeConfig: Configuration? { controller.activeConfiguration }
 
     var body: some View {
         NavigationStack {

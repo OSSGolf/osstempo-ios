@@ -774,12 +774,22 @@ intent.
   configuration library) and Training. A drill (`Domain/Drill.swift`) is distances × putts in order,
   repeated for N rounds, optionally shuffled per round, with extra time at a new distance; two built-ins
   (Ladder 3/5/10/15 ft ×10; Lag and tap-in 15 then 3 ft ×5, 3 rounds) plus named saves in
-  `DrillLibrary` (UserDefaults `drillLibrary`). `DrillRunner` (App, `@Observable`) never waits for a
-  tap: each putt sets reach from the distance (`PuttDistance.suggestedReachLeds` at the putt
-  tempo, the same as the web page; saved preset lengths are not used), shows the set point (control 3) through the gap, then plays one
+  `DrillLibrary` (UserDefaults `drillLibrary`). Each distance (`DrillSet`) also carries a tempo
+  (`DrillTempo`, stored as an id string): Auto (Scheffler short putts 475 / 300 ms at 5 ft and under,
+  long putts 640 / 320 ms beyond; the built-ins use it on every row), My tempo (the active putt
+  configuration's back / down, else the app's putt settings, snapshotted at Start by `beginDrill()`),
+  or any putt `ProTempo`. A missing, unknown or full-swing id decodes as Auto, and drill equality
+  includes every row's tempo, so a changed tempo reads as "edited". The editor has a tempo menu per
+  row plus "Set every distance to…"; the run card names the putt's tempo under the distance.
+  `DrillRunner` (App, `@Observable`) never waits for a tap: each putt writes its tempo's backswing
+  and downswing exactly (no ratio coupling, release untouched, no `touchActiveConfig`), then reach
+  from the distance at THAT downswing (`PuttDistance.suggestedReachLeds`, the same as the web page;
+  saved preset lengths are not used), shows the set point (control 3) through the gap, then plays one
   stroke (control 2); the stick's `0006` NOTIFY back to 0 moves it on. With no stick it times the
-  stroke itself. Any transport tap, the stick going off, or a dropped link pauses it (`DrillHooks`
-  from `TempoController`); ending re-activates the active configuration. Call-outs use
+  stroke itself at the putt's tempo, and the setup card's estimate times each putt at its own tempo.
+  Any transport tap, the stick going off, or a dropped link pauses it (`DrillHooks`
+  from `TempoController`); ending re-activates the active configuration, and under a full-swing
+  configuration (or none) first writes back the putt back / down / reach found at Start. Call-outs use
   `AVSpeechSynthesizer`, and the screen stays awake while a drill runs.
 
 ### 14.3 Firmware-side gotchas surfaced during bring-up

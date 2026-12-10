@@ -34,9 +34,7 @@ struct ControlView: View {
 
     private var state: AppState { controller.state }
     private var s: TempoSettings { state.settings }
-    private var activeConfig: Configuration? {
-        controller.configurations.first { $0.id == controller.activeConfigID }
-    }
+    private var activeConfig: Configuration? { controller.activeConfiguration }
     private var syncing: Bool { if case .syncing = state.connection { return true } else { return false } }
     private var controlsEnabled: Bool { !state.reachDragActive && !syncing }
 

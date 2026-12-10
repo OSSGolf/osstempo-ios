@@ -3,8 +3,8 @@
 //  OSSTempo
 //
 //  Runs a training drill (Drill.swift) on the stick. Each putt is ONE single stroke (control 2):
-//  the runner sets the backswing for that putt's distance, shows it as the Set point while the
-//  golfer gets ready, plays the stroke, and moves on only when the stick reports the stroke done
+//  the runner sets that putt's tempo and the backswing for its distance at that tempo, shows it as
+//  the Set point while the golfer gets ready, plays the stroke, and moves on only when the stick reports the stroke done
 //  (`control` NOTIFY back to Stop). So the count follows what the stick actually played. With no
 //  stick connected it times the stroke itself and the drill runs on the on-screen strip.
 //
@@ -13,7 +13,7 @@
 //  Training tab (`web/index.html`, "drill runner").
 //
 //  Its own object rather than more of TempoController: the controller only gains the small hooks
-//  in `DrillHooks` and the `playDrillStep` / `idleForDrill` / `endDrill` intents.
+//  in `DrillHooks` and the `beginDrill` / `playDrillStep` / `idleForDrill` / `endDrill` intents.
 //
 
 import Foundation
@@ -55,6 +55,8 @@ final class DrillRunner {
     struct Run: Equatable {
         var drill: Drill
         var queue: [DrillPutt]
+        /// The golfer's own putt tempo when the drill started: what "My tempo" plays.
+        var mine: DrillStrokeTempo
         var index: Int = 0
         var phase: Phase = .move
         /// When the current wait ends (gap / move); nil otherwise. Drives the on-screen countdown.
@@ -71,6 +73,11 @@ final class DrillRunner {
         var progress: Double { phase == .done ? 1 : Double(index) / Double(max(queue.count, 1)) }
         /// Driving the stick: a putt in play, or its Set point shown before it.
         var driving: Bool { phase == .gap || phase == .move || phase == .stroke }
+
+        /// The times `putt` is played at.
+        func tempo(of putt: DrillPutt) -> DrillStrokeTempo { putt.tempo.resolved(feet: putt.feet, mine: mine) }
+        /// The run screen's tempo line for the putt in play: "Scottie Scheffler, short putts · 475 / 300 ms".
+        var tempoLabel: String { putt.tempo.runLabel(feet: putt.feet, mine: mine) }
     }
 
     /// The drill in play, nil when none is. Observed by the Training screen.
@@ -141,7 +148,7 @@ final class DrillRunner {
 
     func start() {
         let drill = library.current.cleaned()
-        var r = Run(drill: drill, queue: drill.queue(), startedAt: now())
+        var r = Run(drill: drill, queue: drill.queue(), mine: controller.beginDrill(), startedAt: now())
         r.phase = .move
         run = r
         cues.keepAwake(true)
@@ -182,7 +189,8 @@ final class DrillRunner {
         advance()
     }
 
-    /// Leave the drill (End, or Close once done) and hand the stick back to the active configuration.
+    /// Leave the drill (End, or Close once done) and hand the stick back: the active configuration,
+    /// with the golfer's own putt tempo and backswing length.
     func end() {
         guard run != nil else { return }
         timer?.cancel()
@@ -222,7 +230,7 @@ final class DrillRunner {
         r.phase = phase
         r.phaseEndsAt = now().addingTimeInterval(seconds)
         run = r
-        controller.playDrillStep(reachLeds: controller.drillReach(feet: r.putt.feet), control: .preview)
+        controller.playDrillStep(feet: r.putt.feet, tempo: r.tempo(of: r.putt), control: .preview)
         timer = Task { [weak self, scheduler] in
             do { try await scheduler.sleep(seconds) } catch { return }
             self?.playPutt()
@@ -234,10 +242,10 @@ final class DrillRunner {
         r.phase = .stroke
         r.phaseEndsAt = nil
         run = r
-        controller.playDrillStep(reachLeds: controller.drillReach(feet: r.putt.feet), control: .single)
+        controller.playDrillStep(feet: r.putt.feet, tempo: r.tempo(of: r.putt), control: .single)
         // A connected stick reports the end of the stroke; with none, the on-screen one is timed here.
         guard !controller.isTrainerConnected else { return }
-        let stroke = strokeSeconds
+        let stroke = strokeSeconds(r.tempo(of: r.putt))
         timer = Task { [weak self, scheduler] in
             do { try await scheduler.sleep(stroke) } catch { return }
             guard let self else { return }
@@ -279,15 +287,23 @@ final class DrillRunner {
     /// The wait between putts: the Rest gap of the settings on the stick.
     var restSeconds: Double { Double(settings.global.restMs) / 1000 }
 
-    /// Roughly how long `drill` takes at the current tempo and Rest gap.
+    /// The golfer's own putt tempo as it stands: what "My tempo" would play if the drill started now.
+    var ownTempo: DrillStrokeTempo { controller.ownPuttTempo }
+
+    /// Roughly how long `drill` takes with each putt at its own tempo, at the current Rest gap.
     func estimatedDuration(of drill: Drill) -> TimeInterval {
-        drill.estimatedDuration(strokeSeconds: strokeSeconds, restSeconds: restSeconds)
+        let mine = ownTempo
+        return drill.estimatedDuration(restSeconds: restSeconds) {
+            strokeSeconds($0.tempo.resolved(feet: $0.feet, mine: mine))
+        }
     }
 
-    /// One single stroke on the stick: the whole cycle less the rest gap, in putt mode.
-    var strokeSeconds: Double {
+    /// One single stroke on the stick at `tempo`: the whole cycle less the rest gap, in putt mode.
+    func strokeSeconds(_ tempo: DrillStrokeTempo) -> Double {
         var s = settings
         s.mode = .putt
+        s.profiles[Int(Mode.putt.rawValue)].backswingMs = tempo.backswingMs
+        s.profiles[Int(Mode.putt.rawValue)].downswingMs = tempo.downswingMs
         return StrokeKinematics.cycleDuration(s) - Double(s.global.restMs) / 1000
     }
 

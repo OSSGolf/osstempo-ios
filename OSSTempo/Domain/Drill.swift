@@ -8,13 +8,141 @@
 //  (`PuttDistance.suggestedReachLeds`), so the drill is app-side only: the stick just plays the
 //  strokes it is sent. Mirrors the web page's Training tab (`web/index.html`), clamps included.
 //
+//  Each distance also has a tempo (`DrillTempo`): Auto (Scheffler's short-putt tempo at 5 ft and
+//  under, his long-putt tempo beyond), the golfer's own, or any putt pro tempo. A putt plays its
+//  row's tempo exactly, and its backswing length is suggested from that tempo's downswing.
+//
 
 import Foundation
 
-/// One distance in a drill and how many putts to hit from it.
-nonisolated struct DrillSet: Codable, Equatable, Sendable {
+/// The two times a drill putt is played at, written to the stick exactly (no ratio coupling).
+nonisolated struct DrillStrokeTempo: Equatable, Sendable {
+    var backswingMs: Int
+    var downswingMs: Int
+
+    /// "475 / 300 ms".
+    var numbers: String { ProTempo.numbers(backswingMs, downswingMs) }
+}
+
+/// Which tempo a drill distance is putted at. Stored as a string id ("auto", "mine" or a putt
+/// `ProTempo` id); anything else, a full-swing id included, reads as Auto, so an older or
+/// hand-edited store always loads.
+nonisolated enum DrillTempo: Hashable, Sendable {
+    /// Scheffler's short-putt tempo at `autoShortMaxFeet` and under, his long-putt tempo beyond.
+    case auto
+    /// The golfer's own putt tempo, taken when the drill starts.
+    case mine
+    /// A putt pro tempo (never a full-swing one: `cleaned()` turns that into Auto).
+    case preset(ProTempo)
+
+    /// The longest putt Auto plays at the short-putt tempo.
+    static let autoShortMaxFeet = 5.0
+
+    /// The pro tempo Auto plays a putt of `feet` at.
+    static func autoPreset(feet: Double) -> ProTempo {
+        feet <= autoShortMaxFeet ? .schefflerShort : .schefflerLong
+    }
+
+    /// The pro tempo this plays a putt of `feet` at; nil for the golfer's own.
+    func preset(feet: Double) -> ProTempo? {
+        switch self {
+        case .auto:          return Self.autoPreset(feet: feet)
+        case .mine:          return nil
+        case .preset(let p): return p
+        }
+    }
+
+    /// The times a putt of `feet` plays at, `mine` being the golfer's own.
+    func resolved(feet: Double, mine: DrillStrokeTempo) -> DrillStrokeTempo {
+        guard let p = preset(feet: feet) else { return mine }
+        return DrillStrokeTempo(backswingMs: p.backswingMs, downswingMs: p.downswingMs)
+    }
+
+    /// A putt preset stays; a full-swing one cannot be putted at, so it becomes Auto.
+    func cleaned() -> DrillTempo {
+        if case .preset(let p) = self, p.mode != .putt { return .auto }
+        return self
+    }
+
+    // MARK: Labels (shared with the web page's Training tab, so keep them exact)
+
+    static let mineName = "My tempo"
+    /// Auto's menu entry and, under it, what it resolves to (the web page's "Auto (5 ft and under:
+    /// Scheffler short; longer: Scheffler long)", split so an iOS menu does not truncate it).
+    static let autoMenuTitle = "Auto"
+    static let autoMenuDetail = "5 ft and under: Scheffler short; longer: Scheffler long"
+
+    /// "My tempo · 650 / 325 ms".
+    static func mineLabel(_ mine: DrillStrokeTempo) -> String { mineName + " · " + mine.numbers }
+
+    /// The editor's line for a distance, after "Tempo: ": "Auto · Scheffler short · 475 / 300 ms",
+    /// "Tiger Woods 1 · 660 / 300 ms" or "My tempo · 650 / 325 ms".
+    func editorLabel(feet: Double, mine: DrillStrokeTempo) -> String {
+        switch self {
+        case .auto:
+            let p = Self.autoPreset(feet: feet)
+            let short = p == .schefflerShort ? "Scheffler short" : "Scheffler long"
+            return "Auto · " + short + " · " + ProTempo.numbers(p.backswingMs, p.downswingMs)
+        case .mine:          return Self.mineLabel(mine)
+        case .preset(let p): return p.label
+        }
+    }
+
+    /// The run screen's line for the putt in play: the pro's label ("Scottie Scheffler, short putts ·
+    /// 475 / 300 ms", no "Auto"), or "My tempo · 650 / 325 ms".
+    func runLabel(feet: Double, mine: DrillStrokeTempo) -> String {
+        preset(feet: feet)?.label ?? Self.mineLabel(mine)
+    }
+
+    // MARK: Stored form
+
+    var id: String {
+        switch self {
+        case .auto:          return "auto"
+        case .mine:          return "mine"
+        case .preset(let p): return p.rawValue
+        }
+    }
+
+    /// The tempo stored as `id`; unknown and full-swing ids read as Auto.
+    init(id: String) {
+        switch id {
+        case "mine": self = .mine
+        default:
+            if let p = ProTempo(rawValue: id), p.mode == .putt { self = .preset(p) } else { self = .auto }
+        }
+    }
+}
+
+nonisolated extension DrillTempo: Codable {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        self = (try? c.decode(String.self)).map(DrillTempo.init(id:)) ?? .auto
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(id)
+    }
+}
+
+/// One distance in a drill, how many putts to hit from it, and the tempo they are putted at.
+nonisolated struct DrillSet: Equatable, Sendable {
     var feet: Double
     var reps: Int
+    var tempo: DrillTempo = .auto
+}
+
+nonisolated extension DrillSet: Codable {
+    private enum CodingKeys: String, CodingKey { case feet, reps, tempo }
+
+    /// Drills saved before tempos existed have no `tempo`: they load as Auto.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        feet = try c.decode(Double.self, forKey: .feet)
+        reps = try c.decode(Int.self, forKey: .reps)
+        tempo = try c.decodeIfPresent(DrillTempo.self, forKey: .tempo) ?? .auto
+    }
 }
 
 nonisolated struct Drill: Codable, Equatable, Sendable {
@@ -51,7 +179,7 @@ nonisolated struct Drill: Codable, Equatable, Sendable {
     /// least one distance, and a break from the offered choices.
     func cleaned() -> Drill {
         let kept = sets.prefix(Self.maxSets).map {
-            DrillSet(feet: Self.cleanFeet($0.feet), reps: $0.reps.clamped(to: Self.repsRange))
+            DrillSet(feet: Self.cleanFeet($0.feet), reps: $0.reps.clamped(to: Self.repsRange), tempo: $0.tempo.cleaned())
         }
         return Drill(name: String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxNameLength)),
                      sets: kept.isEmpty ? [DrillSet(feet: 3, reps: 10)] : kept,
@@ -61,6 +189,7 @@ nonisolated struct Drill: Codable, Equatable, Sendable {
     }
 
     /// Same drill once both are cleaned: what decides whether an edited drill is still a saved one.
+    /// Every distance's tempo counts, so a changed tempo reads as an edit like any other.
     func matches(_ other: Drill) -> Bool { cleaned() == other.cleaned() }
 
     static func cleanFeet(_ feet: Double) -> Double {
@@ -72,15 +201,15 @@ nonisolated struct Drill: Codable, Equatable, Sendable {
     var puttCount: Int { sets.reduce(0) { $0 + $1.reps } * rounds }
 
     /// The drill as a flat list of putts, in the order they will be played. Shuffling is per round,
-    /// so every round still holds every putt once.
+    /// so every round still holds every putt once, each with its own distance's tempo.
     func queue<R: RandomNumberGenerator>(using rng: inout R) -> [DrillPutt] {
         var out: [DrillPutt] = []
         for round in 0..<rounds {
             var putts: [DrillPutt] = []
             for (set, s) in sets.enumerated() {
                 for rep in 0..<s.reps {
-                    putts.append(DrillPutt(feet: s.feet, set: set, rep: rep, reps: s.reps, round: round,
-                                           inRound: 0, roundLength: 0))
+                    putts.append(DrillPutt(feet: s.feet, tempo: s.tempo, set: set, rep: rep, reps: s.reps,
+                                           round: round, inRound: 0, roundLength: 0))
                 }
             }
             if shuffle { putts.shuffle(using: &rng) }
@@ -95,14 +224,15 @@ nonisolated struct Drill: Codable, Equatable, Sendable {
         return queue(using: &rng)
     }
 
-    /// Roughly how long the drill takes: every putt's stroke and Rest gap, plus the break at each
-    /// change of distance. Shuffled drills change distance at random, so this is the in-order count.
-    func estimatedDuration(strokeSeconds: Double, restSeconds: Double) -> TimeInterval {
+    /// Roughly how long the drill takes: every putt's stroke (`strokeSeconds`, at that putt's own
+    /// tempo) and Rest gap, plus the break at each change of distance. Shuffled drills change
+    /// distance at random, so this is the in-order count.
+    func estimatedDuration(restSeconds: Double, strokeSeconds: (DrillPutt) -> Double) -> TimeInterval {
         var plain = self
         plain.shuffle = false
         let q = plain.queue()
         let moves = zip(q, q.dropFirst()).filter { $0.feet != $1.feet }.count
-        return Double(q.count) * (strokeSeconds + restSeconds) + Double(moves * breakSeconds)
+        return q.reduce(0) { $0 + strokeSeconds($1) + restSeconds } + Double(moves * breakSeconds)
     }
 
     /// "3 ft ×10, 5 ft ×10, 3 rounds, shuffled".
@@ -117,6 +247,7 @@ nonisolated struct Drill: Codable, Equatable, Sendable {
 /// One putt of a running drill, with where it sits in the drill for the progress display.
 nonisolated struct DrillPutt: Equatable, Sendable {
     var feet: Double
+    var tempo: DrillTempo   // its distance's, wherever a shuffle puts it
     var set: Int            // index into `Drill.sets`
     var rep: Int            // 0-based within its set
     var reps: Int           // putts in its set

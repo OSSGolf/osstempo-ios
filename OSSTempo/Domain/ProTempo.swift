@@ -203,8 +203,9 @@ nonisolated enum ProTempo: String, CaseIterable, Identifiable, Sendable {
     /// pause". Shared with the web page, so keep it exact.
     var label: String { name + " · " + Self.numbers(backswingMs, downswingMs, pause: topHoldMs) }
 
-    /// "660 / 300 ms", with " · 200 ms pause" when there is one. No thousands separators.
-    private static func numbers(_ back: Int, _ down: Int, pause: Int) -> String {
+    /// "660 / 300 ms", with " · 200 ms pause" when there is one. No thousands separators. Also what a
+    /// drill's tempo line shows (`DrillTempo`), so the numbers read the same everywhere.
+    static func numbers(_ back: Int, _ down: Int, pause: Int = 0) -> String {
         "\(back) / \(down) ms" + (pause > 0 ? " · \(pause) ms pause" : "")
     }
 

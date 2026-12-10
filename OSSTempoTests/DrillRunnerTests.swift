@@ -4,7 +4,8 @@
 //
 //  The drill runner over FakeTransport + ManualScheduler: putts advance on the stick's own
 //  "stroke done" report, a change of distance carries on by itself (no tap), the strip shows the
-//  next putt's Set point between putts, and a drill hands the stick back to the saved setup.
+//  next putt's Set point between putts, each putt plays its distance's tempo, and a drill hands the
+//  stick back to the saved setup.
 //
 
 import Testing
@@ -86,6 +87,21 @@ private final class RecordingCues: DrillCues {
         fake.receivedCommands.compactMap { if case .write(.control, let v, _) = $0 { return v }; return nil }
     }
 
+    /// The per-value writes sent since `from`, in order.
+    private func writes(_ fake: FakeTransport, from: Int = 0) -> [(Param, Int)] {
+        fake.receivedCommands.dropFirst(from).compactMap { if case .write(let p, let v, _) = $0 { return (p, v) }; return nil }
+    }
+
+    private static let short = DrillStrokeTempo(backswingMs: 475, downswingMs: 300)   // Scheffler, short putts
+    private static let long = DrillStrokeTempo(backswingMs: 640, downswingMs: 320)    // Scheffler, long putts
+
+    /// What the stick was last sent for a putt: backswing, downswing, backswing length.
+    private func lastPutt(_ fake: FakeTransport) -> (DrillStrokeTempo, Int)? {
+        guard let b = lastWrite(fake, .backswingMs), let d = lastWrite(fake, .downswingMs),
+              let r = lastWrite(fake, .reachLeds) else { return nil }
+        return (DrillStrokeTempo(backswingMs: b, downswingMs: d), r)
+    }
+
     private func lastWrite(_ fake: FakeTransport, _ param: Param) -> Int? {
         fake.receivedCommands.reversed().lazy.compactMap { cmd -> Int? in
             if case .write(let p, let v, _) = cmd, p == param { return v }
@@ -112,11 +128,12 @@ private final class RecordingCues: DrillCues {
 
     @Test func connectedPuttsAdvanceOnTheSticksReport() async {
         let rig = await connectedRig()
-        let reach3 = rig.controller.drillReach(feet: 3)
+        let reach3 = rig.controller.drillReach(feet: 3, downswingMs: Self.short.downswingMs)
         rig.runner.start()
-        // Waiting for the first putt: its Set point is on the stick.
+        // Waiting for the first putt: its Set point is on the stick, at Auto's short-putt tempo.
         #expect(rig.controller.state.control == .preview)
         #expect(lastWrite(rig.fake, .reachLeds) == reach3)
+        #expect(lastPutt(rig.fake)?.0 == Self.short)
         await tick(rig)
         #expect(rig.runner.run?.phase == .stroke)
         #expect(lastWrite(rig.fake, .control) == Int(Control.single.rawValue))
@@ -135,7 +152,7 @@ private final class RecordingCues: DrillCues {
         for _ in 0..<2 { await tick(rig); await strokeDone(rig) }   // both 3 ft putts
         let run = rig.runner.run!
         #expect(run.phase == .move && run.putt.feet == 5)
-        #expect(lastWrite(rig.fake, .reachLeds) == rig.controller.drillReach(feet: 5))
+        #expect(lastWrite(rig.fake, .reachLeds) == rig.controller.drillReach(feet: 5, downswingMs: Self.short.downswingMs))
         // The wait is the Rest gap plus the break, and then the putt plays with no tap.
         let wait = run.phaseEndsAt!.timeIntervalSince(Date())
         #expect(abs(wait - (rest + 5)) < 1)
@@ -180,13 +197,133 @@ private final class RecordingCues: DrillCues {
         let saved = rig.controller.configurations.first { $0.id == id }!
         rig.runner.start()
         await tick(rig)
-        // The drill's backswing never leaks into the saved configuration.
+        #expect(lastPutt(rig.fake)?.0 == Self.short)            // the drill's tempo is on the stick
+        // The drill's tempo and backswing never leak into the saved configuration.
         #expect(rig.controller.configurations.first { $0.id == id } == saved)
         rig.runner.end()
         #expect(rig.runner.run == nil && !rig.cues.awake)
         #expect(rig.controller.state.control == .idle)
+        #expect(lastWrite(rig.fake, .backswingMs) == saved.profile.backswingMs)
+        #expect(lastWrite(rig.fake, .downswingMs) == saved.profile.downswingMs)
         #expect(lastWrite(rig.fake, .reachLeds) == saved.profile.reachLeds)
+        #expect(rig.controller.state.settings.profiles[Int(Mode.putt.rawValue)] == saved.profile)
         #expect(rig.controller.configurations.first { $0.id == id } == saved)
+    }
+
+    @Test func endPutsThePuttSettingsBackUnderAFullSwingSetup() async {
+        // A full-swing configuration holds no putt settings, so re-loading it alone would leave the
+        // drill's last putt in the stick's putt profile (and in the next drill's "My tempo").
+        let rig = await connectedRig()
+        let full = rig.controller.configurations.first { $0.mode == .full }!
+        rig.controller.activate(full.id)
+        // Let the stick's read-back of the full swing land first, so it cannot arrive mid-drill.
+        await drain(rig.controller, max: 400) { rig.controller.state.lastConfirmed[Param.perModeParams.last!] != nil }
+        let puttBefore = rig.controller.state.settings.profiles[Int(Mode.putt.rawValue)]
+        rig.runner.start()
+        #expect(rig.runner.run?.mine == DrillStrokeTempo(backswingMs: puttBefore.backswingMs, downswingMs: puttBefore.downswingMs))
+        await tick(rig)
+        await strokeDone(rig)
+        let mark = rig.fake.receivedCommands.count
+        rig.runner.end()
+        #expect(rig.controller.state.settings.mode == .full)
+        #expect(rig.controller.state.settings.profiles[Int(Mode.putt.rawValue)] == puttBefore)
+        #expect(rig.controller.configurations.first { $0.id == full.id } == full)
+        // On the stick: the putt values go back while it is in putt mode, then the full swing loads.
+        var mode = Mode.putt
+        var puttWrites: [Param: Int] = [:]
+        for (p, v) in writes(rig.fake, from: mark) {
+            if p == .mode { mode = Mode(rawValue: UInt8(v)) ?? mode }
+            else if mode == .putt { puttWrites[p] = v }
+        }
+        #expect(puttWrites[.backswingMs] == puttBefore.backswingMs)
+        #expect(puttWrites[.downswingMs] == puttBefore.downswingMs)
+        #expect(puttWrites[.reachLeds] == puttBefore.reachLeds)
+        #expect(lastWrite(rig.fake, .mode) == Int(Mode.full.rawValue))
+    }
+
+    @Test func eachPuttPlaysItsDistancesTempoAndTheLadderSwitchesAtTenFeet() async {
+        let rig = await connectedRig()
+        let config = rig.controller.activeConfiguration
+        let release = rig.controller.state.settings.profiles[Int(Mode.putt.rawValue)].release
+        rig.runner.pick(.builtIn(0))
+        rig.runner.edit { d in for i in d.sets.indices { d.sets[i].reps = 1 } }   // one putt at 3, 5, 10, 15 ft
+        rig.runner.start()
+        var seen: [(Double, DrillStrokeTempo, Int)] = []
+        var order: [Param] = []
+        while let run = rig.runner.run, run.phase != .done {
+            let mark = rig.fake.receivedCommands.count
+            await tick(rig)                                     // the putt plays
+            if let sent = lastPutt(rig.fake) { seen.append((run.putt.feet, sent.0, sent.1)) }
+            await strokeDone(rig)                               // and the next one is lined up
+            if run.putt.feet == 5 { order = writes(rig.fake, from: mark).map(\.0) }
+        }
+        #expect(seen.map(\.0) == [3, 5, 10, 15])
+        #expect(seen.map(\.1) == [Self.short, Self.short, Self.long, Self.long])
+        #expect(seen.map(\.2) == seen.map { rig.controller.drillReach(feet: $0.0, downswingMs: $0.1.downswingMs) })
+        // 5 ft to 10 ft: the new tempo goes on before the length it was computed with, then the Set point.
+        let after5 = order.filter { $0 != .control }
+        #expect(Array(after5.suffix(3)) == [.backswingMs, .downswingMs, .reachLeds])
+        #expect(order.last == .control)
+        // Exact, not ratio-coupled, and release and the saved setup left alone.
+        #expect(rig.controller.state.settings.profiles[Int(Mode.putt.rawValue)].release == release)
+        #expect(!writes(rig.fake).contains { $0.0 == .release })
+        #expect(rig.controller.activeConfiguration == config)
+    }
+
+    @Test func aPresetRowAndMyTempoRowPlayTheirOwnTimes() async {
+        let rig = await connectedRig()
+        rig.controller.commit(.downswingMs, 300)                // the golfer's own putt: 650 / 300
+        let mine = DrillStrokeTempo(backswingMs: 650, downswingMs: 300)
+        #expect(rig.controller.ownPuttTempo == mine)
+        rig.runner.edit {
+            $0 = Drill(name: "t", sets: [DrillSet(feet: 3, reps: 1, tempo: .preset(.roberts)),
+                                         DrillSet(feet: 10, reps: 1, tempo: .mine)],
+                       rounds: 1, shuffle: false, breakSeconds: 0)
+        }
+        rig.runner.start()
+        #expect(rig.runner.run?.mine == mine)
+        #expect(rig.runner.run?.tempoLabel == "Loren Roberts · 977 / 444 ms")
+        let roberts = DrillStrokeTempo(backswingMs: 977, downswingMs: 444)
+        #expect(lastPutt(rig.fake)?.0 == roberts)
+        #expect(lastPutt(rig.fake)?.1 == rig.controller.drillReach(feet: 3, downswingMs: 444))
+        await tick(rig)
+        await strokeDone(rig)
+        #expect(rig.runner.run?.tempoLabel == "My tempo · 650 / 300 ms")
+        #expect(lastPutt(rig.fake)?.0 == mine)
+        #expect(lastPutt(rig.fake)?.1 == rig.controller.drillReach(feet: 10, downswingMs: 300))
+        rig.runner.end()
+        #expect(rig.controller.ownPuttTempo == mine)
+    }
+
+    @Test func offlineStrokesAreTimedAtThePuttsTempo() async {
+        let rig = makeRig()
+        rig.runner.edit {
+            $0 = Drill(name: "t", sets: [DrillSet(feet: 3, reps: 1, tempo: .preset(.roberts))],
+                       rounds: 1, shuffle: false, breakSeconds: 0)
+        }
+        let slow = rig.runner.strokeSeconds(DrillStrokeTempo(backswingMs: 977, downswingMs: 444))
+        #expect(slow > rig.runner.strokeSeconds(rig.runner.ownTempo))
+        rig.runner.start()
+        await tick(rig)
+        #expect(rig.runner.run?.phase == .stroke)
+        await tick(rig, by: slow - 0.05)
+        #expect(rig.runner.run?.phase == .stroke)               // the golfer's quicker stroke would be over
+        await tick(rig, by: 0.1)
+        #expect(rig.runner.run?.phase == .done)
+    }
+
+    @Test func theEstimateTimesEachPuttAtItsTempo() {
+        let rig = makeRig()
+        let rest = rig.runner.restSeconds
+        let ladder = Drill.builtIn[0]
+        let expected = 20 * (rig.runner.strokeSeconds(Self.short) + rest)
+            + 20 * (rig.runner.strokeSeconds(Self.long) + rest) + 3 * Double(ladder.breakSeconds)
+        #expect(abs(rig.runner.estimatedDuration(of: ladder) - expected) < 1e-9)
+        var mine = ladder
+        for i in mine.sets.indices { mine.sets[i].tempo = .mine }
+        let own = 40 * (rig.runner.strokeSeconds(rig.runner.ownTempo) + rest) + 3 * Double(ladder.breakSeconds)
+        #expect(abs(rig.runner.estimatedDuration(of: mine) - own) < 1e-9)
+        #expect(rig.runner.estimatedDuration(of: mine) != rig.runner.estimatedDuration(of: ladder))
     }
 
     @Test func drillsUseTheSuggestedLengthLikeTheWebPage() async {
@@ -195,11 +332,11 @@ private final class RecordingCues: DrillCues {
         rig.controller.selectPuttPreset(ten.id)
         rig.controller.commit(.reachLeds, 50)
         rig.controller.savePuttReachToActivePreset()
-        let down = rig.controller.state.settings.profiles[Int(Mode.putt.rawValue)].downswingMs
         for feet in [3.0, 10] {
-            #expect(rig.controller.drillReach(feet: feet) == PuttDistance.suggestedReachLeds(feet: feet, downswingMs: down))
+            #expect(rig.controller.drillReach(feet: feet, downswingMs: 320)
+                    == PuttDistance.suggestedReachLeds(feet: feet, downswingMs: 320))
         }
-        #expect(rig.controller.drillReach(feet: 10) != 50)       // the saved 10 ft length is not used
+        #expect(rig.controller.drillReach(feet: 10, downswingMs: 320) != 50)   // the saved 10 ft length is not used
     }
 
     @Test func libraryEditsArePersisted() throws {

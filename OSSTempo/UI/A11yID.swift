@@ -106,6 +106,9 @@ enum A11yID {
     static let drillName = "drill-name"
     static let drillSave = "drill-save"
     static let drillDelete = "drill-delete"
+    static func drillRowTempo(_ index: Int) -> String { "drill-row-tempo-\(index)" }   // a distance's tempo menu
+    static let drillSetAllTempo = "drill-set-all-tempo"   // "Set every distance to…"
+    static let drillRunTempo = "drill-run-tempo"          // the putt in play's tempo line
 
     // Kept as "slider-readout-…" for UI-test stability even though the control is now
     // a numeric field (see ControlFlowUITests). Identifies the value TextField.

@@ -25,6 +25,8 @@ final class TempoController {
     /// device. Observed, so the list and now-practicing bar react.
     private(set) var configurations: [Configuration] = []
     private(set) var activeConfigID: UUID?
+    /// The configuration loaded on the device, if it is still in the library.
+    var activeConfiguration: Configuration? { configurations.first { $0.id == activeConfigID } }
 
     /// Putt-length presets (5 / 10 / 15 / 20 / 30 ft plus any the golfer adds) and the one in use.
     /// App-side only: the stick just holds a backswing length. Persisted in UserDefaults.
@@ -74,6 +76,8 @@ final class TempoController {
     /// Reused while the putt still holds exactly that pair, so a stepper hold keeps one ratio from
     /// its first tick to its release, even where the downswing clamp bends the live ratio.
     @ObservationIgnored private var puttCoupling: (ratio: Double, backswingMs: Int, downswingMs: Int)?
+    /// The putt settings a running drill found at its start, for `endDrill()`. Nil when none runs.
+    @ObservationIgnored private var drillPuttBefore: Profile?
 
     private static let connectTimeout: Double = 10
     private static let reconnectBackoff: [Double] = [1, 2, 4]
@@ -750,30 +754,56 @@ final class TempoController {
     /// Whether strokes are being played on a connected stick, so the stick reports their end.
     var isTrainerConnected: Bool { isDeviceConnected }
 
-    /// The backswing length for a putt of `feet` in a drill: the suggestion at the current putt
-    /// tempo, exactly as the web page's drills use it. A length saved on a putt preset is not used,
-    /// so a drill plays the same on the phone and in the browser.
-    func drillReach(feet: Double) -> Int {
-        PuttDistance.suggestedReachLeds(feet: feet, downswingMs: puttDownswingMs)
+    /// The backswing length for a putt of `feet` played with a `downswingMs` downswing: the
+    /// suggestion for that tempo, exactly as the web page's drills use it. A length saved on a putt
+    /// preset is not used, so a drill plays the same on the phone and in the browser.
+    func drillReach(feet: Double, downswingMs: Int) -> Int {
+        PuttDistance.suggestedReachLeds(feet: feet, downswingMs: downswingMs)
     }
 
-    /// Put a drill putt on the stick: putt mode, its backswing length, and `control` (Set point to
-    /// show it, Once to play it). Unlike `commit`, this never touches the saved configuration: a
-    /// drill borrows the stick, and `endDrill()` hands it back. No haptic: the phone is on the grass.
-    func playDrillStep(reachLeds: Int, control: Control) {
-        if state.settings.mode != .putt {
-            state.settings.mode = .putt
-            rawWrite(.mode, Int(Mode.putt.rawValue))
-        }
-        let v = reachLeds.clamped(to: Param.reachLeds.clampRange)
-        if state.settings.active.reachLeds != v {
-            state.settings.apply(v, for: .reachLeds)
-            if canWrite(.reachLeds) { writeScheduler.commit(.reachLeds, v, mintAndTrack(.reachLeds, v)) }
-        }
+    /// The golfer's own putt tempo, a drill's "My tempo": the active configuration's if it is a putt
+    /// one, else the putt settings the app holds for the stick.
+    var ownPuttTempo: DrillStrokeTempo {
+        let config = activeConfiguration
+        let p = (config?.mode == .putt ? config?.profile : nil) ?? state.settings.profiles[Int(Mode.putt.rawValue)]
+        return DrillStrokeTempo(backswingMs: p.backswingMs, downswingMs: p.downswingMs)
+    }
+
+    /// Take the stick for a drill: remember the putt settings it holds, for `endDrill()` to put back
+    /// when no putt configuration will, and return the golfer's own tempo for "My tempo".
+    func beginDrill() -> DrillStrokeTempo {
+        drillPuttBefore = state.settings.profiles[Int(Mode.putt.rawValue)]
+        return ownPuttTempo
+    }
+
+    /// Put a drill putt on the stick: putt mode, the putt's backswing and downswing exactly (no ratio
+    /// coupling, release untouched), the backswing length for `feet` at that downswing, then `control`
+    /// (Set point to show it, Once to play it). Unlike `commit`, this never touches the saved
+    /// configuration: a drill borrows the stick, and `endDrill()` hands it back. No haptic: the phone
+    /// is on the grass.
+    func playDrillStep(feet: Double, tempo: DrillStrokeTempo, control: Control) {
+        setPuttModeForDrill()
+        drillWrite(.backswingMs, tempo.backswingMs)
+        drillWrite(.downswingMs, tempo.downswingMs)
+        drillWrite(.reachLeds, drillReach(feet: feet, downswingMs: tempo.downswingMs))
         if state.control != control {
             state.control = control
             rawWrite(.control, Int(control.rawValue))
         }
+    }
+
+    private func setPuttModeForDrill() {
+        guard state.settings.mode != .putt else { return }
+        state.settings.mode = .putt
+        rawWrite(.mode, Int(Mode.putt.rawValue))
+    }
+
+    /// One per-mode value for a drill, written only when it changes and never into a configuration.
+    private func drillWrite(_ param: Param, _ value: Int) {
+        let v = value.clamped(to: param.clampRange)
+        guard state.settings.active.value(for: param) != v else { return }
+        state.settings.apply(v, for: param)
+        if canWrite(param) { writeScheduler.commit(param, v, mintAndTrack(param, v)) }
     }
 
     /// Stop the stick between drill states (a pause, or the end), with no haptic.
@@ -784,10 +814,26 @@ final class TempoController {
     }
 
     /// Hand the stick back after a drill: re-load the active configuration, which the drill's
-    /// backswing lengths (and perhaps its switch to putt mode) left behind.
+    /// tempos and backswing lengths (and perhaps its switch to putt mode) left behind. A full-swing
+    /// configuration, or none, would leave the drill's last putt in the putt settings, so those get
+    /// the backswing, downswing and length they had at `beginDrill()` first.
     func endDrill() {
         idleForDrill()
-        if let id = activeConfigID, configurations.contains(where: { $0.id == id }) { activate(id, haptic: false) }
+        let before = drillPuttBefore
+        drillPuttBefore = nil
+        let config = activeConfiguration
+        if config?.mode != .putt, let before {
+            let mode = state.settings.mode
+            setPuttModeForDrill()               // per-mode writes land on the active mode's profile
+            drillWrite(.backswingMs, before.backswingMs)
+            drillWrite(.downswingMs, before.downswingMs)
+            drillWrite(.reachLeds, before.reachLeds)
+            if config == nil, mode != .putt {
+                state.settings.mode = mode
+                rawWrite(.mode, Int(mode.rawValue))
+            }
+        }
+        if let config { activate(config.id, haptic: false) }
     }
 
     // MARK: Follow-through (on/off)

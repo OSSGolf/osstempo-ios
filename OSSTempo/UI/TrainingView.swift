@@ -2,8 +2,8 @@
 //  TrainingView.swift
 //  OSSTempo
 //
-//  The Training tab: pick or build a drill of putts at set distances, start it, and follow it
-//  while it runs. The drill itself lives in DrillRunner; this is only what the golfer sees. Same
+//  The Training tab: pick or build a drill of putts at set distances (each with its tempo), start
+//  it, and follow it while it runs. The drill itself lives in DrillRunner; this is only what the golfer sees. Same
 //  feature as the web page's Training tab: the drill never stops to be tapped, calls out each new
 //  distance, and shows the next putt's Set point on the strip between putts.
 //
@@ -165,6 +165,15 @@ private struct RunCard: View {
                         .accessibilityIdentifier(A11yID.drillRunWhere)
                 }
             }
+            if !done {
+                Text(keepingNumbersTogether(run.tempoLabel))
+                    .font(Fonts.readoutRegular(13))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(2)
+                    .accessibilityLabel("Tempo: \(run.tempoLabel)")
+                    .accessibilityIdentifier(A11yID.drillRunTempo)
+            }
             ProgressView(value: run.progress).tint(Theme.green)
             TimelineView(.periodic(from: .now, by: 0.25)) { context in
                 Text(status(at: context.date))
@@ -248,6 +257,7 @@ struct DrillEditorView: View {
                             Text("\(drill.sets[i].reps) putts").font(Fonts.label(.subheadline, weight: .regular))
                                 .foregroundStyle(Theme.textSecondary)
                         }
+                        rowTempo(i)
                     }
                     .padding(.vertical, 6)
                     .deleteDisabled(drill.sets.count == 1)
@@ -257,12 +267,24 @@ struct DrillEditorView: View {
                 Button("Add distance", systemImage: "plus") {
                     drills.edit { d in
                         let last = d.sets.last ?? DrillSet(feet: 3, reps: 10)
-                        d.sets.append(DrillSet(feet: min(PuttDistance.feetRange.upperBound, last.feet + 5), reps: last.reps))
+                        d.sets.append(DrillSet(feet: min(PuttDistance.feetRange.upperBound, last.feet + 5),
+                                               reps: last.reps, tempo: last.tempo))
                     }
                 }
                 .disabled(drill.sets.count >= Drill.maxSets)
                 .accessibilityIdentifier(A11yID.drillAddSet)
-            } header: { Text("Distances, in order") }
+                Menu {
+                    DrillTempoMenuItems(selected: everyRowTempo, mine: drills.ownTempo) { t in
+                        drills.edit { d in for j in d.sets.indices { d.sets[j].tempo = t } }
+                    }
+                } label: {
+                    Label("Set every distance to\u{2026}", systemImage: "timer")
+                }
+                .accessibilityLabel("Set every distance's tempo")
+                .accessibilityIdentifier(A11yID.drillSetAllTempo)
+            } header: { Text("Distances, in order") } footer: {
+                Text("Each putt plays its distance's tempo, with the backswing length for that tempo. My tempo is your own putt setup when the drill starts.")
+            }
 
             Section {
                 Stepper(value: Binding(get: { drill.rounds }, set: { v in drills.edit { $0.rounds = v } }),
@@ -321,6 +343,44 @@ struct DrillEditorView: View {
         .onAppear { name = drill.name }
     }
 
+    /// A distance's tempo: a compact line that is itself the menu.
+    private func rowTempo(_ i: Int) -> some View {
+        let set = drill.sets[i]
+        let label = set.tempo.editorLabel(feet: set.feet, mine: drills.ownTempo)
+        return Menu {
+            DrillTempoMenuItems(selected: set.tempo, mine: drills.ownTempo) { t in
+                drills.edit { if $0.sets.indices.contains(i) { $0.sets[i].tempo = t } }
+            }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("Tempo:")
+                    .font(Fonts.label(.subheadline, weight: .regular))
+                    .foregroundStyle(Theme.textSecondary)
+                Text(keepingNumbersTogether(label))
+                    .font(Fonts.readoutRegular(13))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.green)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)                   // its own tap target, not the whole row's
+        .accessibilityLabel("Tempo for \(PuttDistance.label(feet: set.feet))")
+        .accessibilityValue(label)
+        .accessibilityIdentifier(A11yID.drillRowTempo(i))
+    }
+
+    /// The tempo every distance shares, if they all share one: ticked in "Set every distance to…".
+    private var everyRowTempo: DrillTempo? {
+        let tempos = Set(drill.sets.map(\.tempo))
+        return tempos.count == 1 ? tempos.first : nil
+    }
+
     private func feetBinding(_ i: Int) -> Binding<Double> {
         Binding(get: { drills.library.current.sets.indices.contains(i) ? drills.library.current.sets[i].feet : 3 },
                 set: { v in drills.edit { if $0.sets.indices.contains(i) { $0.sets[i].feet = v } } })
@@ -343,4 +403,48 @@ struct DrillEditorView: View {
             }
         }
     }
+}
+
+// MARK: - Drill tempo menu
+
+/// A drill tempo menu's entries, in order: Auto, My tempo with its live numbers, then the putt pro
+/// tempos in their Practice sections. `selected` is ticked.
+private struct DrillTempoMenuItems: View {
+    let selected: DrillTempo?
+    let mine: DrillStrokeTempo
+    let pick: (DrillTempo) -> Void
+
+    var body: some View {
+        Section {
+            item(.auto, DrillTempo.autoMenuTitle, detail: DrillTempo.autoMenuDetail)
+            item(.mine, DrillTempo.mineLabel(mine))
+        }
+        ForEach(ProTempo.sections(for: .putt), id: \.self) { section in
+            Section(section.title) {
+                ForEach(section.entries) { p in item(.preset(p), p.label) }
+            }
+        }
+    }
+
+    /// A menu row; `detail` shows as its subtitle.
+    private func item(_ tempo: DrillTempo, _ title: String, detail: String? = nil) -> some View {
+        Button { pick(tempo) } label: {
+            if tempo == selected {
+                Label {
+                    Text(title)
+                    if let detail { Text(detail) }
+                } icon: { Image(systemName: "checkmark") }
+            } else {
+                Text(title)
+                if let detail { Text(detail) }
+            }
+        }
+    }
+}
+
+/// "475 / 300 ms" with no-break spaces, so a wrapping tempo line breaks between the name and its
+/// numbers rather than inside them. Display only: identifiers and accessibility use the plain text.
+private func keepingNumbersTogether(_ label: String) -> String {
+    label.replacingOccurrences(of: " / ", with: "\u{00A0}/\u{00A0}")
+        .replacingOccurrences(of: " ms", with: "\u{00A0}ms")
 }
