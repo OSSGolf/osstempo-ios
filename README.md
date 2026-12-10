@@ -24,7 +24,7 @@ The connection FSM and write reconciliation live in a **pure reducer** (`reduce(
 ## Build, run, test
 
 Open `OSSTempo.xcodeproj` in Xcode 26. To run on a real iPhone: select it as the destination, set
-your Team under Signing & Capabilities (bundle id `com.ossgolf.OSSTempo`), then build & run.
+your Team under Signing & Capabilities (bundle id `com.ossgolf.osstempo`, the App Store Connect app), then build & run.
 
 ```sh
 # Build
