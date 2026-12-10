@@ -3,7 +3,8 @@
 A native SwiftUI + CoreBluetooth controller for the **OSSTempo / PuttTempo** ESP32 LED
 tempo trainer (firmware + hardware spec live in the separate `osstempo` repo). Connect over
 Bluetooth, pick a mode, trigger strokes, and tune the swing with a live on-strip reach preview.
-Dev-only — no App Store.
+The Training tab runs putting drills (a distance ladder, lag-and-tap-in, or your own) that set the
+backswing for each distance and move on by themselves. Distributed through TestFlight, not the App Store.
 
 ## Architecture
 

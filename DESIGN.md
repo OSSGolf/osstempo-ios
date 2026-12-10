@@ -700,8 +700,10 @@ intent.
   `GlobalSettings` — `Configuration.applied(to:)` assigns `s.global` wholesale, so a config-borne
   flip would rotate a physical stick every time a saved setup was loaded. Keeping it out of the type
   makes that invariant structural rather than a comment. (b) It is **device-local**: it is not
-  carried in the sync beacon, so a leader can never rotate a follower's strip. A follower is
-  BLE-quiet while in a set, so orientation is set before joining. (c) It is the only **optional**
+  carried in the sync beacon, so a beacon never rotates a follower's strip. Reversing a synced set
+  is an explicit act instead: `setFlip` writes the leader's `0014`, then sends `0013` opcode 5
+  (`BLECommand.reverseFollowers`) and the leader relays the turn by radio, since a follower is
+  BLE-quiet. A stick that joins later keeps its own orientation. (c) It is the only **optional**
   `Param`, so older firmware still connects (§ README BLE contract).
 
   On screen, `StripGeometry` (Domain) owns the index↔position mapping and the comet trail, in LED
@@ -718,6 +720,18 @@ intent.
   (1 s each), replacing the old 2-stage hold. `StrokeKinematics` get-ready window changed `2×→1×`.
 - **Precise tuning UI** — each slider gained an editable numeric field + −/+ steppers; time params
   step in 10 ms, get-ready in whole seconds (shown via `displayDivisor`), counts/levels by 1.
+
+- **Training tab** (mirrors the web page's Training tab) — `RootView` is a `TabView`: Practice (the
+  configuration library) and Training. A drill (`Domain/Drill.swift`) is distances × putts in order,
+  repeated for N rounds, optionally shuffled per round, with extra time at a new distance; two built-ins
+  (Ladder 3/5/10/15 ft ×10; Lag and tap-in 15 then 3 ft ×5, 3 rounds) plus named saves in
+  `DrillLibrary` (UserDefaults `drillLibrary`). `DrillRunner` (App, `@Observable`) never waits for a
+  tap: each putt sets reach from the distance (a saved preset for that distance, else
+  `PuttDistance.suggestedReachLeds`), shows the set point (control 3) through the gap, then plays one
+  stroke (control 2); the stick's `0006` NOTIFY back to 0 moves it on. With no stick it times the
+  stroke itself. Any transport tap, the stick going off, or a dropped link pauses it (`DrillHooks`
+  from `TempoController`); ending re-activates the active configuration. Call-outs use
+  `AVSpeechSynthesizer`, and the screen stays awake while a drill runs.
 
 ### 14.3 Firmware-side gotchas surfaced during bring-up
 - ESP32 `createService()` defaults to **15 GATT handles**, silently truncating the table after ~7
