@@ -2,14 +2,42 @@
 //  TempoCard.swift
 //  OSSTempo
 //
-//  Backswing + downswing + follow-through, with the derived tempo ratio and beat.
+//  Backswing + downswing + follow-through, with the derived tempo ratio and beat. In putt mode a
+//  "Pro tempo" picker sits on top (measured pro putting tempos, applied exactly), and the downswing
+//  follows backswing edits at the stroke's current ratio, shown beside it.
 //  Follow-through is an on/off, not a time: the comet leaves the ball at the speed it had at
-//  impact and then either mirrors the downswing (pendulum, the default) or holds that speed
-//  (constant), so its duration follows from the downswing (StrokeKinematics.followDurationMs).
-//  The row shows that derived time so the number is still visible.
+//  impact and then mirrors the downswing (pendulum, the default), mirrors it stretched 1.5× (long
+//  finish) or holds that speed (constant), so its duration follows from the downswing
+//  (StrokeKinematics.followDurationMs). The row shows that derived time so the number is still visible.
 //
 
 import SwiftUI
+
+/// The three through-swing styles (…0016), in the order they are offered.
+private enum ThroughStyle: Int, CaseIterable, Identifiable {
+    case pendulum = 0, long = 2, constant = 1        // raw values are the characteristic's
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .pendulum: return "Pendulum"
+        case .long:     return "Long finish (1.5×)"
+        case .constant: return "Constant speed"
+        }
+    }
+
+    /// What fits in a third of the segmented control; VoiceOver and the caption use `label`.
+    var shortLabel: String { self == .long ? "Long 1.5×" : label }
+
+    /// What the selected style does, shown under the choice.
+    var caption: String {
+        switch self {
+        case .pendulum: return "Mirrors the downswing through the ball and takes the same time, coming to rest at the finish."
+        case .long:     return "The pendulum finish stretched 1.5× in time and length, like tour putters, who take about 500 ms after impact and swing about 1.8× the backswing past the ball."
+        case .constant: return "Holds impact speed all the way, so it finishes sooner."
+        }
+    }
+}
 
 struct TempoCard: View {
     let settings: TempoSettings
@@ -18,6 +46,7 @@ struct TempoCard: View {
     let onDrag: (Param, Int) -> Void
     let onCommit: (Param, Int) -> Void
     let onSetFollowThrough: (Bool) -> Void
+    let onSelectProTempo: (ProTempo) -> Void
 
     private var beatText: String {
         String(format: "≈%.2f s", Double(settings.strokeMs) / 1000.0)
@@ -39,10 +68,15 @@ struct TempoCard: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Tempo ratio \(VisualizerModel.ratioText(settings)), beat \(beatText)")
 
+            if settings.mode == .putt {
+                proTempoRow                      // putting data, so putt only
+                rowDivider
+            }
             row(.backswingMs, "Backswing", settings.active.backswingMs, settings.mode == .putt ? 200...2000 : 100...2000)
             rowDivider
             if settings.mode == .putt {
-                computedRow                      // a putt's downswing is always half its backswing
+                row(.downswingMs, "Downswing", settings.active.downswingMs, 100...2000)
+                puttRatioReadout
             } else {
                 row(.downswingMs, "Downswing", settings.active.downswingMs, 100...1500)
             }
@@ -52,21 +86,91 @@ struct TempoCard: View {
         }
     }
 
-    /// Pendulum (the downswing mirrored) vs constant speed after the ball. Hidden while the follow-through is off (there is
-    /// nothing to style) and disabled on a stick whose firmware has no such setting.
+    // MARK: Pro tempo (putt)
+
+    /// The picker's selection is derived from the putt's numbers, never stored: an exact match shows
+    /// that pro, anything else shows Custom with the live numbers.
+    private var proTempoLabel: String {
+        ProTempo.pickerLabel(backswing: settings.active.backswingMs, downswing: settings.active.downswingMs)
+    }
+
+    /// A quick-set of measured pro putting tempos. Choosing one applies it straight away.
+    private var proTempoRow: some View {
+        let selected = ProTempo.matching(backswing: settings.active.backswingMs, downswing: settings.active.downswingMs)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Pro tempo")
+                .font(Fonts.label(.subheadline, weight: .medium))
+                .foregroundStyle(Theme.textPrimary)
+            Menu {
+                ForEach(ProTempo.allCases) { tempo in
+                    Button { onSelectProTempo(tempo) } label: {
+                        if tempo == selected { Label(tempo.label, systemImage: "checkmark") } else { Text(tempo.label) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(proTempoLabel)
+                        .font(Fonts.readoutRegular(14))
+                        .monospacedDigit()
+                        .foregroundStyle(selected == nil ? Theme.textSecondary : Theme.green)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .background(Theme.card, in: .rect(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline, lineWidth: 1))
+                .contentShape(.rect)
+            }
+            .accessibilityIdentifier(A11yID.proTempoPicker)
+            .accessibilityLabel("Pro tempo")
+            .accessibilityValue(proTempoLabel)
+            Text(ProTempo.sourceCaption)
+                .font(.caption2).foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// The ratio a backswing edit keeps the downswing at (`PuttTempo`), read-only. Editing the
+    /// downswing itself is what changes it.
+    private var puttRatioReadout: some View {
+        let ratio = PuttTempo.ratio(backswing: settings.active.backswingMs, downswing: settings.active.downswingMs)
+        let text = String(format: "%.1f : 1", ratio)
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(text)
+                .font(Fonts.readoutRegular(13))
+                .monospacedDigit()
+                .foregroundStyle(Theme.green)
+            Text("Backswing edits keep this ratio.")
+                .font(.caption2)
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Ratio \(text). Backswing edits keep this ratio.")
+        .accessibilityIdentifier(A11yID.puttRatioReadout)
+    }
+
+    // MARK: Through-swing style
+
+    /// Pendulum / long finish / constant speed after the ball. Hidden while the follow-through is off
+    /// (there is nothing to style) and disabled on a stick whose firmware has no such setting.
     private var throughStyleRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let style = ThroughStyle(rawValue: settings.global.throughMode) ?? .pendulum
+        return VStack(alignment: .leading, spacing: 6) {
             Picker("Through-swing", selection: Binding(
-                get: { settings.global.throughMode },
-                set: { onCommit(.through, $0) }
+                get: { style },
+                set: { onCommit(.through, $0.rawValue) }
             )) {
-                Text("Pendulum").tag(StrokeKinematics.throughPendulum)
-                Text("Constant speed").tag(StrokeKinematics.throughConstant)
+                ForEach(ThroughStyle.allCases) { Text($0.shortLabel).accessibilityLabel($0.label).tag($0) }
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier(A11yID.throughPicker)
-            Text(throughSupported ? Param.through.caption
-                                  : "This stick's firmware is older than this setting. Reflash it to choose.")
+            .accessibilityHint(Param.through.caption)
+            Text(throughCaption(style))
                 .font(.caption2).foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -74,21 +178,12 @@ struct TempoCard: View {
         .opacity(throughSupported ? 1 : 0.55)
     }
 
-    /// Putt only: what the backswing time works out to. Read-only, because the stroke is 2:1 by
-    /// construction and the through-swing follows from the downswing.
-    private var computedRow: some View {
-        VStack(spacing: 4) {
-            Text("Downswing \(settings.active.downswingMs) ms")
-                .font(Fonts.readoutRegular(15)).foregroundStyle(Theme.textPrimary).monospacedDigit()
-            Text("Always half the backswing. Set the backswing time and how far back; the rest is worked out.")
-                .font(.caption).foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+    private func throughCaption(_ style: ThroughStyle) -> String {
+        guard throughSupported else { return "This stick's firmware is older than this setting. Reflash it to choose." }
+        if style == .long, settings.mode == .full {
+            return "A full swing already finishes at the end of the strip, so this plays as Pendulum. It lengthens the putt's finish."
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier(A11yID.computedDownswing)
+        return style.caption + " The stroke is the same up to impact."
     }
 
     private var followThroughRow: some View {

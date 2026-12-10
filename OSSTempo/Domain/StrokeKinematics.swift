@@ -67,15 +67,30 @@ nonisolated enum StrokeKinematics {
 
     /// 0 = pendulum (the default): the downswing's last leg mirrored through the ball, so it takes
     /// the same time and comes to rest at the finish. 1 = constant: holds impact speed to the
-    /// finish, so it gets there sooner.
+    /// finish, so it gets there sooner. 2 = long finish: the putt's pendulum stretched by
+    /// `throughStretch` in time AND length, so it still leaves impact at arrival speed; in a full
+    /// swing the finish is already the far strip end, so it plays exactly as the pendulum.
     static let throughPendulum = 0
     static let throughConstant = 1
+    static let throughLong = 2
+
+    /// How much the long finish stretches the pendulum through-swing at most (tour putters take
+    /// about 500 ms after impact and swing about 1.8× the backswing past the ball).
+    static let longFinishStretch: Float = 1.5
 
     /// Through-swing progress 0…1 — firmware `throughEase`. `downEaseAtMirror` is the last
     /// downswing leg's ease evaluated at `1 − p`: played backwards from impact, that leg is the
-    /// pendulum through-swing.
+    /// pendulum through-swing. The long finish has the pendulum's shape (scaled by `throughStretch`).
     static func throughEase(_ p: Double, downEaseAtMirror: Double, _ s: TempoSettings) -> Double {
-        s.global.throughMode == throughPendulum ? 1.0 - downEaseAtMirror : p
+        s.global.throughMode == throughConstant ? p : 1.0 - downEaseAtMirror
+    }
+
+    /// The long finish's stretch factor k, firmware `min(1.5, CENTER / amp)`: 1.5, shrunk at a long
+    /// backswing so the finish (CENTER − k·amp) stays on the strip. 1 for every other style and for
+    /// the full swing. Float, as the firmware computes it, so `followDurationMs` truncates the same.
+    static func throughStretch(_ s: TempoSettings) -> Float {
+        guard s.mode == .putt, s.global.throughMode == throughLong else { return 1 }
+        return min(longFinishStretch, Float(center) / Float(max(s.active.reachLeds, 1)))
     }
 
     // MARK: Durations
@@ -151,10 +166,12 @@ nonisolated enum StrokeKinematics {
     /// Follow-through duration in whole milliseconds — firmware `followDurMs`, truncation included.
     ///
     /// The comet always leaves impact at exactly the speed it arrived with: no hitch at the ball.
-    /// The finish point is fixed (putt: −reach; full: the far strip end) and is the same distance
-    /// from the ball as the final downswing leg covered, so the time follows from that leg:
+    /// The finish point is fixed (putt: −reach, or −k·reach for the long finish; full: the far strip
+    /// end) and is the final downswing leg's distance from the ball (k times it for the long finish),
+    /// so the time follows from that leg:
     ///
     ///     pendulum through-swing:  followDur = downLegMs            (that leg, mirrored)
+    ///     long finish (putt):      followDur = downLegMs · k        (mirrored, stretched; k = throughStretch)
     ///     constant through-swing:  followDur = downLegMs / slope    (impact speed, held)
     ///
     /// where slope is the downswing's progress slope at impact: 1.61 for the putt (Grober), π/2 for
@@ -172,7 +189,9 @@ nonisolated enum StrokeKinematics {
             downLeg = p.downswingMs - Int(Double(p.downswingMs) * (dIn / (dIn + dOut)))
             base = Double.pi / 2.0
         }
-        if s.global.throughMode == throughPendulum { return max(1, downLeg) }
+        if s.global.throughMode != throughConstant {             // pendulum, or the long finish (k = 1 in a full swing)
+            return max(1, Int(Float(downLeg) * throughStretch(s)))
+        }
         let slope = base + (4.0 - base) * (Double(p.release) / 100.0)
         return max(1, Int(Double(downLeg) / slope))
     }
@@ -241,7 +260,7 @@ nonisolated enum StrokeKinematics {
             if tt < getReady { return (0, reachN) }                 // countdown / backswing origin
             let ts = tt - getReady
             if ts < sec(s.active.backswingMs) { return (0, reachN) } // backswing [impact, amber]
-            return (-reachN, reachN)                                 // through-stroke envelope
+            return (-reachN * Double(throughStretch(s)), reachN)     // through-stroke envelope (out to a long finish)
         case .full:
             let backRedN = (Double(ledCount - 1) - center) / half
             let folRedN = (0.0 - center) / half
@@ -278,11 +297,12 @@ nonisolated enum StrokeKinematics {
         if ts < dEnd, down > 0 {                                 // drop to impact (Grober, release-shaped)
             return reachN * (1.0 - puttDownEase((ts - bEnd) / down, release01: rel))
         }
-        if ts < fEnd, follow > 0 {                               // through-swing: 0 → -reach, leaving at impact speed
+        let finishN = reachN * Double(throughStretch(s))           // −reach, or −k·reach for the long finish
+        if ts < fEnd, follow > 0 {                               // through-swing: 0 → finish, leaving at impact speed
             let ph = (ts - dEnd) / follow
-            return -reachN * throughEase(ph, downEaseAtMirror: puttDownEase(1.0 - ph, release01: rel), s)
+            return -finishN * throughEase(ph, downEaseAtMirror: puttDownEase(1.0 - ph, release01: rel), s)
         }
-        return follow > 0 ? -reachN : 0                          // finish hold / rest
+        return follow > 0 ? -finishN : 0                         // finish hold / rest
     }
 
     // MARK: Full segments (arc projected onto the strip)

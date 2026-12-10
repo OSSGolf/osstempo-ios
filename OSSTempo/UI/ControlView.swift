@@ -100,7 +100,8 @@ struct ControlView: View {
                           throughSupported: !state.unsupportedParams.contains(.through),
                           onDrag: { controller.drag($0, $1) },
                           onCommit: { controller.commit($0, $1) },
-                          onSetFollowThrough: { controller.setFollowThrough($0) })
+                          onSetFollowThrough: { controller.setFollowThrough($0) },
+                          onSelectProTempo: { controller.applyProTempo($0) })
 
                 if s.mode == .full { shapeSection }   // a putt is a pure pendulum: nothing to shape
                 if s.mode == .full { aimDotSection }

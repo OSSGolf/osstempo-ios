@@ -14,7 +14,7 @@ nonisolated struct GlobalSettings: Equatable, Sendable, Codable {
     var restMs: Int = 3000
     var railsLit: Int = 1          // 1 = keep impact/aim dots lit during the stroke
     var tailLen: Int = 0           // comet tail in LEDs (0…20); 0 = a crisp dot with no trail
-    var throughMode: Int = 0       // through-swing: 0 pendulum (mirrors the downswing) / 1 constant speed
+    var throughMode: Int = 0       // through-swing: 0 pendulum (mirrors the downswing) / 1 constant speed / 2 long finish
     var startMode: Int = 0         // countdown: 0 standing (comet appears on the ball) / 1 rolling start
 
     static let `default` = GlobalSettings()

@@ -83,6 +83,27 @@ final class ControlFlowUITests: XCTestCase {
                       "the disabled toggle explains itself")
     }
 
+    /// Picking a pro's putting tempo applies it at once (no confirm), and the picker's selection is
+    /// derived from the numbers it wrote.
+    func testPickingAProTempoAppliesItExactly() {
+        let app = connectedApp()
+        openActiveEditor(app)                                     // the seeded Putt config
+        let picker = app.buttons["pro-tempo-picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 3), "putt mode shows the pro tempo picker")
+        for _ in 0..<6 where !picker.isHittable { app.swipeUp() }
+        XCTAssertTrue((picker.value as? String ?? "").hasPrefix("Custom · 650 / 325 ms"),
+                      "the stick's default is no pro's tempo")
+        picker.tap()
+        let woods = app.buttons["Tiger Woods · 660 / 300 ms"]
+        XCTAssertTrue(woods.waitForExistence(timeout: 3), "each option's label carries its numbers")
+        woods.tap()
+        XCTAssertEqual(app.textFields["slider-readout-backswingMs"].value as? String, "660 ms")
+        XCTAssertEqual(app.textFields["slider-readout-downswingMs"].value as? String, "300 ms")
+        XCTAssertEqual(picker.label, "Pro tempo")
+        XCTAssertTrue((picker.value as? String ?? "").contains("Tiger Woods"),
+                      "the picker reads the pro whose numbers the putt now holds")
+    }
+
     func testTransportSetPointShowsPreview() {
         let app = connectedApp()
         openActiveEditor(app)

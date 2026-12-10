@@ -605,6 +605,30 @@ intent.
   with `-parallel-testing-enabled NO` (parallel clones hit launch races on this machine).
 
 ### 14.2 Features added after first ship (review-converged)
+- **Pro tempo presets and a ratio-coupled putt downswing** (2026-12-10, shared spec with the web
+  page). `Domain/ProTempo.swift`: five measured pro putting tempos (tour average 670/317, Woods
+  660/300, Roberts 977/444, Norman short 620/300 and long 630/290 ms), label text shared with the web
+  page, and `matching(backswing:downswing:)`. The Tempo card shows a "Pro tempo" `Menu` at the top in
+  putt mode only, with the source caption. Its selection is derived from the putt profile, never stored:
+  an exact match shows that pro, else "Custom · b / d ms". `TempoController.applyProTempo` applies the
+  pair exactly (off the 10 ms step) through the same private `commit` as a backswing edit, so writes,
+  the saved configuration, release 0 and a suggested putt length following the tempo all behave the same;
+  only the downswing is the pro's instead of the coupled one. The fixed 2:1 is gone: the putt downswing
+  is an editable row again, and a backswing edit (drag or commit) carries it at
+  `r = round10(back/down)` from the values before the edit (`PuttTempo`, floored at 0.1), clamped to
+  100–5000. Editing the downswing changes only the downswing. The controller keeps the ratio and the
+  pair it last wrote (`puttCoupling`) and reuses that ratio while the profile still holds that pair, so a
+  stepper hold that runs into the 100 ms downswing floor comes back to the same ratio. This goes beyond
+  the shared spec, which recomputes r on every tick. A small "r : 1" readout sits under the downswing.
+  This supersedes the "computed downswing" part of the `0016 through` entry below.
+- **Long finish, `0016 through` = 2** (2026-12-10, tracking a firmware change). The through-swing is a
+  3-way segmented choice: Pendulum (0) / Long 1.5× (2) / Constant speed (1); `Param.through.clampRange`
+  is 0...2. In putt mode the long finish is the pendulum through-swing stretched by
+  `k = min(1.5, CENTER / reach)` in time and length (`StrokeKinematics.throughStretch`, in Float as
+  the firmware computes it): `followDur = ⌊D·k⌋`, finish and hold at `−k·reach`, so it still leaves
+  impact at arrival speed. `cometBounds` widens the through-stroke envelope to `−k·reach`. In a full
+  swing k = 1, so 2 plays exactly as the pendulum. Older firmware clamps a written 2 to 1 and reads
+  back constant speed.
 - **`0018` rolling start** (2026-11-18, tracking a firmware change). u8, global, optional,
   persisted on the stick, default 0, wired exactly like `0016 through`: `Param.rollingStart`,
   `GlobalSettings.startMode` (so a `Configuration` saves it and one written before it existed

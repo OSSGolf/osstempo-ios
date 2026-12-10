@@ -60,6 +60,10 @@ final class TempoController {
     @ObservationIgnored private var autoOffTask: Task<Void, Never>?
     @ObservationIgnored private var priorControl: Control = .loop
     @ObservationIgnored private var lastReachDrag: Int?
+    /// The putt ratio the last backswing edit coupled the downswing at, and the pair it produced.
+    /// Reused while the putt still holds exactly that pair, so a stepper hold keeps one ratio from
+    /// its first tick to its release, even where the downswing clamp bends the live ratio.
+    @ObservationIgnored private var puttCoupling: (ratio: Double, backswingMs: Int, downswingMs: Int)?
 
     private static let connectTimeout: Double = 10
     private static let reconnectBackoff: [Double] = [1, 2, 4]
@@ -541,16 +545,21 @@ final class TempoController {
 
     /// Commit a tunable on release (immediate, latest-wins).
     func commit(_ param: Param, _ value: Int) {
+        commit(param, value, puttDownswing: coupledPuttDownswing(param, value))
+    }
+
+    /// Commit a tunable. `puttDownswing` is what a putt backswing edit sets the downswing to: the
+    /// ratio coupling for an ordinary edit, a pro's exact downswing for `applyProTempo`.
+    private func commit(_ param: Param, _ value: Int, puttDownswing: Int?) {
         let v = param == .aim2Led ? snapAim2Led(value) : value.clamped(to: param.clampRange)
         state.settings.apply(v, for: param)
         if canWrite(param) {
             let token = mintAndTrack(param, v)
             writeScheduler.commit(param, v, token)
         }
-        // Putt: the backswing time is the only tempo input; the rest is computed from it.
-        if param == .backswingMs, state.settings.mode == .putt {
+        // Putt: a backswing time carries the downswing with it, and the stroke stays a pure pendulum.
+        if param == .backswingMs, state.settings.mode == .putt, let derived = puttDownswing {
             let followedSuggestion = isOnSuggestedPuttReach      // read BEFORE the downswing moves the suggestion
-            let derived = Self.puttDownswingMs(forBackswing: v)
             if state.settings.active.downswingMs != derived { commit(.downswingMs, derived) }
             if state.settings.active.release != 0 { commit(.release, 0) }   // pure pendulum, no lag shaping
             // A quicker stroke needs less backswing for the same putt, so a preset that was on its
@@ -570,15 +579,14 @@ final class TempoController {
 
     /// Live drag of a tunable (throttled trailing-edge).
     func drag(_ param: Param, _ value: Int) {
+        let derived = coupledPuttDownswing(param, value)        // from the values BEFORE this tick
         let v = param == .aim2Led ? snapAim2Led(value) : value.clamped(to: param.clampRange)
         state.settings.apply(v, for: param)
         if canWrite(param) {
             let token = mintAndTrack(param, v)
             writeScheduler.throttle(param, v, token)
         }
-        if param == .backswingMs, state.settings.mode == .putt {
-            drag(.downswingMs, Self.puttDownswingMs(forBackswing: v))
-        }
+        if let derived { drag(.downswingMs, derived) }
         touchActiveConfig()
     }
 
@@ -589,13 +597,35 @@ final class TempoController {
         isDeviceConnected && !state.unsupportedParams.contains(param)
     }
 
-    // MARK: Putt tempo (2:1, computed)
+    // MARK: Putt tempo (ratio-coupled, pro presets)
 
-    /// A putt is set by two things only: how far back, and how long the backswing takes. The
-    /// downswing is half the backswing (Grober's resonant stroke is 2:1 by construction), and the
-    /// through-swing follows from the downswing in the firmware. Clamped to the firmware's floor.
-    static func puttDownswingMs(forBackswing ms: Int) -> Int {
-        (ms / 2).clamped(to: Param.downswingMs.clampRange)
+    /// The downswing a putt backswing edit to `value` carries with it, or nil when `param` is not
+    /// the putt backswing. The downswing keeps the ratio the stroke had BEFORE the edit, snapped to
+    /// one decimal (`PuttTempo`), so 650 / 325 → 700 gives 350 and Woods' 660 / 300 → 700 gives 318.
+    /// Editing the downswing alone changes only the downswing, and with it the ratio.
+    private func coupledPuttDownswing(_ param: Param, _ value: Int) -> Int? {
+        guard param == .backswingMs, state.settings.mode == .putt else { return nil }
+        let p = state.settings.active
+        let ratio: Double
+        if let c = puttCoupling, c.backswingMs == p.backswingMs, c.downswingMs == p.downswingMs {
+            ratio = c.ratio                                      // still on the pair the last tick wrote
+        } else {
+            ratio = PuttTempo.ratio(backswing: p.backswingMs, downswing: p.downswingMs)
+        }
+        let backswing = value.clamped(to: Param.backswingMs.clampRange)
+        let downswing = PuttTempo.downswingMs(forBackswing: backswing, ratio: ratio)
+        puttCoupling = (ratio, backswing, downswing)
+        return downswing
+    }
+
+    /// Put a pro's putting tempo on the stick: their backswing and downswing, exactly. It is the
+    /// same commit as a backswing edit (writes, the saved configuration, release to 0, a suggested
+    /// putt length following the tempo), except the downswing is the pro's rather than coupled.
+    func applyProTempo(_ tempo: ProTempo) {
+        guard state.settings.mode == .putt else { return }
+        puttCoupling = nil
+        emitHaptic(.selection)
+        commit(.backswingMs, tempo.backswingMs, puttDownswing: tempo.downswingMs)
     }
 
     // MARK: Putt-length presets

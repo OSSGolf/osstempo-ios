@@ -28,7 +28,7 @@ extension Param {
         case .aim2Enabled: return "A purple dot on the target side to cue your weight shift and hitting down (full swing)."
         case .aim2Led:     return "Where the purple dot sits. It skips the ball, top, and end dots."
         case .aim2When:    return "When the purple dot appears. It stays lit until the next rep."
-        case .through:     return "After the ball. Pendulum mirrors the downswing and takes the same time. Constant speed holds impact speed, so it finishes sooner. The stroke is the same up to impact."
+        case .through:     return "After the ball: a pendulum finish, the same stretched 1.5× (long finish), or constant speed. The stroke is the same up to impact."
         case .tail:        return "Length of the fading trail behind the moving light. 0 is a crisp dot with no trail."
         case .flip:        return "Runs the stroke the other way down the stick. For left-handers, or when the stick is lying the other way round."
         case .rollingStart: return "The light rolls in from the target side and straight through the green dot without stopping, so you can see it coming and pick it up on the way back."

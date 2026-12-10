@@ -117,19 +117,23 @@ either (it reads 4 as preview), so on such a stick the whole card is disabled.
 
 **Follow-through is an on/off.** The comet leaves the ball at the speed it had at impact, so the
 follow-through time follows from the downswing (`StrokeKinematics.followDurationMs`, a port of the
-firmware's `followDurMs`): the same time as the downswing leg for the pendulum style, less for
-constant speed. `000d followMs` is only the switch: 0 = off. The Tempo card shows a toggle with
+firmware's `followDurMs`): the same time as the downswing leg for the pendulum style, 1.5x it for
+the putt's long finish, less for constant speed. `000d followMs` is only the switch: 0 = off. The Tempo card shows a toggle with
 the derived time beside it.
 
-**A putt is two settings.** How far back (reach) and how long the backswing takes. The stroke up
-to impact is Grober's resonant pendulum (*Resonance in Putting*, arXiv:0903.1762), ported in
-`StrokeKinematics.puttBackEase` / `puttDownEase`; the downswing is always half the backswing
-(`TempoController.puttDownswingMs`, written whenever the backswing changes in putt mode), and the
-release and downswing rows are hidden in putt mode. `0016 through` picks what happens after the
+**Putt tempo.** The stroke up to impact is Grober's resonant pendulum (*Resonance in Putting*,
+arXiv:0903.1762), ported in `StrokeKinematics.puttBackEase` / `puttDownEase`; the release row is
+hidden in putt mode. The downswing is editable. Changing the backswing carries the downswing with
+it at the stroke's current ratio, rounded to one decimal (`PuttTempo`), so the default 650 / 325
+stays 2:1. A **Pro tempo** picker at the top of the Tempo card (putt only) applies a measured pro
+putting tempo exactly: tour average 670 / 317, Tiger Woods 660 / 300, Loren Roberts 977 / 444, Greg
+Norman 620 / 300 (short putts) and 630 / 290 (long putts) ms (`ProTempo`). It shows the pro whose
+numbers the putt holds, or "Custom" with the live values. `0016 through` picks what happens after the
 ball: 0 = pendulum, the default (the downswing's last leg mirrored through the ball, so it takes
-the same time and comes to rest at the finish), or 1 = constant speed (holds impact speed, so it
-finishes sooner). Full swing keeps its own downswing, release
-and top-hold controls.
+the same time and comes to rest at the finish), 2 = long finish (the putt's pendulum stretched 1.5x
+in time and length, less at a long backswing so the finish stays on the strip; a full swing plays it
+as pendulum), or 1 = constant speed (holds impact speed, so it finishes sooner). Full swing keeps its
+own downswing, release and top-hold controls.
 
 **Putt-length presets.** In putt mode the Putt length card offers 5 / 10 / 15 / 20 / 30 ft, plus
 any length the golfer adds. Choosing one sets the backswing length on the stick. Each starts on a

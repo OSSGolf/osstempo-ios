@@ -350,7 +350,7 @@ import Foundation
         let start = fake.receivedCommands.count
         c.commit(.backswingMs, 900)
         #expect(c.state.settings.active.backswingMs == 900)
-        #expect(c.state.settings.active.downswingMs == 450)       // computed, never set by hand
+        #expect(c.state.settings.active.downswingMs == 450)       // follows at the stroke's 2:1
         let trace = writeTrace(fake.receivedCommands[start...])
         #expect(trace.contains("backswingMs:900"))
         #expect(trace.contains("downswingMs:450"))
@@ -363,6 +363,102 @@ import Foundation
         let down = c.state.settings.active.downswingMs
         c.commit(.backswingMs, 1200)
         #expect(c.state.settings.active.downswingMs == down)
+    }
+
+    // MARK: Putt ratio coupling and pro tempos
+
+    @Test func puttBackswingKeepsTheRatioItHadBeforeTheEdit() async {
+        let (c, fake, _) = await connect()                        // putt 650 / 325: 2.0
+        c.commit(.backswingMs, 700)
+        #expect(c.state.settings.active.downswingMs == 350)
+        c.applyProTempo(.woods)                                   // 660 / 300: 2.2
+        let start = fake.receivedCommands.count
+        c.commit(.backswingMs, 700)
+        #expect(c.state.settings.active.downswingMs == 318)       // round(700 / 2.2), not half
+        #expect(writeTrace(fake.receivedCommands[start...]).contains("downswingMs:318"))
+    }
+
+    @Test func aDownswingEditChangesOnlyTheDownswing() async {
+        let (c, fake, _) = await connect()
+        c.applyProTempo(.woods)
+        let start = fake.receivedCommands.count
+        c.commit(.downswingMs, 305)
+        #expect(c.state.settings.active.backswingMs == 660)
+        #expect(c.state.settings.active.downswingMs == 305)
+        #expect(writeTrace(fake.receivedCommands[start...]) == ["downswingMs:305"])
+        #expect(ProTempo.matching(backswing: 660, downswing: 305) == nil)   // the picker now reads Custom
+        c.commit(.backswingMs, 670)                               // the new ratio (2.2 → 660/305 = 2.16 → 2.2) carries on
+        #expect(c.state.settings.active.downswingMs == 305)       // round(670 / 2.2)
+    }
+
+    @Test func aStepperHoldOnTheBackswingNeverDriftsTheRatio() async {
+        let (c, _, _) = await connect()
+        c.applyProTempo(.woods)                                   // 660 / 300
+        // Up and back down in 10 ms ticks, through the downswing's 100 ms floor at the bottom.
+        let path = Array(stride(from: 670, through: 2000, by: 10)) + Array(stride(from: 1990, through: 200, by: -10))
+                 + Array(stride(from: 210, through: 660, by: 10))
+        for b in path {
+            c.drag(.backswingMs, b)
+            #expect(c.state.settings.active.downswingMs == PuttTempo.downswingMs(forBackswing: b, ratio: 2.2), "at \(b)")
+        }
+        c.commit(.backswingMs, 660)                               // the release
+        #expect(c.state.settings.active.downswingMs == 300)
+        #expect(ProTempo.matching(backswing: c.state.settings.active.backswingMs,
+                                  downswing: c.state.settings.active.downswingMs) == .woods)
+    }
+
+    @Test func applyingAProTempoWritesItsExactNumbers() async throws {
+        let (c, fake, _, _) = await connectWithStore()            // active = Putt
+        let start = fake.receivedCommands.count
+        c.applyProTempo(.roberts)                                 // 977 / 444: off the 10 ms step, and not 2:1 exactly
+        #expect(c.state.settings.active.backswingMs == 977)
+        #expect(c.state.settings.active.downswingMs == 444)
+        let trace = writeTrace(fake.receivedCommands[start...])
+        let back = try #require(trace.firstIndex(of: "backswingMs:977"))
+        let down = try #require(trace.firstIndex(of: "downswingMs:444"))
+        #expect(back < down)                                      // backswing, then downswing
+        #expect(trace.filter { $0.hasPrefix("downswingMs:") } == ["downswingMs:444"])   // no coupled value on the way
+        // Like any backswing edit, it lands in the saved configuration and the stroke stays a pendulum.
+        let active = c.configurations.first { $0.id == c.activeConfigID }
+        #expect(active?.profile.backswingMs == 977)
+        #expect(active?.profile.downswingMs == 444)
+        #expect(c.state.settings.active.release == 0)
+    }
+
+    @Test func aProTempoMovesASuggestedPuttLengthWithItsDownswing() async {
+        let (c, _, _) = await connect()                           // 5 ft, on its suggestion
+        c.applyProTempo(.roberts)
+        #expect(c.state.settings.active.reachLeds == PuttDistance.suggestedReachLeds(feet: 5, downswingMs: 444))
+        #expect(!c.puttReachIsUnsaved)
+    }
+
+    @Test func proTemposAreForPuttsOnly() async {
+        let (c, fake, _) = await connect(.bootFull)
+        let before = c.state.settings
+        let start = fake.receivedCommands.count
+        c.applyProTempo(.woods)
+        #expect(c.state.settings == before)
+        #expect(writeTrace(fake.receivedCommands[start...]).isEmpty)
+    }
+
+    @Test func theLongFinishReachesTheStickAndTheConfiguration() async throws {
+        let (c, fake, _, _) = await connectWithStore()
+        let start = fake.receivedCommands.count
+        c.commit(.through, StrokeKinematics.throughLong)
+        #expect(c.state.settings.global.throughMode == 2)
+        #expect(writeTrace(fake.receivedCommands[start...]).contains("through:2"))
+        await drain(c) { c.state.pending[.through] == nil }      // the stick acks it and keeps 2
+        #expect(c.state.settings.global.throughMode == 2)
+        let putt = try #require(c.configurations.first { $0.id == c.activeConfigID })
+        #expect(putt.global.throughMode == 2)
+        // Away to the other configuration and back: loading this one writes the long finish again.
+        let full = try #require(c.configurations.first { $0.id != putt.id })
+        c.activate(full.id)
+        #expect(c.state.settings.global.throughMode == 0)
+        let reload = fake.receivedCommands.count
+        c.activate(putt.id)
+        #expect(writeTrace(fake.receivedCommands[reload...]).contains("through:2"))
+        #expect(c.state.settings.global.throughMode == 2)
     }
 
     // MARK: Putt-length presets

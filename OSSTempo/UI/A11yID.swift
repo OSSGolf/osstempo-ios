@@ -50,7 +50,8 @@ enum A11yID {
     static let tailRow = "tail-row"
     static let throughPicker = "through-swing-picker"
     static let rollingStartToggle = "rolling-start-toggle"
-    static let computedDownswing = "computed-downswing"
+    static let proTempoPicker = "pro-tempo-picker"
+    static let puttRatioReadout = "putt-ratio-readout"
     static func puttLength(_ feet: Double) -> String { "putt-length-\(PuttDistance.label(feet: feet).replacingOccurrences(of: " ", with: ""))" }
     static let puttLengthAdd = "putt-length-add"
     static let puttLengthReadout = "putt-length-readout"

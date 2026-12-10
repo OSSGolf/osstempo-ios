@@ -304,6 +304,124 @@ private final class TestBundleAnchor {}
         }
     }
 
+    // MARK: Long finish (…0016 = 2) — the pendulum through-swing stretched k× in time and length
+
+    private func longFinish(_ mode: Mode = .putt, reach: Int? = nil, release: Int = 0) -> TempoSettings {
+        var s = TempoSettings(); s.mode = mode
+        s.apply(StrokeKinematics.throughLong, for: .through)
+        if let reach { s.apply(reach, for: .reachLeds) }
+        s.apply(release, for: .release)
+        return s
+    }
+
+    /// k = min(1.5, CENTER / reach), in Float as the firmware computes it.
+    private func stretch(reach: Int) -> Float { min(1.5, Float(StrokeKinematics.center) / Float(reach)) }
+
+    @Test func longFinishTakesOneAndAHalfDownswingsAtANormalReach() {
+        let s = longFinish()                                     // putt 650 / 325, reach 23: k = 1.5
+        #expect(StrokeKinematics.throughStretch(s) == 1.5)
+        #expect(StrokeKinematics.followDurationMs(s) == 487)     // ⌊325 × 1.5⌋
+        var t = s; t.apply(300, for: .downswingMs)
+        #expect(StrokeKinematics.followDurationMs(t) == 450)
+        // The cycle carries the longer finish: 1000 + (650 + 325 + 487) + 600 + 3000.
+        #expect(abs(StrokeKinematics.cycleDuration(s) - 6.062) < 1e-9)
+    }
+
+    @Test func longFinishStretchIsCappedSoTheFinishStaysOnTheStrip() {
+        let s = longFinish(reach: 60)                            // 1.5 × 60 = 90 LEDs would run off the strip
+        let k = stretch(reach: 60)
+        #expect(k < 1.5)
+        #expect(StrokeKinematics.throughStretch(s) == k)
+        #expect(StrokeKinematics.followDurationMs(s) == Int(Float(325) * k))   // 387
+        #expect(StrokeKinematics.followDurationMs(s) == 387)
+        // The finish lands on the strip's end LED (index 0), not past it.
+        let fd = Double(StrokeKinematics.followDurationMs(s)) / 1000.0
+        let finishLed = StrokeKinematics.center + StrokeKinematics.position(at: impactTime(s) + fd, s) * StrokeKinematics.half
+        #expect(abs(finishLed) < 1e-4)
+        // At the longest reach it is barely a stretch at all, but never less than the pendulum.
+        #expect(StrokeKinematics.throughStretch(longFinish(reach: 71)) >= 1)
+    }
+
+    @Test func longFinishEndsAtKTimesTheReachAndHoldsThere() {
+        for reach in [23, 40, 60] {
+            let s = longFinish(reach: reach)
+            let k = Double(stretch(reach: reach))
+            let finish = -k * Double(reach) / StrokeKinematics.half
+            let fd = Double(StrokeKinematics.followDurationMs(s)) / 1000.0
+            let impact = impactTime(s)
+            // 1e-6: the duration is whole ms and Grober's amplitude is the firmware's float literal.
+            #expect(abs(StrokeKinematics.position(at: impact + fd, s) - finish) < 1e-6, "reach \(reach)")
+            #expect(abs(StrokeKinematics.position(at: impact + fd + 0.3, s) - finish) < 1e-12, "reach \(reach): hold")
+            // The comet is not clipped at the old −reach wall on its way out there.
+            #expect(abs(StrokeKinematics.cometBounds(at: impact + fd * 0.9, s).lo - finish) < 1e-9)
+            // It comes to rest at the finish, and never doubles back on the way.
+            let h = 0.0005
+            #expect(abs(velocity(s, from: impact + fd - h, to: impact + fd)) < abs(velocity(s, from: impact, to: impact + h)) * 0.02)
+            var t = impact
+            while t + 0.005 < impact + fd {
+                #expect(StrokeKinematics.position(at: t + 0.005, s) < StrokeKinematics.position(at: t, s))
+                t += 0.005
+            }
+        }
+    }
+
+    /// Time and length are stretched by the same k, so it leaves the ball at the speed it arrived:
+    /// no hitch at impact.
+    @Test func longFinishLeavesImpactAtArrivalSpeed() {
+        for reach in [23, 60] {
+            for release in [0, 60, 100] {
+                let s = longFinish(reach: reach, release: release)
+                let t = impactTime(s), h = 0.0005
+                let vIn = velocity(s, from: t - h - 1e-5, to: t - 1e-5)
+                let vOut = velocity(s, from: t, to: t + h)
+                // 3%: the duration is truncated to whole ms and vIn is a finite difference on a curve.
+                #expect(abs(vOut - vIn) < abs(vIn) * 0.03, "reach \(reach) rel \(release): out \(vOut) vs in \(vIn)")
+            }
+        }
+    }
+
+    @Test func longFinishIsThePendulumUpToImpact() {
+        let long = longFinish()
+        var pendulum = TempoSettings(); pendulum.apply(StrokeKinematics.throughPendulum, for: .through)
+        let impact = impactTime(long)
+        var t = 0.0
+        while t < impact {
+            #expect(StrokeKinematics.position(at: t, long) == StrokeKinematics.position(at: t, pendulum))
+            t += 0.01
+        }
+        // …and afterwards it is the pendulum's own shape, scaled by k in both time and distance.
+        let fdP = Double(StrokeKinematics.followDurationMs(pendulum)) / 1000.0
+        let fdL = Double(StrokeKinematics.followDurationMs(long)) / 1000.0
+        for ph in stride(from: 0.1, to: 1.0, by: 0.1) {
+            let p = StrokeKinematics.position(at: impact + ph * fdP, pendulum)
+            let l = StrokeKinematics.position(at: impact + ph * fdL, long)
+            #expect(abs(l - 1.5 * p) < 1e-9, "phase \(ph)")
+        }
+    }
+
+    /// A full swing already finishes at the far strip end, so the long finish plays as the pendulum.
+    @Test func fullSwingLongFinishIsThePendulum() {
+        let long = longFinish(.full, release: 55)
+        var pendulum = TempoSettings(); pendulum.mode = .full
+        pendulum.apply(StrokeKinematics.throughPendulum, for: .through); pendulum.apply(55, for: .release)
+        #expect(StrokeKinematics.throughStretch(long) == 1)
+        #expect(StrokeKinematics.followDurationMs(long) == StrokeKinematics.followDurationMs(pendulum))
+        #expect(StrokeKinematics.cycleDuration(long) == StrokeKinematics.cycleDuration(pendulum))
+        var t = 0.0
+        while t < StrokeKinematics.cycleDuration(long) {
+            #expect(StrokeKinematics.position(at: t, long) == StrokeKinematics.position(at: t, pendulum))
+            #expect(StrokeKinematics.cometBounds(at: t, long) == StrokeKinematics.cometBounds(at: t, pendulum))
+            t += 0.01
+        }
+    }
+
+    @Test func longFinishWithTheFollowThroughOffIsStillOff() {
+        var s = longFinish()
+        s.apply(0, for: .followMs)
+        #expect(StrokeKinematics.followDurationMs(s) == 0)
+        #expect(abs(StrokeKinematics.position(at: impactTime(s) + 0.05, s)) < 1e-9)
+    }
+
     @Test func followThroughTimeIgnoresTheFollowMsNumberButHonoursOff() {
         var s = TempoSettings()
         s.apply(350, for: .followMs)
