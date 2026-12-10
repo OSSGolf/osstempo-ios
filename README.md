@@ -31,20 +31,18 @@ your Team under Signing & Capabilities (bundle id `com.ossgolf.osstempo`, the Ap
 # Build
 xcodebuild build -scheme OSSTempo -destination 'platform=iOS Simulator,name=iPhone 17'
 
-# Test — prefer the wrapper, which keeps the run from leaking disk (see below)
-Tools/test.sh
-Tools/test.sh -only-testing:OSSTempoTests
-
-# The raw command it wraps (iPhone 17 — iPhone 16 isn't installed for iOS 26.5;
-# parallel off avoids clone races)
-xcodebuild test -scheme OSSTempo -destination 'platform=iOS Simulator,name=iPhone 17' \
-  -parallel-testing-enabled NO
+# Test — always through the wrapper (see TESTING.md for the strategy and flaky-test policy)
+Tools/test.sh            # unit tests, the inner loop (~20 s)
+Tools/test.sh ui         # the three UI journeys
+Tools/test.sh all        # both; run before every commit and TestFlight upload
+REPEAT=50 Tools/test.sh -only-testing:OSSTempoTests/DrillRunnerTests   # flake check
 
 # Regenerate the app icon (headless Core Graphics)
 swift Tools/generate_icon.swift
 ```
 
-UI tests run against an in-memory mock via the `-uitestMockBLE` launch argument (scenarios:
+UI tests run against an in-memory mock via the `-uitestMockBLE` launch argument, with animation off
+(scenarios:
 `writeFail | dropConnect | btOff | missingChar | missingFlip | missingAutoOff | missingRollingStart | bootFull`).
 
 

@@ -29,12 +29,33 @@
 # run, and each firing rewrites ~2 GB — strictly worse than the leak it is meant to
 # fix. The default leaves headroom for dozens of runs above the first-boot floor.
 #
-# Usage:
-#   Tools/test.sh                      # full suite
-#   Tools/test.sh -only-testing:OSSTempoTests
+# Usage (see TESTING.md for which to run when):
+#   Tools/test.sh                      # unit: OSSTempoTests only (the inner loop, ~20 s)
+#   Tools/test.sh ui                   # the three UI journeys
+#   Tools/test.sh all                  # both, one build and one boot (before a commit or upload)
+#   Tools/test.sh -only-testing:OSSTempoTests/DrillRunnerTests   # any -only-testing: as given
+#   REPEAT=50 Tools/test.sh -only-testing:OSSTempoTests/DrillRunnerTests
+#                                      # flake check: run it 50 times, stop at the first failure
 #   CAP_MB=6000 Tools/test.sh          # erase later (do not set below ~2500)
 #   NO_ERASE=1 Tools/test.sh           # never erase (just report)
 set -eu
+
+mode=unit
+case "${1:-}" in
+  unit|ui|all) mode=$1; shift ;;
+esac
+case " $* " in
+  *" -only-testing:"*) filter="" ;;                    # the caller chose the tests
+  *) case $mode in
+       unit) filter="-only-testing:OSSTempoTests" ;;
+       ui)   filter="-only-testing:OSSTempoUITests" ;;
+       all)  filter="" ;;
+     esac ;;
+esac
+repeat_args=""
+if [ -n "${REPEAT:-}" ]; then
+  repeat_args="-test-iterations ${REPEAT} -run-tests-until-failure"
+fi
 
 DEVICE=${DEVICE:-iPhone 17}
 CAP_MB=${CAP_MB:-4096}      # must exceed the ~2 GB first-boot floor; see above
@@ -61,6 +82,9 @@ xcodebuild test \
   -destination "platform=iOS Simulator,name=${DEVICE}" \
   -resultBundlePath "$bundle" \
   -parallel-testing-enabled NO \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 60 \
+  COMPILER_INDEX_STORE_ENABLE=NO \
+  $filter $repeat_args \
   "$@"
 status=$?
 set -e

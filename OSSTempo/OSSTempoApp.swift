@@ -21,6 +21,7 @@ struct OSSTempoApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(controller: controller, drills: drills)
+                .transaction { if AppEnvironment.isUITest { $0.disablesAnimations = true; $0.animation = nil } }
         }
     }
 }
