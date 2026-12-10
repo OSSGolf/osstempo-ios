@@ -1043,6 +1043,10 @@ final class TempoController {
             let token = mintAndTrack(.flip, v)
             writeScheduler.commit(.flip, v, token)
         }
+        // Reverse direction applies to the whole set. Orientation is device-local and never rides
+        // the beacon, and a follower has no Bluetooth link, so the leader relays the turn by radio
+        // (…0013 opcode 5) and each follower turns itself round. Same as the web page.
+        if case .synced = state.set.phase, state.set.followerCount > 0 { transport.send(.reverseFollowers) }
         emitHaptic(.selection)
     }
 

@@ -39,7 +39,8 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
     nonisolated(unsafe) private static let firmwareRevUUID = CBUUID(string: "2A26")
     nonisolated(unsafe) private static let modelNumberUUID = CBUUID(string: "2A24")
     private static let opChannel: UInt8 = 6              // CH_OP handed to the set (plan §5.1)
-    // …0013 opcodes (Phase-5 firmware contract): 1 becomeLeader, 2 joinSession, 3 disband, 4 identify.
+    // …0013 opcodes (Phase-5 firmware contract): 1 becomeLeader, 2 joinSession, 3 disband, 4 identify,
+    // 5 reverse the followers' strips.
 
     // All state below is confined to bleQueue.
     private var central: CBCentralManager?
@@ -118,6 +119,8 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
             // Empty target = the connected clock stick itself; else the follower handle (…0012 report).
             let target = (id.raw == peripheral?.identifier) ? [] : uuidBytes(id.raw)
             writeSession(4, target, on: sessionCmdChar, peripheral)
+        case .reverseFollowers:
+            writeSession(5, [], on: sessionCmdChar, peripheral)
         case .readFollowerStatus:
             if let ch = followerStatusChar { peripheral?.readValue(for: ch) }
         case .subscribeFollowerStatus:

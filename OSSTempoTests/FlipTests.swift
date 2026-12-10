@@ -163,6 +163,19 @@ import Foundation
         }
     }
 
+    @Test func reversingASyncedSetTurnsTheFollowersRoundToo() async {
+        let (c, fake, _, _) = await connect()
+        c.setFlip(true)
+        #expect(!fake.receivedCommands.contains(.reverseFollowers))   // one stick: nothing to relay
+        c.addStick(PeripheralID(raw: UUID()))
+        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        #expect(c.state.set.followerCount == 1)
+        c.setFlip(false)
+        // The leader's own strip is written, and the followers are told to turn round by radio.
+        #expect(fake.receivedCommands.contains(.reverseFollowers))
+        #expect(c.state.flip == 0)
+    }
+
     @Test func setFlipWritesTheCharacteristicAndIsAcked() async {
         let (c, fake, _, _) = await connect()
         let start = fake.receivedCommands.count

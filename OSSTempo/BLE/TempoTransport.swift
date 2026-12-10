@@ -61,6 +61,8 @@ nonisolated enum BLECommand: Sendable, Equatable {
     case joinSession(PeripheralID, SessionKey)          // …0013 to the candidate → it joins and drops BLE
     case disband                                        // …0013: tear the session down (leader)
     case identify(PeripheralID)                         // Blink-to-find (relayed to a follower — §13-ask-2)
+    case reverseFollowers                               // …0013 opcode 5: every follower turns its strip round
+                                                        // (relayed by radio: followers are BLE-quiet)
     case readFollowerStatus, subscribeFollowerStatus    // …0012 read / NOTIFY
 }
 

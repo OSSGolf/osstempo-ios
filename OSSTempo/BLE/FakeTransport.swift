@@ -146,6 +146,8 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
             emitFollowerStatus()
         case .identify:
             break                                   // Blink — no observable event
+        case .reverseFollowers:
+            break                                   // followers are radio-only: nothing comes back over BLE
         }
     }
 
