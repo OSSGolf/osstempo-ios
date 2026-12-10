@@ -7,9 +7,7 @@ import Testing
 @testable import OSSTempo
 
 @MainActor
-@Suite struct WriteSchedulerTests {
-
-    private func settle(_ n: Int = 12) async { for _ in 0..<n { await Task.yield() } }
+@Suite(.timeLimit(.minutes(1))) struct WriteSchedulerTests {
 
     @Test func trailingEdgeFlushesOnceWithLatestValueAndToken() async {
         let scheduler = ManualScheduler()
@@ -22,9 +20,8 @@ import Testing
         ws.throttle(.reachLeds, 12, WriteToken(raw: 3))
         #expect(rec.flushes.isEmpty)               // nothing until the window elapses
 
-        await settle()                             // let the throttle task register its sleep
-        scheduler.advance(by: 0.033)
-        await settle()
+        await TestSync.fire(scheduler, .writeThrottle)
+        await TestSync.until("the trailing-edge flush") { !rec.flushes.isEmpty }
         #expect(rec.flushes.count == 1)
         #expect(rec.flushes.first?.1 == 12)
         #expect(rec.flushes.first?.2 == WriteToken(raw: 3))   // latest token carried unchanged
@@ -42,7 +39,7 @@ import Testing
         #expect(rec.flushes.first?.1 == 20)
 
         scheduler.advance(by: 0.033)
-        await settle()
+        await TestSync.quiesce()
         #expect(rec.flushes.count == 1)                   // throttle did not also fire
     }
 
@@ -55,7 +52,7 @@ import Testing
         ws.throttle(.reachLeds, 10, WriteToken(raw: 1))
         ws.cancelPending(.reachLeds)
         scheduler.advance(by: 0.033)
-        await settle()
+        await TestSync.quiesce()
         #expect(rec.flushes.isEmpty)
     }
 }

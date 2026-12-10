@@ -232,7 +232,7 @@ final class DrillRunner {
         run = r
         controller.playDrillStep(feet: r.putt.feet, tempo: r.tempo(of: r.putt), control: .preview)
         timer = Task { [weak self, scheduler] in
-            do { try await scheduler.sleep(seconds) } catch { return }
+            do { try await scheduler.sleep(seconds, as: .drillWait) } catch { return }
             self?.playPutt()
         }
     }
@@ -247,7 +247,7 @@ final class DrillRunner {
         guard !controller.isTrainerConnected else { return }
         let stroke = strokeSeconds(r.tempo(of: r.putt))
         timer = Task { [weak self, scheduler] in
-            do { try await scheduler.sleep(stroke) } catch { return }
+            do { try await scheduler.sleep(stroke, as: .drillStroke) } catch { return }
             guard let self else { return }
             self.controller.idleForDrill()
             self.strokeEnded()

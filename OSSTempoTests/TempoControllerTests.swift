@@ -11,7 +11,7 @@ import Foundation
 @testable import OSSTempo
 
 @MainActor
-@Suite struct TempoControllerTests {
+@Suite(.timeLimit(.minutes(1))) struct TempoControllerTests {
 
     // MARK: Harness
 
@@ -31,7 +31,7 @@ import Foundation
         defaults.removePersistentDomain(forName: suite)
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         let c = TempoController(transport: fake, scheduler: scheduler, defaults: defaults,
-                                store: store, testMode: true)
+                                store: store, testMode: true, now: { scheduler.date })
         return (c, fake, scheduler, store)
     }
 
@@ -39,26 +39,19 @@ import Foundation
         async -> (TempoController, FakeTransport, ManualScheduler, FakeConfigurationStore) {
         let (c, fake, sch, s) = makeControllerWithStore(store: store)
         c.beginScan()
-        await drain(c) { !c.state.discovered.isEmpty }
+        await TestSync.drain(c) { !c.state.discovered.isEmpty }
         c.connect(FakeTransport.deviceID)
-        await drain(c) { c.state.connection == .connected }
+        await TestSync.drain(c) { c.state.connection == .connected }
         return (c, fake, sch, s)
-    }
-
-    private func settle(_ n: Int = 12) async { for _ in 0..<n { await Task.yield() } }
-
-    private func drain(_ c: TempoController, max: Int = 80, until cond: () -> Bool) async {
-        var i = 0
-        while !cond() && i < max { await c.processNextEvent(); i += 1 }
     }
 
     private func connect(_ scenario: FakeTransport.Scenario = .normal)
         async -> (TempoController, FakeTransport, ManualScheduler) {
         let (c, fake, sch) = makeController(scenario)
         c.beginScan()
-        await drain(c) { !c.state.discovered.isEmpty }
+        await TestSync.drain(c) { !c.state.discovered.isEmpty }
         c.connect(FakeTransport.deviceID)
-        await drain(c) { c.state.connection == .connected }
+        await TestSync.drain(c) { c.state.connection == .connected }
         return (c, fake, sch)
     }
 
@@ -85,53 +78,52 @@ import Foundation
 
     @Test func addStickReachesSynced() async {
         let (c, _, _, _) = await syncedForming()
-        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        await TestSync.drain(c) { if case .synced = c.state.set.phase { return true }; return false }
         #expect(c.state.set.phase == .synced)
         #expect(c.state.setDisplay == .synced(n: 2))     // N = F+1
     }
 
     @Test func addFailRevertsToFailedAndDisbandsLeader() async {
         let (c, fake, sch, _) = await syncedForming(.addFail)
-        await settle()
-        sch.advance(by: 6)                               // fire the join deadline (T_JOIN+margin)
-        await drain(c) { if case .failed = c.state.set.phase { return true }; return false }
+        await TestSync.fire(sch, .joinDeadline)          // T_JOIN + margin
+        await TestSync.drain(c) { if case .failed = c.state.set.phase { return true }; return false }
         #expect(c.state.set.phase == .failed)
         #expect(fake.receivedCommands.contains(.disband)) // leader A reverted — no zombie leader
     }
 
     @Test func stopSyncingDissolvesOnObservedZero() async {
         let (c, _, _, _) = await syncedForming()
-        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        await TestSync.drain(c) { if case .synced = c.state.set.phase { return true }; return false }
         c.stopSyncing()
-        await drain(c) { c.state.set.phase == .solo }
+        await TestSync.drain(c) { c.state.set.phase == .solo }
         #expect(c.state.set.phase == .solo)
         #expect(c.state.setDisplay == .none)
     }
 
     @Test func disbandWriteLostReconcilesToStillSynced() async {
         let (c, _, sch, _) = await syncedForming(.disbandLost)
-        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        await TestSync.drain(c) { if case .synced = c.state.set.phase { return true }; return false }
         c.stopSyncing()                                   // disband; disbandLost → no teardown observed
-        await settle(); sch.advance(by: 3)                // 1st timeout → re-send + re-arm
-        await drain(c) { c.state.set.disbandRetried }
-        await settle(); sch.advance(by: 3)                // 2nd timeout → reconcile to still-synced
-        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        await TestSync.fire(sch, .disbandTimeout)         // 1st timeout → re-send + re-arm
+        await TestSync.drain(c) { c.state.set.disbandRetried }
+        await TestSync.fire(sch, .disbandTimeout)         // 2nd timeout → reconcile to still-synced
+        await TestSync.drain(c) { if case .synced = c.state.set.phase { return true }; return false }
         #expect(c.state.set.phase == .synced)             // never false-"ended", never hung (UX §5.5)
     }
 
     @Test func reLinkReportShowsRosterAmberNotChipAlarm() async {
         let (c, fake, _, _) = await syncedForming()
-        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        await TestSync.drain(c) { if case .synced = c.state.set.phase { return true }; return false }
         fake.markFirstFollowerReLinking()
-        await drain(c) { c.state.set.reLinkingCount > 0 }
+        await TestSync.drain(c) { c.state.set.reLinkingCount > 0 }
         #expect(c.state.setDisplay == .syncedRosterAmber(n: 2))   // N==2: chip stays GREEN
     }
 
     @Test func leaderRebootDissolvesSet() async {
         let (c, fake, _, _) = await syncedForming()
-        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        await TestSync.drain(c) { if case .synced = c.state.set.phase { return true }; return false }
         fake.dissolveSet()
-        await drain(c) { c.state.set.phase == .solo }
+        await TestSync.drain(c) { c.state.set.phase == .solo }
         #expect(c.state.set.phase == .solo)
     }
 
@@ -139,7 +131,7 @@ import Foundation
         // Review Finding B: a deliberate disconnect while synced must drop the set view, else
         // setDisplay shows a frozen "Reconnecting" while idle (and leaks into a different trainer).
         let (c, _, _, _) = await syncedForming()
-        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        await TestSync.drain(c) { if case .synced = c.state.set.phase { return true }; return false }
         c.disconnect()
         #expect(c.state.set.phase == .solo)
         #expect(c.state.setDisplay == .none)
@@ -158,7 +150,7 @@ import Foundation
     @Test func setModeReconcilesViaReadBack() async {
         let (c, _, _) = await connect()
         c.setMode(.full)
-        await drain(c) { c.state.settings.active.reachLeds == 60 }
+        await TestSync.drain(c) { c.state.settings.active.reachLeds == 60 }
         #expect(c.state.settings.mode == .full)
         #expect(c.state.settings.active == .fullDefault)
     }
@@ -181,20 +173,18 @@ import Foundation
         c.setControl(.single)
         #expect(c.state.control == .single)
         fake.completeStroke()
-        await drain(c) { c.state.control == .idle }
+        await TestSync.drain(c) { c.state.control == .idle }
         #expect(c.state.control == .idle)
     }
 
     @Test func connectTimeoutGoesIdle() async {
         let (c, _, scheduler) = makeController(.hangConnect)
         c.beginScan()
-        await drain(c) { !c.state.discovered.isEmpty }
+        await TestSync.drain(c) { !c.state.discovered.isEmpty }
         c.connect(FakeTransport.deviceID)
-        await drain(c) { if case .connecting = c.state.connection { return true }; return false }
-        await settle()                   // let armConnectTimeout register its sleep before advancing
-        scheduler.advance(by: 10)        // fire the connect-timeout
-        await settle()
-        await drain(c) { c.state.connection == .idle }
+        await TestSync.drain(c) { if case .connecting = c.state.connection { return true }; return false }
+        await TestSync.fire(scheduler, .connectTimeout)
+        await TestSync.drain(c) { c.state.connection == .idle }
         #expect(c.state.connection == .idle)
         #expect(c.state.lastError == .connectTimedOut)
     }
@@ -202,13 +192,11 @@ import Foundation
     @Test func unexpectedDropTriggersReconnectAttempt() async {
         let (c, fake, scheduler) = await connect()
         fake.dropLink()
-        await drain(c) { if case .reconnecting = c.state.connection { return true }; return false }
+        await TestSync.drain(c) { if case .reconnecting = c.state.connection { return true }; return false }
         #expect(c.state.connection == .reconnecting(attempt: 1))
         let before = fake.receivedCommands.count
-        await settle()                   // let armReconnect register its backoff sleep
-        scheduler.advance(by: 1)         // backoff for attempt 1
-        await settle()
-        await c.processNextEvent()       // handle reconnectTick
+        await TestSync.fire(scheduler, .reconnectBackoff)    // backoff for attempt 1
+        await TestSync.drain(c) { fake.receivedCommands[before...].contains(.reconnect(FakeTransport.deviceID)) }
         #expect(fake.receivedCommands[before...].contains(.reconnect(FakeTransport.deviceID)))
     }
 
@@ -217,11 +205,9 @@ import Foundation
         // resync all the way back to .connected, not exhaust the ladder to idle.
         let (c, fake, scheduler) = await connect()
         fake.dropLink()
-        await drain(c) { if case .reconnecting = c.state.connection { return true }; return false }
-        await settle()
-        scheduler.advance(by: 1)         // backoff for attempt 1 → reconnectTick
-        await settle()
-        await drain(c) { c.state.connection == .connected }
+        await TestSync.drain(c) { if case .reconnecting = c.state.connection { return true }; return false }
+        await TestSync.fire(scheduler, .reconnectBackoff)    // backoff for attempt 1 → reconnectTick
+        await TestSync.drain(c) { c.state.connection == .connected }
         #expect(c.state.connection == .connected)
     }
 
@@ -257,7 +243,7 @@ import Foundation
         c.updateReach(50)
         #expect(c.state.reachDragActive == true)
         fake.dropLink()
-        await drain(c) { !c.state.reachDragActive }
+        await TestSync.drain(c) { !c.state.reachDragActive }
         #expect(c.state.previewActive == false)
         #expect(c.state.reachDragActive == false)
     }
@@ -267,10 +253,8 @@ import Foundation
         c.beginReachPreview()
         c.updateReach(50); c.updateReach(51); c.updateReach(52)
         #expect(c.state.pending[.reachLeds] != nil)
-        await settle()                   // let the throttle task register its sleep
-        scheduler.advance(by: 0.033)     // flush the trailing throttle → device acks
-        await settle()
-        await drain(c) { c.state.pending[.reachLeds] == nil }
+        await TestSync.fire(scheduler, .writeThrottle)   // flush the trailing throttle → device acks
+        await TestSync.drain(c) { c.state.pending[.reachLeds] == nil }
         #expect(c.state.pending[.reachLeds] == nil)
     }
 
@@ -290,9 +274,9 @@ import Foundation
     @Test func missingCharacteristicIsIncompatible() async {
         let (c, _, _) = makeController(.missingChar)
         c.beginScan()
-        await drain(c) { !c.state.discovered.isEmpty }
+        await TestSync.drain(c) { !c.state.discovered.isEmpty }
         c.connect(FakeTransport.deviceID)
-        await drain(c) { c.state.connection == .idle }
+        await TestSync.drain(c) { c.state.connection == .idle }
         #expect(c.state.lastError == .incompatibleDevice)
     }
 
@@ -548,7 +532,7 @@ import Foundation
         c.commit(.through, StrokeKinematics.throughLong)
         #expect(c.state.settings.global.throughMode == 2)
         #expect(writeTrace(fake.receivedCommands[start...]).contains("through:2"))
-        await drain(c) { c.state.pending[.through] == nil }      // the stick acks it and keeps 2
+        await TestSync.drain(c) { c.state.pending[.through] == nil }      // the stick acks it and keeps 2
         #expect(c.state.settings.global.throughMode == 2)
         let putt = try #require(c.configurations.first { $0.id == c.activeConfigID })
         #expect(putt.global.throughMode == 2)
@@ -672,7 +656,7 @@ import Foundation
     @Test func aim2LedSnapsOffOccupiedLeds() async {
         let (c, _, _) = await connect()
         c.setMode(.full)
-        await drain(c) { c.state.settings.active.reachLeds == 60 }
+        await TestSync.drain(c) { c.state.settings.active.reachLeds == 60 }
         // impact (LED 72) and amber (72 + reach 60 = 132) are occupied; asking for them snaps away.
         c.commit(.aim2Led, 72)
         #expect(c.state.settings.active.aim2Led != 72)
@@ -776,20 +760,23 @@ import Foundation
         for cfg in c.configurations { c.deleteConfiguration(cfg.id) }
         #expect(c.configurations.isEmpty)
         fake.dropLink()
-        await drain(c) { if case .reconnecting = c.state.connection { return true }; return false }
-        await settle(); sch.advance(by: 1); await settle()
-        await drain(c) { c.state.connection == .connected }
+        await TestSync.drain(c) { if case .reconnecting = c.state.connection { return true }; return false }
+        await TestSync.fire(sch, .reconnectBackoff)       // attempt 1
+        await TestSync.drain(c) { c.state.connection == .connected }
         #expect(c.configurations.isEmpty, "intentionally-emptied library stays empty on reconnect")
     }
 
     @Test func activeConfigIsReappliedOnReconnect() async {
-        let (c, fake, sch, _) = await connectWithStore()  // active = Putt
+        let (c, fake, sch, store) = await connectWithStore()  // active = Putt
         c.commit(.backswingMs, 811)                       // edit the active config distinctively
+        // The edit arms the debounced library save; let it land so the stored copy holds the edit too.
+        await TestSync.fire(sch, .configSave)
+        await TestSync.until("the debounced save") { store.saved.contains { $0.profile.backswingMs == 811 } }
         fake.dropLink()
-        await drain(c) { if case .reconnecting = c.state.connection { return true }; return false }
+        await TestSync.drain(c) { if case .reconnecting = c.state.connection { return true }; return false }
         let before = fake.receivedCommands.count
-        await settle(); sch.advance(by: 1); await settle()
-        await drain(c) { c.state.connection == .connected }
+        await TestSync.fire(sch, .reconnectBackoff)       // attempt 1
+        await TestSync.drain(c) { c.state.connection == .connected }
         let trace = writeTrace(fake.receivedCommands[before...])
         #expect(trace.contains("backswingMs:811"), "the active config is written back to the device on reconnect")
     }
@@ -838,10 +825,10 @@ import Foundation
         #expect(!hasWrites(fake), "still nothing on the wire while disconnected")
 
         c.beginScan()
-        await drain(c) { !c.state.discovered.isEmpty }
+        await TestSync.drain(c) { !c.state.discovered.isEmpty }
         let before = fake.receivedCommands.count
         c.connect(FakeTransport.deviceID)
-        await drain(c) { c.state.connection == .connected }
+        await TestSync.drain(c) { c.state.connection == .connected }
         let trace = writeTrace(fake.receivedCommands[before...])
         #expect(trace.contains("backswingMs:813"), "the offline edit is applied to the device on connect")
     }

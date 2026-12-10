@@ -22,7 +22,7 @@ private final class RecordingCues: DrillCues {
 }
 
 @MainActor
-@Suite struct DrillRunnerTests {
+@Suite(.timeLimit(.minutes(1))) struct DrillRunnerTests {
 
     // MARK: Harness
 
@@ -42,10 +42,13 @@ private final class RecordingCues: DrillCues {
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
+        // One virtual clock for timers and dates alike, so a phase's end is exact and moves only
+        // with `advance(by:)`.
         let c = TempoController(transport: fake, scheduler: scheduler, defaults: defaults,
-                                store: FakeConfigurationStore(), testMode: true)
+                                store: FakeConfigurationStore(), testMode: true, now: { scheduler.date })
         let cues = RecordingCues()
-        let runner = DrillRunner(controller: c, scheduler: scheduler, defaults: defaults, cues: cues)
+        let runner = DrillRunner(controller: c, scheduler: scheduler, defaults: defaults, cues: cues,
+                                 now: { scheduler.date })
         // A small drill that still changes distance: 3 ft ×2, 5 ft ×1, two rounds, 5 s to move.
         runner.edit {
             $0 = Drill(name: "t", sets: [DrillSet(feet: 3, reps: 2), DrillSet(feet: 5, reps: 1)],
@@ -57,30 +60,29 @@ private final class RecordingCues: DrillCues {
     private func connectedRig() async -> Rig {
         let rig = makeRig()
         rig.controller.beginScan()
-        await drain(rig.controller) { !rig.controller.state.discovered.isEmpty }
+        await TestSync.drain(rig.controller) { !rig.controller.state.discovered.isEmpty }
         rig.controller.connect(FakeTransport.deviceID)
-        await drain(rig.controller) { rig.controller.state.connection == .connected }
+        await TestSync.drain(rig.controller) { rig.controller.state.connection == .connected }
         return rig
     }
 
-    private func settle(_ n: Int = 20) async { for _ in 0..<n { await Task.yield() } }
-
-    private func drain(_ c: TempoController, max: Int = 80, until cond: () -> Bool) async {
-        var i = 0
-        while !cond() && i < max { await c.processNextEvent(); i += 1 }
-    }
-
-    /// Fire whatever the runner is waiting for (its gap / move / offline stroke clock).
-    private func tick(_ rig: Rig, by seconds: Double = 120) async {
-        await settle()                          // let the runner's timer task reach its sleep first
-        rig.scheduler.advance(by: seconds)
-        await settle()
+    /// Fire whatever the runner is waiting for (its gap / move wait or offline stroke clock), and wait
+    /// until it has acted on it: every such timer moves the drill to another phase or putt.
+    /// Returns how far virtual time moved.
+    @discardableResult
+    private func tick(_ rig: Rig, sourceLocation: SourceLocation = #_sourceLocation) async -> Double {
+        let before = (rig.runner.run?.phase, rig.runner.run?.index)
+        let step = await TestSync.fire(rig.scheduler, .drillWait, .drillStroke, sourceLocation: sourceLocation)
+        await TestSync.until("the drill to move on", sourceLocation: sourceLocation) {
+            (rig.runner.run?.phase, rig.runner.run?.index) != before
+        }
+        return step
     }
 
     /// The stick finishes the stroke in play and says so on `control`.
     private func strokeDone(_ rig: Rig) async {
         rig.fake.completeStroke()
-        await drain(rig.controller) { rig.runner.run?.phase != .stroke }
+        await TestSync.drain(rig.controller) { rig.runner.run?.phase != .stroke }
     }
 
     private func controlWrites(_ fake: FakeTransport) -> [Int] {
@@ -138,7 +140,8 @@ private final class RecordingCues: DrillCues {
         #expect(rig.runner.run?.phase == .stroke)
         #expect(lastWrite(rig.fake, .control) == Int(Control.single.rawValue))
         // No clock moves a connected drill on: only the stick's report does.
-        await tick(rig)
+        rig.scheduler.advance(by: 120)
+        await TestSync.quiesce()
         #expect(rig.runner.run?.phase == .stroke && rig.runner.run?.index == 0)
         await strokeDone(rig)
         #expect(rig.runner.run?.phase == .gap && rig.runner.run?.index == 1 && rig.runner.run?.hit == 1)
@@ -154,9 +157,8 @@ private final class RecordingCues: DrillCues {
         #expect(run.phase == .move && run.putt.feet == 5)
         #expect(lastWrite(rig.fake, .reachLeds) == rig.controller.drillReach(feet: 5, downswingMs: Self.short.downswingMs))
         // The wait is the Rest gap plus the break, and then the putt plays with no tap.
-        let wait = run.phaseEndsAt!.timeIntervalSince(Date())
-        #expect(abs(wait - (rest + 5)) < 1)
-        await tick(rig, by: rest + 5 + 0.1)
+        #expect(run.phaseEndsAt == rig.scheduler.date.addingTimeInterval(rest + 5))
+        #expect(abs(await tick(rig) - (rest + 5)) < 1e-9)
         #expect(rig.runner.run?.phase == .stroke && rig.runner.run?.putt.feet == 5)
         #expect(rig.cues.said == ["3 feet", "5 feet"])
     }
@@ -186,7 +188,7 @@ private final class RecordingCues: DrillCues {
         #expect(rig.controller.state.control == .loop)
         rig.runner.resume()
         rig.fake.dropLink()
-        await drain(rig.controller) { rig.runner.run?.phase == .paused }
+        await TestSync.drain(rig.controller) { rig.runner.run?.phase == .paused }
         #expect(rig.runner.run?.pauseReason == .linkLost)
     }
 
@@ -217,7 +219,7 @@ private final class RecordingCues: DrillCues {
         let full = rig.controller.configurations.first { $0.mode == .full }!
         rig.controller.activate(full.id)
         // Let the stick's read-back of the full swing land first, so it cannot arrive mid-drill.
-        await drain(rig.controller, max: 400) { rig.controller.state.lastConfirmed[Param.perModeParams.last!] != nil }
+        await TestSync.drainReadBack(rig.controller)
         let puttBefore = rig.controller.state.settings.profiles[Int(Mode.putt.rawValue)]
         rig.runner.start()
         #expect(rig.runner.run?.mine == DrillStrokeTempo(backswingMs: puttBefore.backswingMs, downswingMs: puttBefore.downswingMs))
@@ -306,9 +308,13 @@ private final class RecordingCues: DrillCues {
         rig.runner.start()
         await tick(rig)
         #expect(rig.runner.run?.phase == .stroke)
-        await tick(rig, by: slow - 0.05)
+        // The stroke clock must be running before time moves, or the advance would miss it.
+        await TestSync.until("the offline stroke clock") { rig.scheduler.remaining([.drillStroke]) != nil }
+        #expect(abs((rig.scheduler.remaining([.drillStroke]) ?? -1) - slow) < 1e-9)
+        rig.scheduler.advance(by: slow - 0.05)
+        await TestSync.quiesce()
         #expect(rig.runner.run?.phase == .stroke)               // the golfer's quicker stroke would be over
-        await tick(rig, by: 0.1)
+        #expect(abs(await tick(rig) - 0.05) < 1e-9)
         #expect(rig.runner.run?.phase == .done)
     }
 
@@ -345,7 +351,7 @@ private final class RecordingCues: DrillCues {
         try rig.runner.saveCurrent(as: "Four rounds")
         rig.runner.setSpeak(false)
         let again = DrillRunner(controller: rig.controller, scheduler: rig.scheduler,
-                                defaults: rig.defaults, cues: RecordingCues())
+                                defaults: rig.defaults, cues: RecordingCues(), now: { rig.scheduler.date })
         #expect(again.library.current.rounds == 4)
         #expect(again.library.saved.map(\.name) == ["Four rounds"])
         #expect(!again.library.speak)

@@ -38,7 +38,7 @@ final class WriteScheduler {
         tasks[param]?.cancel()
         tasks[param] = Task { [weak self] in
             guard let self else { return }
-            try? await self.scheduler.sleep(self.interval)
+            try? await self.scheduler.sleep(self.interval, as: .writeThrottle)
             if Task.isCancelled { return }
             self.tasks[param] = nil
             self.flush(param, value, token)

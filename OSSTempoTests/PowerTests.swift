@@ -281,51 +281,32 @@ import Foundation
 }
 
 @MainActor
-@Suite struct PowerControllerTests {
+@Suite(.timeLimit(.minutes(1))) struct PowerControllerTests {
 
-    /// A clock the test moves by hand, for the countdown deadline.
-    private final class Clock {
-        var date = Date(timeIntervalSinceReferenceDate: 800_000_000)
-    }
-
+    /// The countdown deadline is read from the scheduler's virtual `date`, so the wall clock and the
+    /// auto-off timer's sleep move together, only when the test advances them.
     private struct Rig {
         let c: TempoController
         let fake: FakeTransport
         let scheduler: ManualScheduler
-        let clock: Clock
     }
 
     private func connect(_ scenario: FakeTransport.Scenario = .normal,
                          deviceControl: Control = .loop, deviceAutoOff: Int = 0) async -> Rig {
         let fake = FakeTransport(scenario: scenario, deviceControl: deviceControl, deviceAutoOff: deviceAutoOff)
         let scheduler = ManualScheduler()
-        let clock = Clock()
         let suite = "test-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         let c = TempoController(transport: fake, scheduler: scheduler, defaults: defaults,
-                                store: FakeConfigurationStore(), testMode: true, now: { clock.date })
+                                store: FakeConfigurationStore(), testMode: true, now: { scheduler.date })
         c.beginScan()
-        await drain(c) { !c.state.discovered.isEmpty }
+        await TestSync.drain(c) { !c.state.discovered.isEmpty }
         c.connect(FakeTransport.deviceID)
-        await drain(c) { c.state.connection == .connected }
-        return Rig(c: c, fake: fake, scheduler: scheduler, clock: clock)
+        await TestSync.drain(c) { c.state.connection == .connected }
+        return Rig(c: c, fake: fake, scheduler: scheduler)
     }
-
-    private func drain(_ c: TempoController, max: Int = 80, until cond: () -> Bool) async {
-        var i = 0
-        while !cond() && i < max { await c.processNextEvent(); i += 1 }
-    }
-
-    /// Pump until a `readActiveState` issued by `activate` / `resetToDefaults` has fully landed.
-    /// Both clear `lastConfirmed` first, and the last value the read-back delivers is the final
-    /// per-mode characteristic.
-    private func drainReadBack(_ c: TempoController) async {
-        await drain(c, max: 400) { c.state.lastConfirmed[Param.perModeParams.last!] != nil }
-    }
-
-    private func settle(_ n: Int = 12) async { for _ in 0..<n { await Task.yield() } }
 
     private func writeTrace(_ cmds: ArraySlice<BLECommand>) -> [String] {
         cmds.compactMap { cmd in
@@ -405,7 +386,7 @@ import Foundation
         #expect(!r.c.state.previewActive)
         r.c.updateReach(40)
         r.c.endReachPreview()
-        await settle()
+        await TestSync.quiesce()                    // give a stray restore write its chance to appear
         let trace = writeTrace(r.fake.receivedCommands[start...])
         #expect(!trace.contains { $0.hasPrefix("control:") })
         #expect(trace.contains("reachLeds:40"))     // the edit itself still reaches the stick
@@ -419,7 +400,7 @@ import Foundation
         r.c.beginReachPreview()                     // holds the stick in preview
         r.c.updateReach(40)
         r.fake.expireAutoOff()
-        await drain(r.c) { r.c.state.control == .off }
+        await TestSync.drain(r.c) { r.c.state.control == .off }
         let start = r.fake.receivedCommands.count
         r.c.endReachPreview()
         #expect(!writeTrace(r.fake.receivedCommands[start...]).contains { $0.hasPrefix("control:") })
@@ -438,7 +419,7 @@ import Foundation
         r.c.resetToDefaults()
         let trace = writeTrace(r.fake.receivedCommands[start...])
         #expect(!trace.contains { $0.hasPrefix("control:") || $0.hasPrefix("autoOff:") })
-        await drainReadBack(r.c)
+        await TestSync.drainReadBack(r.c)
         #expect(r.c.state.control == .off, "the read-back after loading a configuration woke the display")
     }
 
@@ -451,8 +432,8 @@ import Foundation
         #expect(writeTrace(r.fake.receivedCommands[start...]) == ["autoOff:15"])
         #expect(r.c.state.autoOffMinutes == 15)
         #expect(r.c.state.autoOffPick == 15)
-        #expect(r.c.autoOffDeadline == r.clock.date.addingTimeInterval(15 * 60))
-        await drain(r.c) { r.c.state.pending[.autoOff] == nil }
+        #expect(r.c.autoOffDeadline == r.scheduler.date.addingTimeInterval(15 * 60))
+        await TestSync.drain(r.c) { r.c.state.pending[.autoOff] == nil }
         #expect(r.c.state.lastConfirmed[.autoOff] == 15)
     }
 
@@ -472,7 +453,7 @@ import Foundation
         r.c.toggleAutoOff(minutes: 10)
         r.c.toggleAutoOff(minutes: 30)
         #expect(r.c.state.autoOffPick == 30)
-        #expect(r.c.autoOffDeadline == r.clock.date.addingTimeInterval(30 * 60))
+        #expect(r.c.autoOffDeadline == r.scheduler.date.addingTimeInterval(30 * 60))
     }
 
     @Test func customDurationIsClampedToTheFirmwareRange() async {
@@ -496,9 +477,9 @@ import Foundation
         let r = await connect()
         r.c.setControl(.idle)
         r.c.toggleAutoOff(minutes: 5)
-        await drain(r.c) { r.c.state.pending[.autoOff] == nil }
+        await TestSync.drain(r.c) { r.c.state.pending[.autoOff] == nil }
         r.fake.expireAutoOff()
-        await drain(r.c) { r.c.state.control == .off }
+        await TestSync.drain(r.c) { r.c.state.control == .off }
         #expect(r.c.state.control == .off)
         #expect(r.c.state.autoOffMinutes == 0)
         #expect(r.c.state.autoOffPick == nil)
@@ -512,11 +493,10 @@ import Foundation
     @Test func localCountdownReachingZeroShowsOff() async {
         let r = await connect()
         r.c.toggleAutoOff(minutes: 5)
-        await drain(r.c) { r.c.state.pending[.autoOff] == nil }
+        await TestSync.drain(r.c) { r.c.state.pending[.autoOff] == nil }
         let start = r.fake.receivedCommands.count
-        await settle()
-        r.scheduler.advance(by: 5 * 60)
-        await drain(r.c) { r.c.state.control == .off }
+        #expect(await TestSync.fire(r.scheduler, .autoOff) == 5 * 60)
+        await TestSync.drain(r.c) { r.c.state.control == .off }
         #expect(r.c.state.control == .off)
         #expect(r.c.state.autoOffMinutes == 0)
         #expect(r.c.autoOffDeadline == nil)
@@ -549,7 +529,7 @@ import Foundation
         let r = await connect(deviceAutoOff: 12)
         #expect(r.c.state.autoOffMinutes == 12)
         #expect(r.c.state.autoOffPick == nil)
-        #expect(r.c.autoOffDeadline == r.clock.date.addingTimeInterval(12 * 60))
+        #expect(r.c.autoOffDeadline == r.scheduler.date.addingTimeInterval(12 * 60))
         #expect(!writeTrace(r.fake.receivedCommands[...]).contains { $0.hasPrefix("autoOff:") })
     }
 
@@ -559,10 +539,13 @@ import Foundation
         let r = await connect()
         r.c.toggleAutoOff(minutes: 15)
         let deadline = r.c.autoOffDeadline
-        await drain(r.c) { r.c.state.pending[.autoOff] == nil }
-        r.clock.date.addTimeInterval(20)            // 14:40 left; the stick would report 15
+        await TestSync.drain(r.c) { r.c.state.pending[.autoOff] == nil }
+        // 14:40 left; the stick would report 15. Nothing else is on the clock within 20 s, so this
+        // moves the date the deadline is measured against without firing a timer.
+        #expect(!r.scheduler.hasSleeper(dueWithin: 20))
+        r.scheduler.advance(by: 20)
         r.c.activate(r.c.addConfiguration(mode: .putt))
-        await drainReadBack(r.c)
+        await TestSync.drainReadBack(r.c)
         #expect(r.c.autoOffDeadline == deadline)
         #expect(r.c.state.autoOffPick == 15)
     }
@@ -571,7 +554,7 @@ import Foundation
         let r = await connect()
         r.c.toggleAutoOff(minutes: 10)
         r.fake.dropLink()
-        await drain(r.c) { r.c.state.connection != .connected }
+        await TestSync.drain(r.c) { r.c.state.connection != .connected }
         #expect(r.c.state.autoOffMinutes == 0)
         #expect(r.c.autoOffDeadline == nil)
     }
@@ -598,7 +581,7 @@ import Foundation
     @Test func powerAndTimerDoNothingWhileDisconnected() async {
         let r = await connect()
         r.c.disconnect()
-        await drain(r.c) { r.c.state.connection != .connected }
+        await TestSync.drain(r.c) { r.c.state.connection != .connected }
         let start = r.fake.receivedCommands.count
         r.c.setPower(false)
         r.c.toggleAutoOff(minutes: 10)

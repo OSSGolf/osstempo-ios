@@ -25,7 +25,7 @@ and skips the index store to build faster.
 | Dependency | In tests |
 |---|---|
 | Bluetooth | `FakeTransport` (scenarios mirror the UI-test ones) |
-| Time | `ManualScheduler`: virtual time that moves only on `advance(by:)` |
+| Time | `ManualScheduler`: virtual time that moves only when the test moves it; every timer is named (`TimerID`) |
 | Wall-clock dates | `ManualScheduler.date`, injected as the runner's `now` |
 | Randomness | a seeded generator passed to `Drill.queue(using:)` |
 | Storage | a fresh `UserDefaults(suiteName: UUID)` and `FakeConfigurationStore` per test |
@@ -49,11 +49,15 @@ which no in-process test can see. A UI test costs 20 to 25 s, so:
    reads dates through an injected `now`; the test moves time with `ManualScheduler`.
 2. **No synchronising by counting.** Never "yield N times and hope the task got there". Wait for the
    condition itself:
-   - `await scheduler.waitForSleepers()` before `advance(by:)`, so the timer you mean to fire is
-     already waiting on the clock;
+   - `await TestSync.fire(scheduler, .reconnectBackoff)` fires a timer BY NAME: it waits until that
+     timer is armed, then moves virtual time exactly to its deadline. It can neither land before the
+     sleep registers nor fire some other timer that happens to be due in the same window. Every
+     production `scheduler.sleep` names its timer; add a `TimerID` case for a new one;
    - `await TestRig.drain(controller) { condition }`, which processes events until the condition
      holds and **records a failure** if it never does, instead of falling through to a confusing
-     later assertion.
+     later assertion;
+   - `TestSync.until("what") { condition }` for anything else, and `TestSync.quiesce()` only to
+     assert that something does NOT happen (it can only ever cause a false pass, never a flake).
 3. **Every test builds its own world.** A fresh rig, `UserDefaults` suite and store per test; no
    statics, no shared singletons, no reliance on test order.
 4. **Hangs fail, they do not stall.** Async suites carry `.timeLimit(.minutes(1))`; XCTest runs with

@@ -300,7 +300,7 @@ final class TempoController {
         autoOffDeadline = now().addingTimeInterval(seconds)
         autoOffTask = Task { [weak self] in
             guard let self else { return }
-            do { try await self.scheduler.sleep(seconds) } catch { return }
+            do { try await self.scheduler.sleep(seconds, as: .autoOff) } catch { return }
             if Task.isCancelled { return }
             self.feed(.timer(.autoOffExpired))
         }
@@ -323,7 +323,7 @@ final class TempoController {
         joinDeadlineTask?.cancel()
         joinDeadlineTask = Task { [weak self] in
             guard let self else { return }
-            do { try await self.scheduler.sleep(Self.joinDeadline) } catch { return }
+            do { try await self.scheduler.sleep(Self.joinDeadline, as: .joinDeadline) } catch { return }
             if Task.isCancelled { return }
             self.feed(.timer(.joinDeadline(candidate: candidate)))
         }
@@ -333,7 +333,7 @@ final class TempoController {
         disbandTimeoutTask?.cancel()
         disbandTimeoutTask = Task { [weak self] in
             guard let self else { return }
-            do { try await self.scheduler.sleep(Self.disbandTimeout) } catch { return }
+            do { try await self.scheduler.sleep(Self.disbandTimeout, as: .disbandTimeout) } catch { return }
             if Task.isCancelled { return }
             self.feed(.timer(.disbandTimeout))
         }
@@ -343,7 +343,7 @@ final class TempoController {
         connectTimeoutTask?.cancel()
         connectTimeoutTask = Task { [weak self] in
             guard let self else { return }
-            do { try await self.scheduler.sleep(Self.connectTimeout) } catch { return }
+            do { try await self.scheduler.sleep(Self.connectTimeout, as: .connectTimeout) } catch { return }
             if Task.isCancelled { return }
             self.feed(.timer(.connectTimedOut))
         }
@@ -354,7 +354,7 @@ final class TempoController {
         let backoff = Self.reconnectBackoff[min(attempt - 1, Self.reconnectBackoff.count - 1)]
         reconnectTask = Task { [weak self] in
             guard let self else { return }
-            do { try await self.scheduler.sleep(backoff) } catch { return }
+            do { try await self.scheduler.sleep(backoff, as: .reconnectBackoff) } catch { return }
             if Task.isCancelled { return }
             self.feed(.timer(.reconnectTick(attempt: attempt)))
         }
@@ -973,7 +973,7 @@ final class TempoController {
         configSaveTask?.cancel()
         configSaveTask = Task { [weak self] in
             guard let self else { return }
-            do { try await self.scheduler.sleep(1.0) } catch { return }
+            do { try await self.scheduler.sleep(1.0, as: .configSave) } catch { return }
             if Task.isCancelled { return }
             self.store.save(self.configurations)
         }

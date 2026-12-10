@@ -366,7 +366,7 @@ import Foundation
 }
 
 @MainActor
-@Suite struct RollingStartControllerTests {
+@Suite(.timeLimit(.minutes(1))) struct RollingStartControllerTests {
 
     private func connect(_ scenario: FakeTransport.Scenario = .normal) async -> (TempoController, FakeTransport) {
         let fake = FakeTransport(scenario: scenario)
@@ -377,15 +377,10 @@ import Foundation
         let c = TempoController(transport: fake, scheduler: ManualScheduler(), defaults: defaults,
                                 store: FakeConfigurationStore(), testMode: true)
         c.beginScan()
-        await drain(c) { !c.state.discovered.isEmpty }
+        await TestSync.drain(c) { !c.state.discovered.isEmpty }
         c.connect(FakeTransport.deviceID)
-        await drain(c) { c.state.connection == .connected }
+        await TestSync.drain(c) { c.state.connection == .connected }
         return (c, fake)
-    }
-
-    private func drain(_ c: TempoController, max: Int = 80, until cond: () -> Bool) async {
-        var i = 0
-        while !cond() && i < max { await c.processNextEvent(); i += 1 }
     }
 
     private func writeTrace(_ cmds: ArraySlice<BLECommand>) -> [String] {
@@ -408,7 +403,7 @@ import Foundation
         c.commit(.rollingStart, 1)
         #expect(c.state.settings.global.startMode == 1)             // optimistic, so the preview is instant
         #expect(writeTrace(fake.receivedCommands[start...]) == ["rollingStart:1"])
-        await drain(c) { c.state.pending[.rollingStart] == nil }
+        await TestSync.drain(c) { c.state.pending[.rollingStart] == nil }
         #expect(c.state.lastConfirmed[.rollingStart] == 1)
         c.commit(.rollingStart, 0)
         #expect(writeTrace(fake.receivedCommands[start...]) == ["rollingStart:1", "rollingStart:0"])

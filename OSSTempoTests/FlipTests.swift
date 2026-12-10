@@ -133,7 +133,7 @@ import Foundation
 }
 
 @MainActor
-@Suite struct FlipControllerTests {
+@Suite(.timeLimit(.minutes(1))) struct FlipControllerTests {
 
     private func connect(_ scenario: FakeTransport.Scenario = .normal, deviceFlip: Int = 0)
         async -> (TempoController, FakeTransport, UserDefaults, String) {
@@ -145,15 +145,10 @@ import Foundation
         let c = TempoController(transport: fake, scheduler: ManualScheduler(), defaults: defaults,
                                 store: FakeConfigurationStore(), testMode: true)
         c.beginScan()
-        await drain(c) { !c.state.discovered.isEmpty }
+        await TestSync.drain(c) { !c.state.discovered.isEmpty }
         c.connect(FakeTransport.deviceID)
-        await drain(c) { c.state.connection == .connected }
+        await TestSync.drain(c) { c.state.connection == .connected }
         return (c, fake, defaults, suite)
-    }
-
-    private func drain(_ c: TempoController, max: Int = 80, until cond: () -> Bool) async {
-        var i = 0
-        while !cond() && i < max { await c.processNextEvent(); i += 1 }
     }
 
     private func writeTrace(_ cmds: ArraySlice<BLECommand>) -> [String] {
@@ -168,7 +163,7 @@ import Foundation
         c.setFlip(true)
         #expect(!fake.receivedCommands.contains(.reverseFollowers))   // one stick: nothing to relay
         c.addStick(PeripheralID(raw: UUID()))
-        await drain(c) { if case .synced = c.state.set.phase { return true }; return false }
+        await TestSync.drain(c) { if case .synced = c.state.set.phase { return true }; return false }
         #expect(c.state.set.followerCount == 1)
         c.setFlip(false)
         // The leader's own strip is written, and the followers are told to turn round by radio.
@@ -182,7 +177,7 @@ import Foundation
         c.setFlip(true)
         #expect(c.state.flip == 1)                                  // optimistic, so the UI is instant
         #expect(writeTrace(fake.receivedCommands[start...]) == ["flip:1"])
-        await drain(c) { c.state.pending[.flip] == nil }
+        await TestSync.drain(c) { c.state.pending[.flip] == nil }
         #expect(c.state.lastConfirmed[.flip] == 1)
     }
 
@@ -191,7 +186,7 @@ import Foundation
     @Test func activatingAConfigurationNeitherWritesNorClobbersOrientation() async {
         let (c, fake, _, _) = await connect()
         c.setFlip(true)
-        await drain(c) { c.state.pending[.flip] == nil }
+        await TestSync.drain(c) { c.state.pending[.flip] == nil }
         let id = c.addConfiguration(mode: .full)
         let start = fake.receivedCommands.count
         c.activate(id)
@@ -202,7 +197,7 @@ import Foundation
     @Test func resetToDefaultsPreservesOrientation() async {
         let (c, fake, _, _) = await connect()
         c.setFlip(true)
-        await drain(c) { c.state.pending[.flip] == nil }
+        await TestSync.drain(c) { c.state.pending[.flip] == nil }
         let start = fake.receivedCommands.count
         c.resetToDefaults()
         // Resetting stroke tunables to firmware defaults must not rotate a stick that is
@@ -239,7 +234,7 @@ import Foundation
     @Test func setFlipDoesNothingWhileDisconnected() async {
         let (c, fake, defaults, _) = await connect()
         c.disconnect()
-        await drain(c) { c.state.connection != .connected }
+        await TestSync.drain(c) { c.state.connection != .connected }
         let start = fake.receivedCommands.count
         c.setFlip(true)
         #expect(c.state.flip == 0, "no optimistic change without a link to honour it")
