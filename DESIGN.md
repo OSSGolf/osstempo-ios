@@ -95,8 +95,8 @@ The default **SwiftData** template (`Item.swift`, sample `ContentView`) is **del
 
 | Tail | Param key | Type | Firmware clamp | Scope | Default putt / full |
 |---|---|---|---|---|---|
-| 0002 | `backswingMs` | uint16 LE | 100–5000 | per-mode | 700 / 900 |
-| 0003 | `downswingMs` (top→impact) | uint16 LE | 100–5000 | per-mode | 350 / 300 |
+| 0002 | `backswingMs` | uint16 LE | 100–5000 | per-mode | 700 / 800 |
+| 0003 | `downswingMs` (top→impact) | uint16 LE | 100–5000 | per-mode | 350 / 267 |
 | 0004 | `reachLeds` (amber) | uint8 | 1–71 | per-mode | 58 / 60 |
 | 0005 | `brightness` | uint8 | 0–255 (u8, no clamp) | global | 40 |
 | 0006 | `control` | uint8 | 0–4 (4 = off, §14.2) | runtime | (boots to 1) |
@@ -104,7 +104,7 @@ The default **SwiftData** template (`Item.swift`, sample `ContentView`) is **del
 | 0008 | `holdMs` (finish hold) | uint16 LE | 0–10000 | global | 600 |
 | 0009 | `restMs` | uint16 LE | 0–20000 | global | 3000 |
 | 000a | `mode` | uint8 | 0–1 | persisted | 0 |
-| 000b | `topHoldMs` | uint16 LE | 0–2000 | per-mode | 0 / 150 |
+| 000b | `topHoldMs` | uint16 LE | 0–2000 | per-mode | 0 / 0 |
 | 000c | `release` | uint8 | 0–100 | per-mode | 0 / 55 |
 | 000d | `followMs` (impact→finish) | uint16 LE | 0–10000 | per-mode | 350 / 300 |
 
@@ -218,7 +218,7 @@ enum Param: CaseIterable, Sendable {
 struct Profile: Equatable, Sendable {
   var backswingMs, downswingMs, reachLeds, topHoldMs, release, followMs: Int
   static let puttDefault = Profile(700,350,58,0,0,350)
-  static let fullDefault = Profile(900,300,60,150,55,300)
+  static let fullDefault = Profile(800,267,60,0,55,300)   // Tour Tempo 24/8, no top pause (was 900/300/150)
   static func `default`(for m: Mode) -> Profile { m == .putt ? .puttDefault : .fullDefault }
   func clamped() -> Profile
 }
@@ -605,6 +605,23 @@ intent.
   with `-parallel-testing-enabled NO` (parallel clones hit launch races on this machine).
 
 ### 14.2 Features added after first ship (review-converged)
+- **Full-swing pro tempos and a new full default** (2026-12-10, shared spec with the web page and
+  firmware). `ProTempo` now holds both modes' entries: each has a `mode`, a `section` and `topHoldMs`
+  (always 0). Full swing gets nine, in two `Menu` sections: "Measured" (tour average driver 847/265,
+  elite driver 769/253, 5-iron 741/256, wedge 724/266 (also the chip/pitch option), elite women driver
+  890/280, Corey Conners 937/262) and "Tour Tempo (coaching frame counts)" (21/7 700/233, 24/8 800/267,
+  27/9 900/300). The putt list stays one untitled section, so the putt menu is unchanged. The Tempo card
+  shows the current mode's list only, with that mode's source caption; the label wraps to two lines so the
+  long Tour Tempo names never hide their numbers. Matching is per mode via `matches(_ profile:)`: in
+  full swing it also requires `topHoldMs == 0`, and Custom reads "Custom · b / d ms · N ms pause" when
+  there is a pause (putt ignores the top pause, which it never plays). `applyProTempo` ignores an entry
+  for the other mode; in full swing it is three ordinary commits (backswing, downswing, top pause 0),
+  all written even when unchanged, with the selection haptic, so the stick, staging and the active
+  configuration follow; release, reach and follow-through are untouched. Full-swing backswing and
+  downswing stay independent (`coupledPuttDownswing` is putt-only). The ratio readout under the downswing
+  now shows in both modes (`A11yID.ratioReadout(mode)`: `putt-ratio-readout` / `full-ratio-readout`), and
+  the top-hold caption calls it a practice aid. `Profile.fullDefault` is now 800 / 267 ms with no top
+  pause (was 900 / 300 / 150), matching the firmware table; it reads as Tour Tempo 24/8 in the picker.
 - **Pro tempo presets and a ratio-coupled putt downswing** (2026-12-10, shared spec with the web
   page). `Domain/ProTempo.swift`: five measured pro putting tempos (tour average 670/317, Woods
   660/300, Roberts 977/444, Norman short 620/300 and long 630/290 ms), label text shared with the web

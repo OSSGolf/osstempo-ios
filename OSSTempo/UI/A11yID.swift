@@ -51,7 +51,7 @@ enum A11yID {
     static let throughPicker = "through-swing-picker"
     static let rollingStartToggle = "rolling-start-toggle"
     static let proTempoPicker = "pro-tempo-picker"
-    static let puttRatioReadout = "putt-ratio-readout"
+    static func ratioReadout(_ mode: Mode) -> String { mode == .putt ? "putt-ratio-readout" : "full-ratio-readout" }
     static func puttLength(_ feet: Double) -> String { "putt-length-\(PuttDistance.label(feet: feet).replacingOccurrences(of: " ", with: ""))" }
     static let puttLengthAdd = "putt-length-add"
     static let puttLengthReadout = "putt-length-readout"

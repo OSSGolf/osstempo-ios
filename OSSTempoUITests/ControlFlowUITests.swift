@@ -104,6 +104,31 @@ final class ControlFlowUITests: XCTestCase {
                       "the picker reads the pro whose numbers the putt now holds")
     }
 
+    /// Full swing has its own list, in sections. A new full-swing configuration starts on Tour
+    /// Tempo 24/8 (the default), and picking Corey Conners writes his numbers with no top pause.
+    func testPickingAFullSwingProTempoAppliesItExactly() {
+        let app = connectedApp()
+        app.buttons["add-config"].tap()
+        app.buttons["new-full-config"].tap()                     // activates it and opens the editor
+        let picker = app.buttons["pro-tempo-picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "full swing shows the pro tempo picker too")
+        for _ in 0..<6 where !picker.isHittable { app.swipeUp() }
+        XCTAssertTrue((picker.value as? String ?? "").contains("Tiger Woods, Ernie Els, Fred Couples"),
+                      "the full-swing default is Tour Tempo 24/8")
+        XCTAssertTrue(app.otherElements["full-ratio-readout"].exists || app.staticTexts["full-ratio-readout"].exists,
+                      "the ratio readout sits under the full-swing downswing")
+        picker.tap()
+        let conners = app.buttons["Corey Conners · 937 / 262 ms"]
+        XCTAssertTrue(conners.waitForExistence(timeout: 3), "the measured section lists Conners")
+        XCTAssertFalse(app.buttons["Tiger Woods · 660 / 300 ms"].exists, "no putt entries in full swing")
+        conners.tap()
+        XCTAssertEqual(app.textFields["slider-readout-backswingMs"].value as? String, "937 ms")
+        XCTAssertEqual(app.textFields["slider-readout-downswingMs"].value as? String, "262 ms")
+        XCTAssertEqual(app.textFields["slider-readout-topHoldMs"].value as? String, "0 ms")
+        XCTAssertTrue((picker.value as? String ?? "").contains("Corey Conners"),
+                      "the picker reads the entry whose numbers the swing now holds")
+    }
+
     func testTransportSetPointShowsPreview() {
         let app = connectedApp()
         openActiveEditor(app)

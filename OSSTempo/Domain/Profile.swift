@@ -59,7 +59,7 @@ nonisolated struct Profile: Equatable, Sendable, Codable {
     }
 
     static let puttDefault = Profile(650, 325, 23, 0, 0, 350, 0, 70, 1)   // 2:1 at the tour-average backswing, set up for a 5 ft putt; followMs is only "on"
-    static let fullDefault = Profile(900, 300, 60, 150, 55, 300, 0, 70, 1)
+    static let fullDefault = Profile(800, 267, 60, 0, 55, 300, 0, 70, 1)    // Tour Tempo 24/8 (3:1), mid tour range; no top pause, as pros
 
     static func `default`(for mode: Mode) -> Profile {
         mode == .putt ? .puttDefault : .fullDefault

@@ -597,7 +597,7 @@ final class TempoController {
         isDeviceConnected && !state.unsupportedParams.contains(param)
     }
 
-    // MARK: Putt tempo (ratio-coupled, pro presets)
+    // MARK: Tempo (putt ratio coupling, pro presets)
 
     /// The downswing a putt backswing edit to `value` carries with it, or nil when `param` is not
     /// the putt backswing. The downswing keeps the ratio the stroke had BEFORE the edit, snapped to
@@ -618,14 +618,23 @@ final class TempoController {
         return downswing
     }
 
-    /// Put a pro's putting tempo on the stick: their backswing and downswing, exactly. It is the
-    /// same commit as a backswing edit (writes, the saved configuration, release to 0, a suggested
-    /// putt length following the tempo), except the downswing is the pro's rather than coupled.
+    /// Put a pro tempo for the current mode on the stick, exactly. An entry for the other mode is ignored.
+    /// - Putt: the same commit as a backswing edit (writes, the saved configuration, release to 0, a
+    ///   suggested putt length following the tempo), except the downswing is the pro's rather than coupled.
+    /// - Full swing: backswing, downswing and top pause (0) as three ordinary commits, all written even
+    ///   when unchanged. Nothing else (release, reach, follow-through) moves.
     func applyProTempo(_ tempo: ProTempo) {
-        guard state.settings.mode == .putt else { return }
-        puttCoupling = nil
+        guard tempo.mode == state.settings.mode else { return }
         emitHaptic(.selection)
-        commit(.backswingMs, tempo.backswingMs, puttDownswing: tempo.downswingMs)
+        switch tempo.mode {
+        case .putt:
+            puttCoupling = nil
+            commit(.backswingMs, tempo.backswingMs, puttDownswing: tempo.downswingMs)
+        case .full:
+            commit(.backswingMs, tempo.backswingMs, puttDownswing: nil)
+            commit(.downswingMs, tempo.downswingMs, puttDownswing: nil)
+            commit(.topHoldMs, tempo.topHoldMs, puttDownswing: nil)
+        }
     }
 
     // MARK: Putt-length presets

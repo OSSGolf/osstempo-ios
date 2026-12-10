@@ -122,9 +122,9 @@ import Foundation
         // Putt: the whole backswing (650 ms) over the reach (23 LEDs).
         #expect(StrokeKinematics.rollLegMs(rolling()) == 650)
         #expect(StrokeKinematics.rollLegLeds(rolling()) == 23)
-        // Full (900 ms back, reach 60): the run out to the red end, 900 × 71.5 / (71.5 + 11.5)
-        // = 775.3, truncated, over 71.5 LEDs.
-        #expect(StrokeKinematics.rollLegMs(rolling(.full)) == 775)
+        // Full (800 ms back, reach 60): the run out to the red end, 800 × 71.5 / (71.5 + 11.5)
+        // = 689.2, truncated, over 71.5 LEDs.
+        #expect(StrokeKinematics.rollLegMs(rolling(.full)) == 689)
         #expect(StrokeKinematics.rollLegLeds(rolling(.full)) == 71.5)
     }
 
@@ -133,9 +133,9 @@ import Foundation
     @Test func leadInLastsTheWholeFirstBackswingLeg() {
         #expect(StrokeKinematics.leadInMs(rolling()) == 650)
         #expect(StrokeKinematics.leadInMs(rolling()) == rolling().active.backswingMs)
-        #expect(StrokeKinematics.leadInMs(rolling(.full)) == 775)
+        #expect(StrokeKinematics.leadInMs(rolling(.full)) == 689)
         #expect(abs(StrokeKinematics.leadInDuration(rolling()) - 0.65) < 1e-12)
-        #expect(abs(StrokeKinematics.leadInDuration(rolling(.full)) - 0.775) < 1e-12)
+        #expect(abs(StrokeKinematics.leadInDuration(rolling(.full)) - 0.689) < 1e-12)
         // It tracks the backswing, whatever that is set to.
         var s = rolling(); s.apply(800, for: .backswingMs)
         #expect(StrokeKinematics.leadInMs(s) == 800)
@@ -169,7 +169,7 @@ import Foundation
                     - (-23.0 * (200.0 / 650.0))) < 1e-9)
         let full = rolling(.full)
         #expect(abs(StrokeKinematics.position(at: 0.8, full) * StrokeKinematics.half
-                    - (-71.5 * (200.0 / 775.0))) < 1e-9)
+                    - (-71.5 * (200.0 / 689.0))) < 1e-9)
     }
 
     /// The whole approach is at one speed, D/leg, toward the backswing side.

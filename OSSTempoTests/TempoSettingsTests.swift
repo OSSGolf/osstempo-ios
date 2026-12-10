@@ -14,9 +14,10 @@ import Testing
         #expect(s.strokeMs == 975)
 
         var full = s
-        full.mode = .full        // 900/300
-        #expect(full.tempoRatio == 3.0)
-        #expect(full.strokeMs == 1200)
+        full.mode = .full        // 800/267: Tour Tempo 24/8
+        #expect(full.tempoRatio == 800.0 / 267.0)
+        #expect(VisualizerModel.ratioText(full) == "3.0 : 1")
+        #expect(full.strokeMs == 1067)
     }
 
     @Test func activeFollowsMode() {

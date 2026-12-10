@@ -138,8 +138,8 @@ private final class TestBundleAnchor {}
             #expect(StrokeKinematics.followDurationMs(putt) == 325)
             #expect(StrokeKinematics.followDurationMs(putt) == putt.active.downswingMs)
             var full = TempoSettings(); full.mode = .full; full.apply(release, for: .release)
-            // 300 ms down, reach 60: 300 − ⌊300 × 11.5 / 83⌋ = 300 − 41 = 259
-            #expect(StrokeKinematics.followDurationMs(full) == 259)
+            // 267 ms down, reach 60: 267 − ⌊267 × 11.5 / 83⌋ = 267 − 36 = 231
+            #expect(StrokeKinematics.followDurationMs(full) == 231)
             #expect(StrokeKinematics.followDurationMs(full) == lastDownLegMs(full))
         }
         var s = TempoSettings()
@@ -157,9 +157,9 @@ private final class TestBundleAnchor {}
         #expect(StrokeKinematics.followDurationMs(putt) == 81)    // ⌊325 / 4⌋
         var full = constantThrough(.full)
         full.apply(0, for: .release)
-        #expect(StrokeKinematics.followDurationMs(full) == 164)   // ⌊259 / (π/2)⌋
+        #expect(StrokeKinematics.followDurationMs(full) == 147)   // ⌊231 / (π/2)⌋
         full.apply(100, for: .release)
-        #expect(StrokeKinematics.followDurationMs(full) == 64)    // ⌊259 / 4⌋
+        #expect(StrokeKinematics.followDurationMs(full) == 57)    // ⌊231 / 4⌋
     }
 
     /// The putt's through-swing is its downswing reflected through impact, in place and in time:

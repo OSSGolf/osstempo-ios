@@ -19,7 +19,7 @@ extension Param {
         case .followMs:    return "Carry on past the ball to the finish, leaving at the speed the stroke had at impact."
         case .reachLeds:   return "Backswing length, how far the aim dot sits from the ball."
         case .release:     return "Shapes how the downswing gathers speed, from a smooth pendulum to a late lag that snaps through impact. Tempo stays the same."
-        case .topHoldMs:   return "Pause at the top before the downswing starts."
+        case .topHoldMs:   return "Pros don't pause at the top; add one to rehearse the transition."
         case .getReadyMs:  return "Countdown before each rep. The ball pulses once a second."
         case .holdMs:      return "How long the finish stays lit before the rest."
         case .restMs:      return "Dark pause between reps."

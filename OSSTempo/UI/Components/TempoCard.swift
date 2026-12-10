@@ -2,9 +2,10 @@
 //  TempoCard.swift
 //  OSSTempo
 //
-//  Backswing + downswing + follow-through, with the derived tempo ratio and beat. In putt mode a
-//  "Pro tempo" picker sits on top (measured pro putting tempos, applied exactly), and the downswing
-//  follows backswing edits at the stroke's current ratio, shown beside it.
+//  Backswing + downswing + follow-through, with the derived tempo ratio and beat. A "Pro tempo"
+//  picker sits on top, listing the current mode's pro tempos (applied exactly; full swing's in two
+//  sections). A ratio readout sits under the downswing. In putt mode the downswing follows backswing
+//  edits at that ratio; in full swing the two are independent.
 //  Follow-through is an on/off, not a time: the comet leaves the ball at the speed it had at
 //  impact and then mirrors the downswing (pendulum, the default), mirrors it stretched 1.5× (long
 //  finish) or holds that speed (constant), so its duration follows from the downswing
@@ -68,43 +69,37 @@ struct TempoCard: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Tempo ratio \(VisualizerModel.ratioText(settings)), beat \(beatText)")
 
-            if settings.mode == .putt {
-                proTempoRow                      // putting data, so putt only
-                rowDivider
-            }
+            proTempoRow                          // the current mode's list only
+            rowDivider
             row(.backswingMs, "Backswing", settings.active.backswingMs, settings.mode == .putt ? 200...2000 : 100...2000)
             rowDivider
-            if settings.mode == .putt {
-                row(.downswingMs, "Downswing", settings.active.downswingMs, 100...2000)
-                puttRatioReadout
-            } else {
-                row(.downswingMs, "Downswing", settings.active.downswingMs, 100...1500)
-            }
+            row(.downswingMs, "Downswing", settings.active.downswingMs, settings.mode == .putt ? 100...2000 : 100...1500)
+            ratioReadout
             rowDivider
             followThroughRow
             if settings.active.followMs > 0 { throughStyleRow }
         }
     }
 
-    // MARK: Pro tempo (putt)
+    // MARK: Pro tempo
 
-    /// The picker's selection is derived from the putt's numbers, never stored: an exact match shows
-    /// that pro, anything else shows Custom with the live numbers.
-    private var proTempoLabel: String {
-        ProTempo.pickerLabel(backswing: settings.active.backswingMs, downswing: settings.active.downswingMs)
-    }
+    /// The picker's selection is derived from the active profile, never stored: an exact match
+    /// (in full swing, with no top pause) shows that pro, anything else shows Custom with the live numbers.
+    private var proTempoLabel: String { ProTempo.pickerLabel(settings) }
 
-    /// A quick-set of measured pro putting tempos. Choosing one applies it straight away.
+    /// A quick-set of pro tempos for the current mode. Choosing one applies it straight away.
     private var proTempoRow: some View {
-        let selected = ProTempo.matching(backswing: settings.active.backswingMs, downswing: settings.active.downswingMs)
+        let selected = ProTempo.matching(settings)
         return VStack(alignment: .leading, spacing: 8) {
             Text("Pro tempo")
                 .font(Fonts.label(.subheadline, weight: .medium))
                 .foregroundStyle(Theme.textPrimary)
             Menu {
-                ForEach(ProTempo.allCases) { tempo in
-                    Button { onSelectProTempo(tempo) } label: {
-                        if tempo == selected { Label(tempo.label, systemImage: "checkmark") } else { Text(tempo.label) }
+                ForEach(ProTempo.sections(for: settings.mode), id: \.self) { section in
+                    if let title = section.title {
+                        Section(title) { proTempoButtons(section.entries, selected: selected) }
+                    } else {
+                        proTempoButtons(section.entries, selected: selected)
                     }
                 }
             } label: {
@@ -113,7 +108,8 @@ struct TempoCard: View {
                         .font(Fonts.readoutRegular(14))
                         .monospacedDigit()
                         .foregroundStyle(selected == nil ? Theme.textSecondary : Theme.green)
-                        .lineLimit(1)
+                        .lineLimit(2)                    // the Tour Tempo names wrap rather than hide their numbers
+                        .multilineTextAlignment(.leading)
                         .minimumScaleFactor(0.8)
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.up.chevron.down")
@@ -128,30 +124,40 @@ struct TempoCard: View {
             .accessibilityIdentifier(A11yID.proTempoPicker)
             .accessibilityLabel("Pro tempo")
             .accessibilityValue(proTempoLabel)
-            Text(ProTempo.sourceCaption)
+            Text(ProTempo.sourceCaption(for: settings.mode))
                 .font(.caption2).foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    /// The ratio a backswing edit keeps the downswing at (`PuttTempo`), read-only. Editing the
-    /// downswing itself is what changes it.
-    private var puttRatioReadout: some View {
+    private func proTempoButtons(_ entries: [ProTempo], selected: ProTempo?) -> some View {
+        ForEach(entries) { tempo in
+            Button { onSelectProTempo(tempo) } label: {
+                if tempo == selected { Label(tempo.label, systemImage: "checkmark") } else { Text(tempo.label) }
+            }
+        }
+    }
+
+    /// Backswing ÷ downswing to one decimal, read-only (the top pause is not counted). In putt mode it
+    /// is also the ratio a backswing edit keeps the downswing at (`PuttTempo`); editing the downswing
+    /// itself is what changes it. In full swing the two are independent.
+    private var ratioReadout: some View {
         let ratio = PuttTempo.ratio(backswing: settings.active.backswingMs, downswing: settings.active.downswingMs)
         let text = String(format: "%.1f : 1", ratio)
+        let caption = settings.mode == .putt ? "Backswing edits keep this ratio." : "The top pause is not counted."
         return HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(text)
                 .font(Fonts.readoutRegular(13))
                 .monospacedDigit()
                 .foregroundStyle(Theme.green)
-            Text("Backswing edits keep this ratio.")
+            Text(caption)
                 .font(.caption2)
                 .foregroundStyle(Theme.textSecondary)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Ratio \(text). Backswing edits keep this ratio.")
-        .accessibilityIdentifier(A11yID.puttRatioReadout)
+        .accessibilityLabel("Ratio \(text). \(caption)")
+        .accessibilityIdentifier(A11yID.ratioReadout(settings.mode))
     }
 
     // MARK: Through-swing style
