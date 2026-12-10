@@ -2,8 +2,8 @@
 //  AppEnvironment.swift
 //  OSSTempo
 //
-//  Composition root: builds the controller with the real or fake transport based
-//  on launch arguments. `-uitestMockBLE 1` selects the in-memory FakeTransport and
+//  Composition root: builds the controller (and the drill runner that drives it) with the real or
+//  fake transport based on launch arguments. `-uitestMockBLE 1` selects the in-memory FakeTransport and
 //  a clean, volatile UserDefaults suite so UI-test runs start deterministically.
 //
 
@@ -12,7 +12,8 @@ import Foundation
 @MainActor
 enum AppEnvironment {
 
-    static func makeController() -> TempoController {
+    /// The controller and the training-drill runner, sharing one UserDefaults and clock.
+    static func makeApp() -> (TempoController, DrillRunner) {
         let args = ProcessInfo.processInfo.arguments
         let useMock = args.contains("-uitestMockBLE")
 
@@ -34,7 +35,11 @@ enum AppEnvironment {
         // UI-test launches get a volatile in-memory library so runs are deterministic.
         let store: ConfigurationStore = useMock ? FakeConfigurationStore() : JSONConfigurationStore()
 
-        return TempoController(transport: transport, scheduler: ContinuousScheduler(),
-                               defaults: defaults, store: store)
+        let scheduler = ContinuousScheduler()
+        let controller = TempoController(transport: transport, scheduler: scheduler,
+                                         defaults: defaults, store: store)
+        let drills = DrillRunner(controller: controller, scheduler: scheduler, defaults: defaults,
+                                 cues: SystemDrillCues())
+        return (controller, drills)
     }
 }

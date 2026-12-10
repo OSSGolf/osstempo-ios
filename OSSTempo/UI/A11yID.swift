@@ -88,6 +88,24 @@ enum A11yID {
     static func blinkButton(_ id: PeripheralID) -> String { "blink-" + id.raw.uuidString }
     static let blinkThisStick = "blink-this-stick"        // Blink on the connected clock stick row
 
+    // Training tab (TrainingView)
+    static let drillPicker = "drill-picker"
+    static let drillSummary = "drill-summary"
+    static let drillStart = "drill-start"
+    static let drillEdit = "drill-edit"
+    static let drillRunFeet = "drill-run-feet"
+    static let drillRunPutt = "drill-run-putt"
+    static let drillRunWhere = "drill-run-where"
+    static let drillRunStatus = "drill-run-status"
+    static let drillPause = "drill-pause"
+    static let drillSkip = "drill-skip"
+    static let drillEnd = "drill-end"
+    static let drillAddSet = "drill-add-set"
+    static let drillRounds = "drill-rounds"
+    static let drillName = "drill-name"
+    static let drillSave = "drill-save"
+    static let drillDelete = "drill-delete"
+
     // Kept as "slider-readout-…" for UI-test stability even though the control is now
     // a numeric field (see ControlFlowUITests). Identifies the value TextField.
     static func sliderReadout(_ param: Param) -> String { "slider-readout-\(param)" }

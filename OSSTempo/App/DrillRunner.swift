@@ -276,10 +276,16 @@ final class DrillRunner {
     // MARK: Helpers
 
     private var settings: TempoSettings { controller.state.settings }
-    private var restSeconds: Double { Double(settings.global.restMs) / 1000 }
+    /// The wait between putts: the Rest gap of the settings on the stick.
+    var restSeconds: Double { Double(settings.global.restMs) / 1000 }
+
+    /// Roughly how long `drill` takes at the current tempo and Rest gap.
+    func estimatedDuration(of drill: Drill) -> TimeInterval {
+        drill.estimatedDuration(strokeSeconds: strokeSeconds, restSeconds: restSeconds)
+    }
 
     /// One single stroke on the stick: the whole cycle less the rest gap, in putt mode.
-    private var strokeSeconds: Double {
+    var strokeSeconds: Double {
         var s = settings
         s.mode = .putt
         return StrokeKinematics.cycleDuration(s) - Double(s.global.restMs) / 1000
