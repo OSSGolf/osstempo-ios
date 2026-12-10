@@ -129,11 +129,12 @@ stays 2:1. A **Pro tempo** picker at the top of the Tempo card applies a measure
 putting tempo exactly: tour average 670 / 317, Tiger Woods 660 / 300, Loren Roberts 977 / 444, Greg
 Norman 620 / 300 (short putts) and 630 / 290 (long putts) ms (`ProTempo`). It shows the pro whose
 numbers the putt holds, or "Custom" with the live values. In full swing the same picker lists that
-mode's tempos in two sections, Measured (tour average driver 847 / 265, elite driver 769 / 253, 5-iron
+mode's tempos in sections, Measured (tour average driver 847 / 265, elite driver 769 / 253, 5-iron
 741 / 256, wedge 724 / 266, elite women driver 890 / 280, Corey Conners 937 / 262) and Tour Tempo
-coaching frame counts (700 / 233, 800 / 267, 900 / 300); each also sets the top pause to 0, and the
-backswing and downswing stay independent. The full-swing default is 800 / 267 ms with no top pause
-(Tour Tempo 24/8). `0016 through` picks what happens after the
+coaching frame counts (600 / 200, 700 / 233, 800 / 267, 900 / 300); each also sets the top pause to 0,
+and the backswing and downswing stay independent. Both lists end with a "Reported (sources not
+verified)" section of unpublished figures (range midpoints), whose full-swing entries set their own
+top pause. The full-swing default is 800 / 267 ms with no top pause (Tour Tempo 24/8). `0016 through` picks what happens after the
 ball: 0 = pendulum, the default (the downswing's last leg mirrored through the ball, so it takes
 the same time and comes to rest at the finish), 2 = long finish (the putt's pendulum stretched 1.5x
 in time and length, less at a long backswing so the finish stays on the strip; a full swing plays it

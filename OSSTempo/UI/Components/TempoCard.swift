@@ -42,6 +42,7 @@ private enum ThroughStyle: Int, CaseIterable, Identifiable {
 
 struct TempoCard: View {
     let settings: TempoSettings
+    let selectedProTempo: ProTempo?    // the entry the profile holds, ties broken by the last pick; nil = Custom
     let flipped: Bool                  // mirror the mini strip glyphs with the hero strip
     let throughSupported: Bool         // false on firmware older than the through-swing setting (…0016)
     let onDrag: (Param, Int) -> Void
@@ -83,31 +84,26 @@ struct TempoCard: View {
 
     // MARK: Pro tempo
 
-    /// The picker's selection is derived from the active profile, never stored: an exact match
-    /// (in full swing, with no top pause) shows that pro, anything else shows Custom with the live numbers.
-    private var proTempoLabel: String { ProTempo.pickerLabel(settings) }
+    /// The picker's selection is derived from the active profile: an exact match (in full swing, with the
+    /// entry's own top pause) shows that pro, anything else shows Custom with the live numbers.
+    private var proTempoLabel: String { ProTempo.pickerLabel(settings, preferring: selectedProTempo) }
 
     /// A quick-set of pro tempos for the current mode. Choosing one applies it straight away.
     private var proTempoRow: some View {
-        let selected = ProTempo.matching(settings)
-        return VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("Pro tempo")
                 .font(Fonts.label(.subheadline, weight: .medium))
                 .foregroundStyle(Theme.textPrimary)
             Menu {
                 ForEach(ProTempo.sections(for: settings.mode), id: \.self) { section in
-                    if let title = section.title {
-                        Section(title) { proTempoButtons(section.entries, selected: selected) }
-                    } else {
-                        proTempoButtons(section.entries, selected: selected)
-                    }
+                    Section(section.title) { proTempoButtons(section.entries, selected: selectedProTempo) }
                 }
             } label: {
                 HStack(spacing: 8) {
                     Text(proTempoLabel)
                         .font(Fonts.readoutRegular(14))
                         .monospacedDigit()
-                        .foregroundStyle(selected == nil ? Theme.textSecondary : Theme.green)
+                        .foregroundStyle(selectedProTempo == nil ? Theme.textSecondary : Theme.green)
                         .lineLimit(2)                    // the Tour Tempo names wrap rather than hide their numbers
                         .multilineTextAlignment(.leading)
                         .minimumScaleFactor(0.8)

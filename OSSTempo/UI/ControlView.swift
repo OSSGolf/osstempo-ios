@@ -96,6 +96,7 @@ struct ControlView: View {
                 }
 
                 TempoCard(settings: s,
+                          selectedProTempo: controller.selectedProTempo,
                           flipped: state.flip != 0,
                           throughSupported: !state.unsupportedParams.contains(.through),
                           onDrag: { controller.drag($0, $1) },

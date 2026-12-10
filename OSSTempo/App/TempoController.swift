@@ -36,6 +36,16 @@ final class TempoController {
     /// from the minutes the app wrote and re-aligned with the minutes left the stick reports.
     private(set) var autoOffDeadline: Date?
 
+    /// The pro tempo last picked in each mode, in memory only. It breaks a tie when the active profile
+    /// matches several entries with identical numbers (Spieth and Scheffler's long putts); it never
+    /// selects an entry the profile does not match. Observed, so the picker's label follows a pick.
+    private(set) var lastPickedProTempo: [Mode: ProTempo] = [:]
+
+    /// The pro tempo the active profile holds, ties broken by the last pick in this mode; nil = Custom.
+    var selectedProTempo: ProTempo? {
+        ProTempo.matching(state.settings, preferring: lastPickedProTempo[state.settings.mode])
+    }
+
     /// How a running training drill hears about the stick (see `DrillRunner`). Set by the runner.
     @ObservationIgnored var drillHooks: DrillHooks?
 
@@ -621,10 +631,12 @@ final class TempoController {
     /// Put a pro tempo for the current mode on the stick, exactly. An entry for the other mode is ignored.
     /// - Putt: the same commit as a backswing edit (writes, the saved configuration, release to 0, a
     ///   suggested putt length following the tempo), except the downswing is the pro's rather than coupled.
-    /// - Full swing: backswing, downswing and top pause (0) as three ordinary commits, all written even
-    ///   when unchanged. Nothing else (release, reach, follow-through) moves.
+    /// - Full swing: backswing, downswing and the entry's top pause as three ordinary commits, all written
+    ///   even when unchanged. Nothing else (release, reach, follow-through) moves.
+    /// Either way it becomes the mode's last pick, so it shows as selected over an entry with the same numbers.
     func applyProTempo(_ tempo: ProTempo) {
         guard tempo.mode == state.settings.mode else { return }
+        lastPickedProTempo[tempo.mode] = tempo
         emitHaptic(.selection)
         switch tempo.mode {
         case .putt:

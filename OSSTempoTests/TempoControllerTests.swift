@@ -386,7 +386,7 @@ import Foundation
         #expect(c.state.settings.active.backswingMs == 660)
         #expect(c.state.settings.active.downswingMs == 305)
         #expect(writeTrace(fake.receivedCommands[start...]) == ["downswingMs:305"])
-        #expect(ProTempo.matching(c.state.settings) == nil)               // the picker now reads Custom
+        #expect(c.selectedProTempo == nil)               // the picker now reads Custom
         c.commit(.backswingMs, 670)                               // the new ratio (2.2 → 660/305 = 2.16 → 2.2) carries on
         #expect(c.state.settings.active.downswingMs == 305)       // round(670 / 2.2)
     }
@@ -403,7 +403,7 @@ import Foundation
         }
         c.commit(.backswingMs, 660)                               // the release
         #expect(c.state.settings.active.downswingMs == 300)
-        #expect(ProTempo.matching(c.state.settings) == .woods)
+        #expect(c.selectedProTempo == .woods)
     }
 
     @Test func applyingAProTempoWritesItsExactNumbers() async throws {
@@ -422,6 +422,45 @@ import Foundation
         #expect(active?.profile.backswingMs == 977)
         #expect(active?.profile.downswingMs == 444)
         #expect(c.state.settings.active.release == 0)
+    }
+
+    @Test func aReportedPuttProTempoWritesItsExactNumbers() async {
+        let (c, fake, _) = await connect()
+        let start = fake.receivedCommands.count
+        c.applyProTempo(.mcilroy)                                 // 460 / 240: putt, reported section
+        #expect(c.state.settings.active.backswingMs == 460)
+        #expect(c.state.settings.active.downswingMs == 240)
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(trace.filter { $0.hasPrefix("downswingMs:") } == ["downswingMs:240"])
+        #expect(!trace.contains { $0.hasPrefix("topHoldMs:") })   // a putt never writes a top pause
+        #expect(c.selectedProTempo == .mcilroy)
+    }
+
+    @Test func theLastPickBreaksATieBetweenIdenticalPuttEntries() async {
+        let (c, _, _) = await connect()
+        c.commit(.backswingMs, 640)                               // 650 / 325 at 2.0 carries to 640 / 320
+        #expect(c.state.settings.active.downswingMs == 320)
+        #expect(c.selectedProTempo == .spieth)                    // no pick yet: the first entry with these numbers
+        c.applyProTempo(.schefflerLong)
+        #expect(c.selectedProTempo == .schefflerLong)
+        c.applyProTempo(.spieth)                                  // same numbers, now Spieth's
+        #expect(c.selectedProTempo == .spieth)
+        c.applyProTempo(.schefflerLong)
+        #expect(c.selectedProTempo == .schefflerLong)
+        c.commit(.downswingMs, 330)                               // off the pair: Custom, whatever was picked
+        #expect(c.selectedProTempo == nil)
+        #expect(c.lastPickedProTempo[.putt] == .schefflerLong)
+        c.commit(.downswingMs, 320)                               // back on it: the pick still breaks the tie
+        #expect(c.selectedProTempo == .schefflerLong)
+    }
+
+    @Test func aFullSwingTieSelectsWhicheverWasPicked() async {
+        let (c, _, _) = await connect(.bootFull)
+        c.applyProTempo(.woods21)                                 // 700 / 233, as the 21/7 group
+        #expect(c.selectedProTempo == .woods21)
+        c.applyProTempo(.tempo21)
+        #expect(c.selectedProTempo == .tempo21)
+        #expect(c.lastPickedProTempo[.putt] == nil)               // each mode remembers its own pick
     }
 
     @Test func aProTempoMovesASuggestedPuttLengthWithItsDownswing() async {
@@ -461,7 +500,7 @@ import Foundation
         var expected = before
         expected.backswingMs = 937; expected.downswingMs = 262; expected.topHoldMs = 0
         #expect(c.state.settings.active == expected)              // release, reach, follow-through untouched
-        #expect(ProTempo.matching(c.state.settings) == .conners)
+        #expect(c.selectedProTempo == .conners)
         // The active saved configuration follows, as it does for a slider edit.
         let active = try #require(c.configurations.first { $0.id == id })
         #expect(active.mode == .full)
@@ -476,6 +515,20 @@ import Foundation
         #expect(writeTrace(fake.receivedCommands[start...]) == ["backswingMs:800", "downswingMs:267", "topHoldMs:0"])
     }
 
+    @Test func aReportedFullProTempoWritesItsOwnTopPause() async throws {
+        let (c, fake, _, _) = await connectWithStore()
+        let id = c.addConfiguration(mode: .full)
+        let start = fake.receivedCommands.count
+        c.applyProTempo(.matsuyama)                               // 1015 / 240 with a 200 ms pause
+        #expect(writeTrace(fake.receivedCommands[start...]) == ["backswingMs:1015", "downswingMs:240", "topHoldMs:200"])
+        #expect(c.state.settings.active.topHoldMs == 200)
+        #expect(c.selectedProTempo == .matsuyama)
+        let active = try #require(c.configurations.first { $0.id == id })
+        #expect(active.profile.topHoldMs == 200)
+        c.applyProTempo(.conners)                                 // a measured entry clears it again
+        #expect(c.state.settings.active.topHoldMs == 0)
+    }
+
     @Test func fullSwingDownswingLeavesTheBackswingAlone() async {
         let (c, fake, _) = await connect(.bootFull)               // 950 / 280
         c.applyProTempo(.eliteDriver)                             // 769 / 253
@@ -486,7 +539,7 @@ import Foundation
         c.commit(.downswingMs, 300)
         #expect(c.state.settings.active.backswingMs == 910)       // and a downswing edit neither
         #expect(writeTrace(fake.receivedCommands[start...]).filter { $0.hasPrefix("downswingMs:") } == ["downswingMs:300"])
-        #expect(ProTempo.matching(c.state.settings) == nil)       // the picker reads Custom
+        #expect(c.selectedProTempo == nil)       // the picker reads Custom
     }
 
     @Test func theLongFinishReachesTheStickAndTheConfiguration() async throws {

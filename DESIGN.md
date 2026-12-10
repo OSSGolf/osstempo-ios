@@ -605,6 +605,14 @@ intent.
   with `-parallel-testing-enabled NO` (parallel clones hit launch races on this machine).
 
 ### 14.2 Features added after first ship (review-converged)
+- **Reported pro tempos** (2026-12-10, shared spec with the web page). Both pickers gain a "Reported
+  (sources not verified)" section of user-supplied range midpoints (putt's existing five become "Measured";
+  a player with two data points is numbered, "Tiger Woods 1" / "2"), Tour Tempo gains 18/6 (DeChambeau),
+  every section after Measured runs fastest to slowest, and full entries carry their own `topHoldMs`
+  (some reported ones are non-zero), which `applyProTempo` writes and full matching compares. Every player
+  has their own entry even when numbers coincide (Spieth / Scheffler long putts, the 21/7 group / Tiger
+  Woods 2), so the derived selection breaks ties with the entry last picked in that mode
+  (`TempoController.lastPickedProTempo`, in memory, observed), else the first match; it never overrides a non-match.
 - **Full-swing pro tempos and a new full default** (2026-12-10, shared spec with the web page and
   firmware). `ProTempo` now holds both modes' entries: each has a `mode`, a `section` and `topHoldMs`
   (always 0). Full swing gets nine, in two `Menu` sections: "Measured" (tour average driver 847/265,

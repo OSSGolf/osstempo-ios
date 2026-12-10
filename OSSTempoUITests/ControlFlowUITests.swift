@@ -94,13 +94,13 @@ final class ControlFlowUITests: XCTestCase {
         XCTAssertTrue((picker.value as? String ?? "").hasPrefix("Custom · 650 / 325 ms"),
                       "the stick's default is no pro's tempo")
         picker.tap()
-        let woods = app.buttons["Tiger Woods · 660 / 300 ms"]
+        let woods = app.buttons["Tiger Woods 1 · 660 / 300 ms"]
         XCTAssertTrue(woods.waitForExistence(timeout: 3), "each option's label carries its numbers")
         woods.tap()
         XCTAssertEqual(app.textFields["slider-readout-backswingMs"].value as? String, "660 ms")
         XCTAssertEqual(app.textFields["slider-readout-downswingMs"].value as? String, "300 ms")
         XCTAssertEqual(picker.label, "Pro tempo")
-        XCTAssertTrue((picker.value as? String ?? "").contains("Tiger Woods"),
+        XCTAssertTrue((picker.value as? String ?? "").contains("Tiger Woods 1"),
                       "the picker reads the pro whose numbers the putt now holds")
     }
 
@@ -113,14 +113,14 @@ final class ControlFlowUITests: XCTestCase {
         let picker = app.buttons["pro-tempo-picker"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "full swing shows the pro tempo picker too")
         for _ in 0..<6 where !picker.isHittable { app.swipeUp() }
-        XCTAssertTrue((picker.value as? String ?? "").contains("Tiger Woods, Ernie Els, Fred Couples"),
+        XCTAssertTrue((picker.value as? String ?? "").contains("Tiger Woods 1, Ernie Els, Fred Couples"),
                       "the full-swing default is Tour Tempo 24/8")
         XCTAssertTrue(app.otherElements["full-ratio-readout"].exists || app.staticTexts["full-ratio-readout"].exists,
                       "the ratio readout sits under the full-swing downswing")
         picker.tap()
         let conners = app.buttons["Corey Conners · 937 / 262 ms"]
         XCTAssertTrue(conners.waitForExistence(timeout: 3), "the measured section lists Conners")
-        XCTAssertFalse(app.buttons["Tiger Woods · 660 / 300 ms"].exists, "no putt entries in full swing")
+        XCTAssertFalse(app.buttons["Tiger Woods 1 · 660 / 300 ms"].exists, "no putt entries in full swing")
         conners.tap()
         XCTAssertEqual(app.textFields["slider-readout-backswingMs"].value as? String, "937 ms")
         XCTAssertEqual(app.textFields["slider-readout-downswingMs"].value as? String, "262 ms")
