@@ -726,8 +726,8 @@ intent.
   repeated for N rounds, optionally shuffled per round, with extra time at a new distance; two built-ins
   (Ladder 3/5/10/15 ft ×10; Lag and tap-in 15 then 3 ft ×5, 3 rounds) plus named saves in
   `DrillLibrary` (UserDefaults `drillLibrary`). `DrillRunner` (App, `@Observable`) never waits for a
-  tap: each putt sets reach from the distance (a saved preset for that distance, else
-  `PuttDistance.suggestedReachLeds`), shows the set point (control 3) through the gap, then plays one
+  tap: each putt sets reach from the distance (`PuttDistance.suggestedReachLeds` at the putt
+  tempo, the same as the web page; saved preset lengths are not used), shows the set point (control 3) through the gap, then plays one
   stroke (control 2); the stick's `0006` NOTIFY back to 0 moves it on. With no stick it times the
   stroke itself. Any transport tap, the stick going off, or a dropped link pauses it (`DrillHooks`
   from `TempoController`); ending re-activates the active configuration. Call-outs use

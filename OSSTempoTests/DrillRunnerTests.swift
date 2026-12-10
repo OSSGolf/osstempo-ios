@@ -189,15 +189,17 @@ private final class RecordingCues: DrillCues {
         #expect(rig.controller.configurations.first { $0.id == id } == saved)
     }
 
-    @Test func aSavedPuttLengthIsUsedForItsDistance() async {
+    @Test func drillsUseTheSuggestedLengthLikeTheWebPage() async {
         let rig = makeRig()
         let ten = rig.controller.puttPresets.first { $0.feet == 10 }!
         rig.controller.selectPuttPreset(ten.id)
         rig.controller.commit(.reachLeds, 50)
         rig.controller.savePuttReachToActivePreset()
-        #expect(rig.controller.drillReach(feet: 10) == 50)
-        #expect(rig.controller.drillReach(feet: 3) == PuttDistance.suggestedReachLeds(
-            feet: 3, downswingMs: rig.controller.state.settings.profiles[Int(Mode.putt.rawValue)].downswingMs))
+        let down = rig.controller.state.settings.profiles[Int(Mode.putt.rawValue)].downswingMs
+        for feet in [3.0, 10] {
+            #expect(rig.controller.drillReach(feet: feet) == PuttDistance.suggestedReachLeds(feet: feet, downswingMs: down))
+        }
+        #expect(rig.controller.drillReach(feet: 10) != 50)       // the saved 10 ft length is not used
     }
 
     @Test func libraryEditsArePersisted() throws {

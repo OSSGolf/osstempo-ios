@@ -699,11 +699,11 @@ final class TempoController {
     /// Whether strokes are being played on a connected stick, so the stick reports their end.
     var isTrainerConnected: Bool { isDeviceConnected }
 
-    /// The backswing length for a putt of `feet` in a drill: the golfer's own length if a putt
-    /// preset of that distance has one saved, else the suggestion at the current tempo.
+    /// The backswing length for a putt of `feet` in a drill: the suggestion at the current putt
+    /// tempo, exactly as the web page's drills use it. A length saved on a putt preset is not used,
+    /// so a drill plays the same on the phone and in the browser.
     func drillReach(feet: Double) -> Int {
-        if let preset = puttPresets.first(where: { $0.feet == feet }) { return puttReach(for: preset) }
-        return PuttDistance.suggestedReachLeds(feet: feet, downswingMs: puttDownswingMs)
+        PuttDistance.suggestedReachLeds(feet: feet, downswingMs: puttDownswingMs)
     }
 
     /// Put a drill putt on the stick: putt mode, its backswing length, and `control` (Set point to
