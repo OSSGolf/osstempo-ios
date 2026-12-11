@@ -1,7 +1,8 @@
-# OSSTempo (iOS)
+# OSSTempo Smart Alignment Stick (iOS)
 
-A native SwiftUI + CoreBluetooth controller for the **OSSTempo / PuttTempo** ESP32 LED
-tempo trainer (firmware + hardware spec live in the separate `osstempo` repo). Connect over
+A native SwiftUI + CoreBluetooth controller for the **OSSTempo Smart Alignment Stick**, an ESP32
+LED tempo trainer that advertises as `PuttTempo` (firmware + hardware spec live in the separate
+[`osstempo`](https://github.com/OSSGolf/osstempo) repo). Connect over
 Bluetooth, pick a mode, trigger strokes, and tune the swing with a live on-strip reach preview.
 Dev-only — no App Store.
 
