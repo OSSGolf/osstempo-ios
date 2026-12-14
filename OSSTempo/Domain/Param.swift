@@ -114,7 +114,7 @@ nonisolated enum Param: CaseIterable, Sendable {
         case .aim2When:    return 0...3           // 0 address / 1 top / 2 downswing / 3 impact
         case .flip:        return 0...1           // 0 normal / 1 strip mirrored end-for-end
         case .tail:        return 0...20          // LEDs of fading trail behind the comet; 0 = none
-        case .through:     return 0...2           // through-swing: 0 pendulum (mirrors the downswing; the default) / 1 constant speed / 2 tour finish (putt only)
+        case .through:     return 0...2           // through-swing: 0 pendulum (mirrors the downswing) / 1 constant speed / 2 tour finish (putt only; the default)
         case .rollingStart: return 0...1          // countdown: 0 standing (comet appears on the ball) / 1 rolling start
         case .autoOff:     return 0...600         // minutes until the stick turns itself off; 0 = not armed
         }

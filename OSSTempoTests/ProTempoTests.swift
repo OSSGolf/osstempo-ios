@@ -62,7 +62,7 @@ import Foundation
     }
 
     @Test func anythingElseReadsAsCustomWithTheLiveNumbers() {
-        #expect(ProTempo.matching(.putt, .puttDefault) == nil)                  // the stick's default is not a pro's
+        #expect(ProTempo.matching(.putt, .puttDefault) == .tourAverage)        // the stick's default is the tour average
         var s = TempoSettings()
         s.apply(670, for: .backswingMs); s.apply(305, for: .downswingMs)
         #expect(ProTempo.pickerLabel(s) == "Custom · 670 / 305 ms")

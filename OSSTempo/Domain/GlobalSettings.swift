@@ -14,7 +14,7 @@ nonisolated struct GlobalSettings: Equatable, Sendable, Codable {
     var restMs: Int = 3000
     var railsLit: Int = 1          // 1 = keep impact/aim dots lit during the stroke
     var tailLen: Int = 0           // comet tail in LEDs (0…20); 0 = a crisp dot with no trail
-    var throughMode: Int = 0       // through-swing: 0 pendulum (mirrors the downswing) / 1 constant speed / 2 tour finish
+    var throughMode: Int = StrokeKinematics.throughTour   // through-swing: 0 pendulum (mirrors the downswing) / 1 constant speed / 2 tour finish (firmware THROUGH_DEFAULT)
     var startMode: Int = 0         // countdown: 0 standing (comet appears on the ball) / 1 rolling start
 
     static let `default` = GlobalSettings()
@@ -30,14 +30,14 @@ nonisolated struct GlobalSettings: Equatable, Sendable, Codable {
         railsLit   = try c.decodeIfPresent(Int.self, forKey: .railsLit) ?? 1
         tailLen    = try c.decodeIfPresent(Int.self, forKey: .tailLen) ?? 0
         // 1, not today's default: a configuration saved before this field existed was made on
-        // firmware whose through-swing held impact speed, and saved values are not migrated.
+        // firmware whose through-swing held impact speed. PuttModelMigration leaves it at 1.
         throughMode = try c.decodeIfPresent(Int.self, forKey: .throughMode) ?? 1
         startMode  = try c.decodeIfPresent(Int.self, forKey: .startMode) ?? 0
     }
 
     // Explicit memberwise init (a custom init(from:) suppresses the synthesized one).
     init(brightness: Int = 40, getReadyMs: Int = 1000, holdMs: Int = 600, restMs: Int = 3000, railsLit: Int = 1,
-         tailLen: Int = 0, throughMode: Int = 0, startMode: Int = 0) {
+         tailLen: Int = 0, throughMode: Int = StrokeKinematics.throughTour, startMode: Int = 0) {
         self.brightness = brightness
         self.getReadyMs = getReadyMs
         self.holdMs = holdMs

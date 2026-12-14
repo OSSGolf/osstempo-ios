@@ -74,7 +74,7 @@ nonisolated enum VisualizerModel {
         DiagramLayout(dots: referenceDots(s), ratioText: ratioText(s), reachLeds: s.active.reachLeds)
     }
 
-    /// e.g. "2.0 : 1" (650/325) or "3.0 : 1" (900/300).
+    /// e.g. "2.1 : 1" (670/317) or "3.0 : 1" (900/300).
     static func ratioText(_ s: TempoSettings) -> String {
         String(format: "%.1f : 1", s.tempoRatio)
     }

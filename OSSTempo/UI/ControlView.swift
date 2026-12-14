@@ -102,7 +102,7 @@ struct ControlView: View {
                           onSetFollowThrough: { controller.setFollowThrough($0) },
                           onSelectProTempo: { controller.applyProTempo($0) })
 
-                if s.mode == .full { shapeSection }   // a putt is a pure pendulum: nothing to shape
+                if s.mode == .full { shapeSection }   // a putt keeps release 0 (uniform acceleration): nothing to shape
                 if s.mode == .full { aimDotSection }
                 timingSection
                 lookSection

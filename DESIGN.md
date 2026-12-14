@@ -474,7 +474,7 @@ Uses the **web page's actual hex values** so the two clients read as one product
 - **Reduce Motion:** `VisualizerModel.reduceMotionDiagram` static annotated diagram (reach, ratio, reference dots) — its layout + summary are unit-tested.
 
 ### 8.5 Reach interaction summary
-The hero strip is the reach control; the begin/update/end orchestration, the single restore rule, mode/transport disabling, the grab radius, and the gesture-cancel safety net are in §7.4/§8.4. Readout: LEDs and ≈cm (`reach × 0.6944`).
+The hero strip is the reach control; the begin/update/end orchestration, the single restore rule, mode/transport disabling, the grab radius, and the gesture-cancel safety net are in §7.4/§8.4. Readout: LEDs and ≈cm (`reach × StrokeKinematics.cmPerLed`, 100 / 144).
 
 ### 8.6 Transport (`TransportBar`)
 Four segments → `control`: **Stop** (idle 0), **Set point** (preview 3 — static dot map for aiming; the same device state the reach drag uses, so the vocabulary is consistent), **Run** (loop 1), **Once** (single 2). Selected segment binds `state.control`. A **NOTIFY-driven** change updates selection with **no** write (echo guard). **Once** shows a transient running/pulse for the rep before settling to **Stop** (auto-reset reads as "completed"). Selected **Set point** renders amber; Run/Stop render green.
@@ -664,6 +664,20 @@ intent.
   firmware's `putt_kinematics_golden.csv` (durations exact, positions to 1e-3 LED, SHA-256 pinned)
   and the two exhaustive duration checksums. `Tools/check_shared_vectors.sh` compares the copy with
   an osstempo checkout. `cmPerLed` is 100 / 144, as on the web page.
+- **Putt defaults, distance model 2 and the migration** (2026-12-14). Defaults: putt 670 / 317,
+  reach 23, through 2 (`Profile.puttDefault`, `GlobalSettings`); a stored configuration with no
+  `throughMode` still decodes as 1. `PuttDistance.suggest(feet:downswingMs:release:green:)` is the
+  plan's 3.1 chain and the only suggestion the app makes; the controller calls it through one
+  private `suggestedReach(feet:tempo:)` with its `green` (always `.default` until the Green card)
+  and the putt profile's release. Reset and a new putt configuration take `puttReach(for:)` at the
+  default tempo. `PuttModelMigration.migrate` runs once in `TempoController.init`, gated by
+  UserDefaults `puttModelVersion` (absent = 1), and saves only a change: (1) putt 650 / 325 release 0
+  → 670 / 317; (2) every `throughMode` 0 → 2; (3) the putt configurations that followed the model 1
+  suggestion for the active length at their own tempo, marked before (1), take the model 2
+  suggestion at their new tempo. `PuttReachRebase` (followers / refollow / rebase over a
+  `PuttSuggestionModel`) is the helper a green change will reuse. `legacySuggestedReachLeds` keeps
+  model 1, with its own 0.6944 cm per LED, for the migration alone. `StoredLibrary.currentVersion` is
+  2 for the record; `load()` ignores it.
 - **`0018` rolling start** (2026-11-18, tracking a firmware change). u8, global, optional,
   persisted on the stick, default 0, wired exactly like `0016 through`: `Param.rollingStart`,
   `GlobalSettings.startMode` (so a `Configuration` saves it and one written before it existed

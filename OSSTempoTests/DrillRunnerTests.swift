@@ -270,8 +270,8 @@ private final class RecordingCues: DrillCues {
 
     @Test func aPresetRowAndMyTempoRowPlayTheirOwnTimes() async {
         let rig = await connectedRig()
-        rig.controller.commit(.downswingMs, 300)                // the golfer's own putt: 650 / 300
-        let mine = DrillStrokeTempo(backswingMs: 650, downswingMs: 300)
+        rig.controller.commit(.downswingMs, 300)                // the golfer's own putt: 670 / 300
+        let mine = DrillStrokeTempo(backswingMs: 670, downswingMs: 300)
         #expect(rig.controller.ownPuttTempo == mine)
         rig.runner.edit {
             $0 = Drill(name: "t", sets: [DrillSet(feet: 3, reps: 1, tempo: .preset(.roberts)),
@@ -286,7 +286,7 @@ private final class RecordingCues: DrillCues {
         #expect(lastPutt(rig.fake)?.1 == rig.controller.drillReach(feet: 3, downswingMs: 444))
         await tick(rig)
         await strokeDone(rig)
-        #expect(rig.runner.run?.tempoLabel == "My tempo · 650 / 300 ms")
+        #expect(rig.runner.run?.tempoLabel == "My tempo · 670 / 300 ms")
         #expect(lastPutt(rig.fake)?.0 == mine)
         #expect(lastPutt(rig.fake)?.1 == rig.controller.drillReach(feet: 10, downswingMs: 300))
         rig.runner.end()
@@ -364,7 +364,7 @@ private final class RecordingCues: DrillCues {
         rig.controller.savePuttReachToActivePreset()
         for feet in [3.0, 10] {
             #expect(rig.controller.drillReach(feet: feet, downswingMs: 320)
-                    == PuttDistance.suggestedReachLeds(feet: feet, downswingMs: 320))
+                    == PuttDistance.suggest(feet: feet, downswingMs: 320, release: 0, green: .default).reach)
         }
         #expect(rig.controller.drillReach(feet: 10, downswingMs: 320) != 50)   // the saved 10 ft length is not used
     }

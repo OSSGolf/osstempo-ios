@@ -125,8 +125,8 @@ the derived time beside it.
 and the backswing decelerates into the top at the downswing's starting acceleration
 (`StrokeKinematics.puttBackEase` / `puttDownEase`). `PuttKinematicsParityTests` holds the preview to
 the firmware's own golden output, durations to the millisecond. The release row is hidden in putt mode. The downswing is editable. Changing the backswing carries the downswing with
-it at the stroke's current ratio, rounded to one decimal (`PuttTempo`), so the default 650 / 325
-stays 2:1. A **Pro tempo** picker at the top of the Tempo card applies a measured pro
+it at the stroke's current ratio, rounded to one decimal (`PuttTempo`; the default 670 / 317 couples
+at 2.1). The putt default is the tour average, 670 / 317 ms. A **Pro tempo** picker at the top of the Tempo card applies a measured pro
 putting tempo exactly: tour average 670 / 317, Tiger Woods 660 / 300, Loren Roberts 977 / 444, Greg
 Norman 620 / 300 (short putts) and 630 / 290 (long putts) ms (`ProTempo`). It shows the pro whose
 numbers the putt holds, or "Custom" with the live values. In full swing the same picker lists that
@@ -136,21 +136,26 @@ coaching frame counts (600 / 200, 700 / 233, 800 / 267, 900 / 300); each also se
 and the backswing and downswing stay independent. Both lists end with a "Reported (sources not
 verified)" section of unpublished figures (range midpoints), whose full-swing entries set their own
 top pause. The full-swing default is 800 / 267 ms with no top pause (Tour Tempo 24/8). `0016 through` picks what happens after the
-ball: 0 = pendulum, the default (the downswing's last leg mirrored through the ball, so it takes
-the same time and comes to rest at the finish), 2 = tour finish (the putt coasts through the ball, then
+ball: 0 = pendulum (the downswing's last leg mirrored through the ball, so it takes
+the same time and comes to rest at the finish), 2 = tour finish, the default (the putt coasts through the ball, then
 slows to rest 1.78x the backswing past it over 1.59x the downswing, both shortened together past a
 40 LED backswing so the finish stays on the strip; a full swing plays it as pendulum), or 1 = constant speed (holds impact speed, so it finishes sooner). Full swing keeps its
 own downswing, release and top-hold controls.
 
 **Putt-length presets.** In putt mode the Putt length card offers 5 / 10 / 15 / 20 / 30 ft, plus
 any length the golfer adds. Choosing one sets the backswing length on the stick. Each starts on a
-suggested length from Grober's distance-control result (*Resonance as a Means of Distance Control
-in Putting*, arXiv:1103.2827): head speed = length / (0.62 x downswing time), roll distance going
-with its square, turned into centimetres by assuming a medium green (stimp 10) and a ball leaving
-at 1.6x head speed (`PuttDistance`). Those two assumptions vary by green and putter, so the golfer
-can drag the amber dot, save the result as their own for that length, or go back to the suggestion.
-Presets live in UserDefaults, app-side only; the stick just holds a backswing length. The firmware's
-default putt (650 / 325 ms, 23 LEDs) is the 5 ft suggestion.
+suggested length from distance model 2, the same chain as the web page (`PuttDistance.suggest`):
+the green's deceleration from its Stimp reading, the launch speed that rolls the ball to the hole
+and 12 in past, a skidding ball leaving 1.20x its rolling speed and 1.67x the head speed, and a
+backswing of the downswing's average speed (half the impact speed) times its time. The green and a
+personal calibration are `GreenConditions`; for now every suggestion uses the default green
+(Stimp 10, level, 12 in past, calibration 1). The chain is a starting point, so the golfer can drag
+the amber dot, save the result as their own for that length, or go back to the suggestion. Presets
+live in UserDefaults, app-side only; the stick just holds a backswing length. The default putt
+(670 / 317 ms, 23 LEDs) is the 5 ft suggestion. Stored configurations made on putt model 1 are
+moved once at launch (`PuttModelMigration`): the old 650 / 325 default becomes 670 / 317, the
+pendulum through-swing becomes the tour finish, and a length that was following the old suggestion
+follows the new one.
 
 **Rolling start.** `0018` (uint8, global, persisted on the stick, default 0, saved in a
 configuration like `0016`) picks how the comet arrives at the end of the countdown: 0 = it appears

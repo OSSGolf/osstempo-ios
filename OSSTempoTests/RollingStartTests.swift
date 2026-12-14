@@ -119,8 +119,8 @@ import Foundation
     }
 
     @Test func legAndDistanceMatchTheFirmware() {
-        // Putt: the whole backswing (650 ms) over the reach (23 LEDs).
-        #expect(StrokeKinematics.rollLegMs(rolling()) == 650)
+        // Putt: the whole backswing (670 ms) over the reach (23 LEDs).
+        #expect(StrokeKinematics.rollLegMs(rolling()) == 670)
         #expect(StrokeKinematics.rollLegLeds(rolling()) == 23)
         // Full (800 ms back, reach 60): the run out to the red end, 800 × 71.5 / (71.5 + 11.5)
         // = 689.2, truncated, over 71.5 LEDs.
@@ -131,10 +131,10 @@ import Foundation
     /// The approach lasts exactly as long as the backswing leg it runs into: the whole backswing
     /// for a putt, the run out to the red end for a full swing.
     @Test func leadInLastsTheWholeFirstBackswingLeg() {
-        #expect(StrokeKinematics.leadInMs(rolling()) == 650)
+        #expect(StrokeKinematics.leadInMs(rolling()) == 670)
         #expect(StrokeKinematics.leadInMs(rolling()) == rolling().active.backswingMs)
         #expect(StrokeKinematics.leadInMs(rolling(.full)) == 689)
-        #expect(abs(StrokeKinematics.leadInDuration(rolling()) - 0.65) < 1e-12)
+        #expect(abs(StrokeKinematics.leadInDuration(rolling()) - 0.67) < 1e-12)
         #expect(abs(StrokeKinematics.leadInDuration(rolling(.full)) - 0.689) < 1e-12)
         // It tracks the backswing, whatever that is set to.
         var s = rolling(); s.apply(800, for: .backswingMs)
@@ -166,7 +166,7 @@ import Foundation
     @Test func approachPositionMatchesTheFirmwareFormula() {
         let putt = rolling()
         #expect(abs(StrokeKinematics.position(at: 0.8, putt) * StrokeKinematics.half
-                    - (-23.0 * (200.0 / 650.0))) < 1e-9)
+                    - (-23.0 * (200.0 / 670.0))) < 1e-9)
         let full = rolling(.full)
         #expect(abs(StrokeKinematics.position(at: 0.8, full) * StrokeKinematics.half
                     - (-71.5 * (200.0 / 689.0))) < 1e-9)
@@ -278,14 +278,14 @@ import Foundation
     /// on time.
     @Test func leadInIsClippedToAShortCountdown() {
         var s = rolling()
-        s.apply(300, for: .getReadyMs)                                      // unclipped lead-in is 650 ms
+        s.apply(300, for: .getReadyMs)                                      // unclipped lead-in is 670 ms
         let reachN = Double(s.active.reachLeds) / StrokeKinematics.half
         #expect(StrokeKinematics.leadInMs(s) == 300)
         #expect(abs(StrokeKinematics.leadInDuration(s) - 0.3) < 1e-12)
         #expect(StrokeKinematics.isLeadIn(at: 0.001, s))
         let entry = StrokeKinematics.position(at: 0.001, s)
         #expect(entry < 0 && entry > -reachN)
-        #expect(abs(entry - (-reachN * (0.299 / 0.65))) < 1e-12)
+        #expect(abs(entry - (-reachN * (0.299 / 0.67))) < 1e-12)
         let speed = (StrokeKinematics.position(at: 0.101, s) - entry) / 0.1
         #expect(abs(speed - approachSpeed(s)) < 1e-9)
         #expect(abs(StrokeKinematics.position(at: 0.3 - 1e-6, s)) < 1e-5)
@@ -441,7 +441,7 @@ import Foundation
         c.resetToDefaults()
         let trace = writeTrace(fake.receivedCommands[start...])
         #expect(!trace.contains { $0.hasPrefix("rollingStart:") })
-        #expect(trace.contains("through:0"))                        // the rest of the reset still goes out
+        #expect(trace.contains("through:2"))                        // the rest of the reset still goes out
         #expect(c.state.lastError == nil)
     }
 }

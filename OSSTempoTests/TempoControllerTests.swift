@@ -220,11 +220,43 @@ import Foundation
         c.resetToDefaults()
         let trace = writeTrace(fake.receivedCommands[start...])
         #expect(trace == [
-            "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1", "tail:0", "through:0", "rollingStart:0",
-            "backswingMs:650", "downswingMs:325", "reachLeds:23", "topHoldMs:0", "release:0", "followMs:350",
+            "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1", "tail:0", "through:2", "rollingStart:0",
+            "backswingMs:670", "downswingMs:317", "reachLeds:23", "topHoldMs:0", "release:0", "followMs:350",
             "aim2Enabled:0", "aim2Led:70", "aim2When:1",
             "readActiveState",
         ])
+    }
+
+    /// Reset and a new putt configuration land on the length in use at the default tempo: its
+    /// suggestion, or the golfer's own saved length for it.
+    @Test func resetAndANewPuttConfigurationUseTheActiveLength() async throws {
+        let (c, fake, _, _) = await connectWithStore()
+        c.selectPuttPreset(c.puttPresets.first { $0.feet == 10 }!.id)
+        c.commit(.backswingMs, 900)                               // off the default tempo first
+        var start = fake.receivedCommands.count
+        c.resetToDefaults()
+        #expect(writeTrace(fake.receivedCommands[start...]).contains("reachLeds:31"))   // 10 ft at 317 ms
+        #expect(c.state.settings.active == Profile(670, 317, 31, 0, 0, 350))
+        let added = c.addConfiguration(mode: .putt)
+        #expect(try #require(c.configurations.first { $0.id == added }).profile.reachLeds == 31)
+        c.commit(.reachLeds, 44); c.savePuttReachToActivePreset()
+        start = fake.receivedCommands.count
+        c.resetToDefaults()
+        #expect(writeTrace(fake.receivedCommands[start...]).contains("reachLeds:44"))
+        let another = c.addConfiguration(mode: .putt)
+        #expect(try #require(c.configurations.first { $0.id == another }).profile.reachLeds == 44)
+        let fullSwing = c.addConfiguration(mode: .full)            // a full swing keeps its own reach
+        #expect(try #require(c.configurations.first { $0.id == fullSwing }).profile == .fullDefault)
+    }
+
+    /// A drill's length is suggested at the putt settings' release, as the stick will play it.
+    @Test func drillLengthsAreSuggestedAtThePuttRelease() async {
+        let (c, _, _) = await connect()
+        #expect(c.drillReach(feet: 10, downswingMs: 317) == 31)
+        c.commit(.release, 30)
+        #expect(c.drillReach(feet: 10, downswingMs: 317)
+                == PuttDistance.suggest(feet: 10, downswingMs: 317, release: 30, green: .default).reach)
+        #expect(c.drillReach(feet: 10, downswingMs: 317) == 24)
     }
 
     @Test func lastPeripheralPersistedOnConnectAndClearedByForget() async {
@@ -329,15 +361,15 @@ import Foundation
         #expect(c.state.lastError == nil)
     }
 
-    @Test func puttBackswingTimeSetsTheDownswingAtTwoToOne() async {
-        let (c, fake, _) = await connect()                        // putt 650 / 325
+    @Test func puttBackswingTimeSetsTheDownswingAtTheStrokesRatio() async {
+        let (c, fake, _) = await connect()                        // putt 670 / 317: 2.11, coupled at 2.1
         let start = fake.receivedCommands.count
         c.commit(.backswingMs, 900)
         #expect(c.state.settings.active.backswingMs == 900)
-        #expect(c.state.settings.active.downswingMs == 450)       // follows at the stroke's 2:1
+        #expect(c.state.settings.active.downswingMs == 429)       // round(900 / 2.1)
         let trace = writeTrace(fake.receivedCommands[start...])
         #expect(trace.contains("backswingMs:900"))
-        #expect(trace.contains("downswingMs:450"))
+        #expect(trace.contains("downswingMs:429"))
         c.commit(.backswingMs, 150)                               // 75 would be under the firmware's 100 ms floor
         #expect(c.state.settings.active.downswingMs == 100)
     }
@@ -352,9 +384,9 @@ import Foundation
     // MARK: Putt ratio coupling and pro tempos
 
     @Test func puttBackswingKeepsTheRatioItHadBeforeTheEdit() async {
-        let (c, fake, _) = await connect()                        // putt 650 / 325: 2.0
+        let (c, fake, _) = await connect()                        // putt 670 / 317: 2.1
         c.commit(.backswingMs, 700)
-        #expect(c.state.settings.active.downswingMs == 350)
+        #expect(c.state.settings.active.downswingMs == 333)       // round(700 / 2.1)
         c.applyProTempo(.woods)                                   // 660 / 300: 2.2
         let start = fake.receivedCommands.count
         c.commit(.backswingMs, 700)
@@ -422,8 +454,11 @@ import Foundation
 
     @Test func theLastPickBreaksATieBetweenIdenticalPuttEntries() async {
         let (c, _, _) = await connect()
-        c.commit(.backswingMs, 640)                               // 650 / 325 at 2.0 carries to 640 / 320
-        #expect(c.state.settings.active.downswingMs == 320)
+        c.commit(.backswingMs, 640)                               // 670 / 317 at 2.1 carries to 640 / 305 …
+        #expect(c.state.settings.active.downswingMs == 305)
+        #expect(c.selectedProTempo == nil)
+        c.commit(.downswingMs, 320)                               // … so the downswing goes on by hand
+        #expect(c.state.settings.active.backswingMs == 640)
         #expect(c.selectedProTempo == .spieth)                    // no pick yet: the first entry with these numbers
         c.applyProTempo(.schefflerLong)
         #expect(c.selectedProTempo == .schefflerLong)
@@ -450,7 +485,9 @@ import Foundation
     @Test func aProTempoMovesASuggestedPuttLengthWithItsDownswing() async {
         let (c, _, _) = await connect()                           // 5 ft, on its suggestion
         c.applyProTempo(.roberts)
-        #expect(c.state.settings.active.reachLeds == PuttDistance.suggestedReachLeds(feet: 5, downswingMs: 444))
+        #expect(c.state.settings.active.reachLeds
+                == PuttDistance.suggest(feet: 5, downswingMs: 444, release: 0, green: .default).reach)
+        #expect(c.state.settings.active.reachLeds == 33)          // 23.25 × 444 / 317 = 32.56
         #expect(!c.puttReachIsUnsaved)
     }
 
@@ -526,24 +563,31 @@ import Foundation
         #expect(c.selectedProTempo == nil)       // the picker reads Custom
     }
 
-    @Test func theTourFinishReachesTheStickAndTheConfiguration() async throws {
+    /// The stick starts on the tour finish, so both seeded configurations hold it. The style is kept
+    /// per configuration: Pendulum chosen on one reaches the stick and that configuration only, and
+    /// loading each writes its own.
+    @Test func theThroughStyleReachesTheStickAndItsConfiguration() async throws {
         let (c, fake, _, _) = await connectWithStore()
+        #expect(c.configurations.map(\.global.throughMode) == [2, 2])
         let start = fake.receivedCommands.count
-        c.commit(.through, StrokeKinematics.throughTour)
-        #expect(c.state.settings.global.throughMode == 2)
-        #expect(writeTrace(fake.receivedCommands[start...]).contains("through:2"))
-        await TestSync.drain(c) { c.state.pending[.through] == nil }      // the stick acks it and keeps 2
-        #expect(c.state.settings.global.throughMode == 2)
-        let putt = try #require(c.configurations.first { $0.id == c.activeConfigID })
-        #expect(putt.global.throughMode == 2)
-        // Away to the other configuration and back: loading this one writes the tour finish again.
-        let full = try #require(c.configurations.first { $0.id != putt.id })
-        c.activate(full.id)
+        c.commit(.through, StrokeKinematics.throughPendulum)
         #expect(c.state.settings.global.throughMode == 0)
+        #expect(writeTrace(fake.receivedCommands[start...]).contains("through:0"))
+        await TestSync.drain(c) { c.state.pending[.through] == nil }      // the stick acks it and keeps 0
+        #expect(c.state.settings.global.throughMode == 0)
+        let putt = try #require(c.configurations.first { $0.id == c.activeConfigID })
+        #expect(putt.global.throughMode == 0)
+        // Away to the other configuration and back: each writes its own style.
+        let full = try #require(c.configurations.first { $0.id != putt.id })
+        #expect(full.global.throughMode == 2)
+        let away = fake.receivedCommands.count
+        c.activate(full.id)
+        #expect(writeTrace(fake.receivedCommands[away...]).contains("through:2"))
+        #expect(c.state.settings.global.throughMode == 2)
         let reload = fake.receivedCommands.count
         c.activate(putt.id)
-        #expect(writeTrace(fake.receivedCommands[reload...]).contains("through:2"))
-        #expect(c.state.settings.global.throughMode == 2)
+        #expect(writeTrace(fake.receivedCommands[reload...]).contains("through:0"))
+        #expect(c.state.settings.global.throughMode == 0)
     }
 
     // MARK: Putt-length presets
@@ -565,8 +609,8 @@ import Foundation
         let start = fake.receivedCommands.count
         c.selectPuttPreset(preset(c, 15).id)
         #expect(c.activePuttPreset?.feet == 15)
-        #expect(c.state.settings.active.reachLeds == 41)
-        #expect(writeTrace(fake.receivedCommands[start...]).contains("reachLeds:41"))
+        #expect(c.state.settings.active.reachLeds == 38)
+        #expect(writeTrace(fake.receivedCommands[start...]).contains("reachLeds:38"))
     }
 
     @Test func aCustomLengthWorksStraightAway() async {
@@ -574,14 +618,14 @@ import Foundation
         c.addPuttPreset(feet: 3)
         #expect(c.puttPresets.map(\.feet) == [3, 5, 10, 15, 20, 30])   // kept in order
         #expect(c.activePuttPreset?.feet == 3)
-        #expect(c.state.settings.active.reachLeds == 18)          // suggested, no setup needed
+        #expect(c.state.settings.active.reachLeds == 19)          // suggested, no setup needed
         c.addPuttPreset(feet: 3)                                  // adding it again just selects it
         #expect(c.puttPresets.count == 6)
     }
 
     @Test func adjustSaveAndGoBackToSuggested() async {
         let (c, _, _) = await connect()
-        c.selectPuttPreset(preset(c, 10).id)                      // suggested 33
+        c.selectPuttPreset(preset(c, 10).id)                      // suggested 31
         c.commit(.reachLeds, 37)                                  // the golfer drags the amber dot
         #expect(c.puttReachIsUnsaved)
         c.savePuttReachToActivePreset()
@@ -592,16 +636,19 @@ import Foundation
         #expect(c.state.settings.active.reachLeds == 37)
         c.resetActivePuttPresetToSuggested()
         #expect(preset(c, 10).savedReachLeds == nil)
-        #expect(c.state.settings.active.reachLeds == 33)
+        #expect(c.state.settings.active.reachLeds == 31)
     }
 
     @Test func changingTheTempoMovesASuggestedLengthButNotASavedOne() async {
-        let (c, _, _) = await connect()                           // 5 ft, suggested 23 at 650 / 325
-        c.commit(.backswingMs, 800)                               // downswing 400: slower stroke, longer backswing
-        #expect(c.state.settings.active.reachLeds == PuttDistance.suggestedReachLeds(feet: 5, downswingMs: 400))
+        let (c, _, _) = await connect()                           // 5 ft, suggested 23 at 670 / 317
+        c.commit(.backswingMs, 800)                               // downswing 381: slower stroke, longer backswing
+        #expect(c.state.settings.active.downswingMs == 381)
+        #expect(c.state.settings.active.reachLeds
+                == PuttDistance.suggest(feet: 5, downswingMs: 381, release: 0, green: .default).reach)
+        #expect(c.state.settings.active.reachLeds == 28)          // 23.25 × 381 / 317 = 27.94
         #expect(!c.puttReachIsUnsaved)
         c.commit(.reachLeds, 20); c.savePuttReachToActivePreset() // now it is the golfer's own
-        c.commit(.backswingMs, 650)
+        c.commit(.backswingMs, 670)
         #expect(c.state.settings.active.reachLeds == 20)          // left alone
     }
 
@@ -693,7 +740,7 @@ import Foundation
             "mode:1",
             "backswingMs:800", "downswingMs:267", "reachLeds:60", "topHoldMs:0", "release:55", "followMs:300",
             "aim2Enabled:0", "aim2Led:70", "aim2When:1",
-            "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1", "tail:0", "through:0", "rollingStart:0",
+            "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1", "tail:0", "through:2", "rollingStart:0",
             "readActiveState",
         ])
     }

@@ -58,7 +58,10 @@ nonisolated struct Profile: Equatable, Sendable, Codable {
         aim2When    = try c.decodeIfPresent(Int.self, forKey: .aim2When) ?? 1
     }
 
-    static let puttDefault = Profile(650, 325, 23, 0, 0, 350, 0, 70, 1)   // 2:1 at the tour-average backswing, set up for a 5 ft putt; followMs is only "on"
+    /// The tour average (Marquardt 2007, the "Tour average" pro tempo: 670 / 317 ms, 2.1 : 1), set up
+    /// for a 5 ft putt (the suggestion at the default green is 23.25 LEDs). Release 0: uniform
+    /// acceleration. followMs is only "on". Firmware `PROFILE_DEFAULT_PUTT`.
+    static let puttDefault = Profile(670, 317, 23, 0, 0, 350, 0, 70, 1)
     static let fullDefault = Profile(800, 267, 60, 0, 55, 300, 0, 70, 1)    // Tour Tempo 24/8 (3:1), mid tour range; no top pause, as pros
 
     static func `default`(for mode: Mode) -> Profile {
@@ -111,8 +114,8 @@ nonisolated struct Profile: Equatable, Sendable, Codable {
     }
 }
 
-nonisolated extension Int {
-    func clamped(to range: ClosedRange<Int>) -> Int {
+nonisolated extension Comparable {
+    func clamped(to range: ClosedRange<Self>) -> Self {
         Swift.min(Swift.max(self, range.lowerBound), range.upperBound)
     }
 }

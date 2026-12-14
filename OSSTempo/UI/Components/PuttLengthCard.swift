@@ -5,7 +5,7 @@
 //  "How long is the putt?" One tap sets the backswing length for a 5 / 10 / 15 / 20 / 30 ft putt
 //  (or any length the golfer adds), starting from a suggested length that works straight away.
 //  Adjust the amber dot on the strip, then save the change as your own for that putt length or go
-//  back to the suggestion. Putt mode only: the tempo stays the same for every length (Grober), so
+//  back to the suggestion. Putt mode only: the tempo stays the same for every length, so
 //  this card and the backswing time are the whole setup.
 //
 

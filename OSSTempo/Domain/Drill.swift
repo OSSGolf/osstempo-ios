@@ -5,7 +5,7 @@
 //  Training drills: putts at set distances, so many at each, the list played for some rounds.
 //  "10 at 3 ft, 10 at 5, 10 at 10, 10 at 15" is one; "5 at 15 ft then 5 at 3, three times" is
 //  another. Each putt is one stroke with the backswing set for its distance
-//  (`PuttDistance.suggestedReachLeds`), so the drill is app-side only: the stick just plays the
+//  (`PuttDistance.suggest`), so the drill is app-side only: the stick just plays the
 //  strokes it is sent. Mirrors the web page's Training tab (`web/index.html`), clamps included.
 //
 //  Each distance also has a tempo (`DrillTempo`): Auto (Scheffler's short-putt tempo at 5 ft and
@@ -72,11 +72,11 @@ nonisolated enum DrillTempo: Hashable, Sendable {
     static let autoMenuTitle = "Auto"
     static let autoMenuDetail = "5 ft and under: Scheffler short; longer: Scheffler long"
 
-    /// "My tempo · 650 / 325 ms".
+    /// "My tempo · 670 / 317 ms".
     static func mineLabel(_ mine: DrillStrokeTempo) -> String { mineName + " · " + mine.numbers }
 
     /// The editor's line for a distance, after "Tempo: ": "Auto · Scheffler short · 475 / 300 ms",
-    /// "Tiger Woods 1 · 660 / 300 ms" or "My tempo · 650 / 325 ms".
+    /// "Tiger Woods 1 · 660 / 300 ms" or "My tempo · 670 / 317 ms".
     func editorLabel(feet: Double, mine: DrillStrokeTempo) -> String {
         switch self {
         case .auto:
@@ -89,7 +89,7 @@ nonisolated enum DrillTempo: Hashable, Sendable {
     }
 
     /// The run screen's line for the putt in play: the pro's label ("Scottie Scheffler, short putts ·
-    /// 475 / 300 ms", no "Auto"), or "My tempo · 650 / 325 ms".
+    /// 475 / 300 ms", no "Auto"), or "My tempo · 670 / 317 ms".
     func runLabel(feet: Double, mine: DrillStrokeTempo) -> String {
         preset(feet: feet)?.label ?? Self.mineLabel(mine)
     }

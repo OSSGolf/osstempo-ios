@@ -4,19 +4,20 @@
 //
 //  Putt-length presets: "I am practising a 10 ft putt" → how far back to take the putter.
 //
-//  The physics is Grober's distance-control result ("Resonance as a Means of Distance Control in
-//  Putting", arXiv:1103.2827): a resonant stroke keeps its TIME fixed for every putt and controls
-//  distance with backswing LENGTH alone, with
+//  The suggested length is distance model 2 (osstempo plan "Putt model v2", 3.1), the same chain
+//  as the web page. The stroke keeps its TIME for every putt and controls distance with backswing
+//  LENGTH. From the putt's length to the backswing:
 //
-//      head speed at impact = backswing length / (0.62 × downswing time)          (his eq. 15)
-//      roll distance ∝ (head speed)²  ⇒  roll distance ∝ (backswing length)²      (his eq. 16)
+//      a      = vs² / (2 · Stimp · 0.3048)              green deceleration; a Stimpmeter releases at 1.83 m/s
+//      a_eff  = max(a + (5/7) g · slope, a / 4)          rolling ball on a slope (uphill +)
+//      v_roll = √(2 · a_eff · D + 2 · a · past)          launch speed to stop `past` beyond the hole
+//      v_head = v_roll · 1.20 / 1.67                     skid factor over ball-to-head speed
+//      ideal  = cal · Td · v_head / (sigma · cm per LED) backswing = average downswing speed × time,
+//                                                        and the average is impact speed / sigma
 //
-//  The square law is his and is solid: four times the putt needs twice the backswing. Turning it
-//  into centimetres needs two things he deliberately leaves out, because they vary by green and
-//  putter, so the numbers below are a sensible STARTING POINT, not a measurement:
-//    - green speed: a Stimpmeter releases the ball at 1.83 m/s and reads how many feet it rolls;
-//    - how much faster the ball leaves than the putter head arrives.
-//  That is why every preset can be overridden and saved by the golfer, and reset to the suggestion.
+//  The chain is a STARTING POINT, not a measurement (the model checks within roughly -8 / +13 % of
+//  measured strokes, see the plan's 3.4): every preset can be overridden and saved by the golfer,
+//  and reset to the suggestion. The green inputs and the personal calibration are `GreenConditions`.
 //
 
 import Foundation
@@ -39,6 +40,39 @@ nonisolated struct PuttPreset: Identifiable, Codable, Equatable, Sendable {
     var label: String { PuttDistance.label(feet: feet) }
 }
 
+/// The green a suggested length is for, and the golfer's personal calibration. App settings, not
+/// stick settings. Field names as in the web page and the shared vectors.
+nonisolated struct GreenConditions: Equatable, Codable, Sendable {
+    /// Green speed: feet a Stimpmeter ball rolls. 6…14 in half-foot steps.
+    var stimp: Double
+    /// Slope along the line of the putt, in percent, uphill positive. −4…+4 in whole percent.
+    var slopePct: Double
+    /// How far past the hole the putt is aimed to finish, in inches, valued on a level green: 0, 6, 12 or 18.
+    var pastIn: Double
+    /// Personal calibration, a factor on the backswing. 0.75…1.35.
+    var cal: Double
+
+    static let `default` = GreenConditions(stimp: 10, slopePct: 0, pastIn: 12, cal: 1.0)
+
+    static let stimpRange: ClosedRange<Double> = 6...14
+    static let slopeRange: ClosedRange<Double> = -4...4
+    static let pastChoices: [Double] = [0, 6, 12, 18]
+    static let calRange: ClosedRange<Double> = 0.75...1.35
+
+    /// Inside the ranges and on the steps above (half-way between two past choices goes to the
+    /// shorter). A value that is not finite takes the default's.
+    func clamped() -> GreenConditions {
+        let d = Self.default
+        func finite(_ x: Double, _ fallback: Double) -> Double { x.isFinite ? x : fallback }
+        let stimp = ((finite(stimp, d.stimp) * 2).rounded() / 2).clamped(to: Self.stimpRange)
+        let slope = finite(slopePct, d.slopePct).rounded().clamped(to: Self.slopeRange)
+        let past = finite(pastIn, d.pastIn)
+        let nearest = Self.pastChoices.min { abs($0 - past) < abs($1 - past) } ?? d.pastIn
+        return GreenConditions(stimp: stimp, slopePct: slope, pastIn: nearest,
+                               cal: finite(cal, d.cal).clamped(to: Self.calRange))
+    }
+}
+
 nonisolated enum PuttDistance {
 
     /// The lengths every golfer starts with.
@@ -46,20 +80,64 @@ nonisolated enum PuttDistance {
     /// What a custom length is clamped to. The upper end is roughly where the strip runs out.
     static let feetRange: ClosedRange<Double> = 1...60
 
-    // Assumptions behind the suggested lengths (see the file header).
-    static let stimpFeet = 10.0                 // a medium-speed green
-    static let stimpReleaseSpeed = 1.83         // m/s: the ball's speed leaving a Stimpmeter
-    static let ballPerHeadSpeed = 1.6           // ball launch speed ÷ putter head speed at impact
-    /// Average ÷ impact head speed over a resonant downswing, 9√3/(8π) ≈ 0.62 (Grober eq. 14).
-    static let averageOverImpactSpeed = 9.0 * 3.0.squareRoot() / (8.0 * Double.pi)
+    /// The distance model the suggestions follow. `puttModelVersion` in UserDefaults records the one
+    /// the stored configurations were last migrated to (`PuttModelMigration`).
+    static let modelVersion = 2
 
-    /// Suggested backswing length, in LEDs, for a putt of `feet` at the given downswing time.
-    /// It depends on the tempo because a quicker stroke reaches the same head speed over less distance.
-    static func suggestedReachLeds(feet: Double, downswingMs: Int) -> Int {
-        let ballSpeed = stimpReleaseSpeed * (max(feet, 0) / stimpFeet).squareRoot()        // m/s
-        let headSpeed = ballSpeed / ballPerHeadSpeed
-        let meters = averageOverImpactSpeed * (Double(downswingMs) / 1000.0) * headSpeed
-        let leds = (meters * 100.0 / StrokeKinematics.cmPerLed).rounded()
+    // Distance model 2 (file header).
+    static let stimpReleaseSpeed = 1.83         // m/s: the ball's speed leaving a Stimpmeter
+    static let gravity = 9.81                   // m/s²
+    static let rollingFraction = 5.0 / 7.0      // of g along the slope, for a ball rolling without slipping
+    static let skidFactor = 1.20                // ball launch speed over its speed once rolling
+    static let ballPerHeadSpeed = 1.67          // ball launch speed over putter head speed at impact
+    private static let metresPerFoot = 0.3048
+    private static let metresPerInch = 0.0254
+
+    /// One suggested backswing, the contract the web page and the shared vectors use.
+    struct Suggestion: Equatable, Sendable {
+        /// The backswing in LEDs, unrounded.
+        let ideal: Double
+        /// `ideal` rounded and kept on the strip: what the stick is given.
+        let reach: Int
+        /// The putt needs more backswing than the strip has; `reach` is the longest it shows.
+        let exceedsStrip: Bool
+        /// Downhill steep enough that gravity cancels more than half the green's friction, where
+        /// the suggestion is less reliable.
+        let steep: Bool
+        /// The downhill slope, in percent, where `steep` starts on this green.
+        let steepLimitPct: Double
+    }
+
+    /// The suggested backswing for a putt of `feet` (callers keep it in `feetRange`; 0 is accepted)
+    /// with a `downswingMs` downswing at `release` (0…100) on `green` (clamped by the caller).
+    static func suggest(feet: Double, downswingMs: Int, release: Int, green: GreenConditions) -> Suggestion {
+        let a = stimpReleaseSpeed * stimpReleaseSpeed / (2 * green.stimp * metresPerFoot)
+        let alongSlope = rollingFraction * gravity * green.slopePct / 100
+        let aEff = max(a + alongSlope, a / 4)
+        let d = (feet.isFinite ? max(feet, 0) : 0) * metresPerFoot
+        let vRoll = (2 * aEff * d + 2 * a * green.pastIn * metresPerInch).squareRoot()
+        let vHead = vRoll * skidFactor / ballPerHeadSpeed
+        let k = 1 / StrokeKinematics.puttSigma(release01: Double(release) / 100)
+        let ideal = green.cal * k * (Double(downswingMs) / 1000) * vHead / (0.01 * StrokeKinematics.cmPerLed)
+        let range = Param.reachLeds.clampRange
+        let rounded = ideal.rounded()
+        let reach = rounded.isNaN ? range.lowerBound
+            : Int(min(max(rounded, Double(range.lowerBound)), Double(range.upperBound)))
+        return Suggestion(ideal: ideal, reach: reach,
+                          exceedsStrip: rounded > Double(range.upperBound),
+                          steep: -alongSlope > a / 2,
+                          steepLimitPct: 100 * a / (2 * rollingFraction * gravity))
+    }
+
+    /// Distance model 1's suggestion (Grober's resonant stroke, 0.62 average over impact speed,
+    /// ball 1.6 × head, Stimp 10, ball stopping at the hole), exactly as it was stored. Kept only so
+    /// `PuttModelMigration` can tell which stored configurations were following it; nothing else
+    /// may call it. Its own 0.6944 cm per LED is part of reproducing the stored numbers.
+    static func legacySuggestedReachLeds(feet: Double, downswingMs: Int) -> Int {
+        let ballSpeed = 1.83 * (max(feet, 0) / 10.0).squareRoot()                        // m/s
+        let headSpeed = ballSpeed / 1.6
+        let meters = 9.0 * 3.0.squareRoot() / (8.0 * Double.pi) * (Double(downswingMs) / 1000.0) * headSpeed
+        let leds = (meters * 100.0 / 0.6944).rounded()
         return Int(leds).clamped(to: Param.reachLeds.clampRange)
     }
 

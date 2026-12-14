@@ -9,9 +9,9 @@ import Testing
 @Suite struct TempoSettingsTests {
 
     @Test func ratioAndStroke() {
-        let s = TempoSettings()  // putt default 650/325
-        #expect(s.tempoRatio == 2.0)
-        #expect(s.strokeMs == 975)
+        let s = TempoSettings()  // putt default 670/317
+        #expect(s.tempoRatio == 670.0 / 317.0)
+        #expect(s.strokeMs == 987)
 
         var full = s
         full.mode = .full        // 800/267: Tour Tempo 24/8

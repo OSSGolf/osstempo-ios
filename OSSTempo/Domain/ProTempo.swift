@@ -15,8 +15,10 @@
 //  `PuttPreset` (putt LENGTHS).
 //
 //  `PuttTempo` is the ratio coupling: when the backswing time changes, the downswing follows at the
-//  ratio the stroke already had, snapped to one decimal so the default 2:1 stays exactly 2:1 and a
-//  stepper hold cannot drift it. Full swing has no coupling: its backswing and downswing are independent.
+//  ratio the stroke already had, snapped to one decimal so a stepper hold cannot drift it. The snap
+//  means a tempo off the one-decimal grid does not round-trip: the default 670 / 317 (2.11) couples at
+//  2.1, so one step up and back down gives 670 / 319, which no longer reads as "Tour average". Full
+//  swing has no coupling: its backswing and downswing are independent.
 //
 
 import Foundation

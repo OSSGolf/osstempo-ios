@@ -33,6 +33,10 @@ final class TempoController {
     private(set) var puttPresets: [PuttPreset] = []
     private(set) var activePuttPresetID: UUID?
 
+    /// The green every suggested putt length is for, with the golfer's calibration. The default
+    /// green for now: nothing sets it yet (the Green card will, through one guarded path).
+    private(set) var green: GreenConditions = .default
+
     /// When the stick's auto-off timer is due, as mirrored here; nil when none is running. The
     /// timer lives on the stick. This is only what the countdown on screen is drawn from, started
     /// from the minutes the app wrote and re-aligned with the minutes left the stick reports.
@@ -109,11 +113,14 @@ final class TempoController {
         let presets = Self.loadPuttPresets(defaults)
         puttPresets = presets
         // Default to the 5 ft putt, which is what a fresh stick is set up for.
-        activePuttPresetID = defaults.string(forKey: Keys.activePuttPresetID).flatMap(UUID.init)
+        let activePresetID = defaults.string(forKey: Keys.activePuttPresetID).flatMap(UUID.init)
             .flatMap { id in presets.contains { $0.id == id } ? id : nil }
             ?? presets.first?.id
+        activePuttPresetID = activePresetID
 
-        let loaded = store.load()   // local: reading the @Observable property here would touch self
+        // Locals: reading the @Observable properties here would touch self.
+        let loaded = Self.migratedToPuttModel(store.load(), presets: presets, activePresetID: activePresetID,
+                                              store: store, defaults: defaults)
         configurations = loaded
         activeConfigID = defaults.string(forKey: Keys.activeConfigID).flatMap(UUID.init)
         if !loaded.isEmpty { defaults.set(true, forKey: Keys.hasSeeded) }
@@ -145,6 +152,18 @@ final class TempoController {
         }
     }
 
+    /// Once per install: move the stored configurations to putt model 2 (`PuttModelMigration`), saving
+    /// only if that changed one, so an empty first launch writes no file. A missing version is model 1.
+    private static func migratedToPuttModel(_ loaded: [Configuration], presets: [PuttPreset], activePresetID: UUID?,
+                                            store: ConfigurationStore, defaults: UserDefaults) -> [Configuration] {
+        let version = defaults.object(forKey: Keys.puttModelVersion) as? Int ?? 1
+        guard version < PuttDistance.modelVersion else { return loaded }
+        let migrated = PuttModelMigration.migrate(configs: loaded, presets: presets, activePresetID: activePresetID)
+        if migrated != loaded { store.save(migrated) }
+        defaults.set(PuttDistance.modelVersion, forKey: Keys.puttModelVersion)
+        return migrated
+    }
+
     /// Reference wrapper so the AsyncStream iterator can be advanced across `await`
     /// without mutating a MainActor-isolated stored property. Used single-threaded.
     nonisolated private final class EventPuller: @unchecked Sendable {
@@ -164,6 +183,8 @@ final class TempoController {
         static let flipPrefix = "flip."
         static let puttPresets = "puttPresets"
         static let activePuttPresetID = "activePuttPresetID"
+        /// The putt model the stored configurations were last migrated to; absent = 1.
+        static let puttModelVersion = "puttModelVersion"
     }
 
     func stop() {
@@ -571,11 +592,11 @@ final class TempoController {
             let token = mintAndTrack(param, v)
             writeScheduler.commit(param, v, token)
         }
-        // Putt: a backswing time carries the downswing with it, and the stroke stays a pure pendulum.
+        // Putt: a backswing time carries the downswing with it, and release stays 0 (uniform acceleration).
         if param == .backswingMs, state.settings.mode == .putt, let derived = puttDownswing {
             let followedSuggestion = isOnSuggestedPuttReach      // read BEFORE the downswing moves the suggestion
             if state.settings.active.downswingMs != derived { commit(.downswingMs, derived) }
-            if state.settings.active.release != 0 { commit(.release, 0) }   // pure pendulum, no lag shaping
+            if state.settings.active.release != 0 { commit(.release, 0) }   // no late-hit shaping on the putt
             // A quicker stroke needs less backswing for the same putt, so a preset that was on its
             // suggested length follows the tempo. One the golfer saved for themselves is left alone.
             if followedSuggestion, let preset = activePuttPreset {
@@ -615,7 +636,9 @@ final class TempoController {
 
     /// The downswing a putt backswing edit to `value` carries with it, or nil when `param` is not
     /// the putt backswing. The downswing keeps the ratio the stroke had BEFORE the edit, snapped to
-    /// one decimal (`PuttTempo`), so 650 / 325 → 700 gives 350 and Woods' 660 / 300 → 700 gives 318.
+    /// one decimal (`PuttTempo`), so the default 670 / 317 (2.1) → 900 gives 429 and Woods' 660 / 300
+    /// (2.2) → 700 gives 318. The snap means a round trip need not return to the same pair: 670 / 317
+    /// → 680 → 670 lands on 670 / 319.
     /// Editing the downswing alone changes only the downswing, and with it the ratio.
     private func coupledPuttDownswing(_ param: Param, _ value: Int) -> Int? {
         guard param == .backswingMs, state.settings.mode == .putt else { return nil }
@@ -655,18 +678,27 @@ final class TempoController {
 
     // MARK: Putt-length presets
 
-    private var puttDownswingMs: Int { state.settings.profiles[Int(Mode.putt.rawValue)].downswingMs }
-    private var puttReachLeds: Int { state.settings.profiles[Int(Mode.putt.rawValue)].reachLeds }
+    private var puttProfile: Profile { state.settings.profiles[Int(Mode.putt.rawValue)] }
+    private var puttReachLeds: Int { puttProfile.reachLeds }
 
     var activePuttPreset: PuttPreset? { puttPresets.first { $0.id == activePuttPresetID } }
 
-    /// The suggested backswing length for a preset at the current putt tempo.
-    func suggestedPuttReach(for preset: PuttPreset) -> Int {
-        PuttDistance.suggestedReachLeds(feet: preset.feet, downswingMs: puttDownswingMs)
+    /// The suggested backswing length for a putt of `feet` with `tempo`'s downswing and release, on
+    /// the current green. Every suggestion the app makes comes from here.
+    private func suggestedReach(feet: Double, tempo: Profile) -> Int {
+        PuttDistance.suggest(feet: feet, downswingMs: tempo.downswingMs, release: tempo.release, green: green).reach
     }
 
+    /// The suggested backswing length for a preset at the current putt tempo.
+    func suggestedPuttReach(for preset: PuttPreset) -> Int { suggestedReach(feet: preset.feet, tempo: puttProfile) }
+
     /// The backswing length a preset stands for: the golfer's own if they saved one, else the suggestion.
-    func puttReach(for preset: PuttPreset) -> Int { preset.savedReachLeds ?? suggestedPuttReach(for: preset) }
+    func puttReach(for preset: PuttPreset) -> Int { puttReach(for: preset, tempo: puttProfile) }
+
+    /// The same, for a putt played with `tempo` (a default profile that is about to be written).
+    private func puttReach(for preset: PuttPreset, tempo: Profile) -> Int {
+        preset.savedReachLeds ?? suggestedReach(feet: preset.feet, tempo: tempo)
+    }
 
     /// True when the stick's backswing length differs from what the active preset stands for,
     /// i.e. the golfer has adjusted it and not yet saved or discarded the change.
@@ -755,10 +787,13 @@ final class TempoController {
     var isTrainerConnected: Bool { isDeviceConnected }
 
     /// The backswing length for a putt of `feet` played with a `downswingMs` downswing: the
-    /// suggestion for that tempo, exactly as the web page's drills use it. A length saved on a putt
-    /// preset is not used, so a drill plays the same on the phone and in the browser.
+    /// suggestion for that tempo (at the putt settings' release, which a drill leaves alone), exactly
+    /// as the web page's drills use it. A length saved on a putt preset is not used, so a drill plays
+    /// the same on the phone and in the browser.
     func drillReach(feet: Double, downswingMs: Int) -> Int {
-        PuttDistance.suggestedReachLeds(feet: feet, downswingMs: downswingMs)
+        var tempo = puttProfile
+        tempo.downswingMs = downswingMs
+        return suggestedReach(feet: feet, tempo: tempo)
     }
 
     /// The golfer's own putt tempo, a drill's "My tempo": the active configuration's if it is a putt
@@ -890,7 +925,10 @@ final class TempoController {
     @discardableResult
     func addConfiguration(mode: Mode) -> UUID {
         let base = mode == .putt ? "Putt" : "Full swing"
-        let config = Configuration.makeDefault(mode: mode, name: uniqueName(base), sortIndex: nextSortIndex())
+        var config = Configuration.makeDefault(mode: mode, name: uniqueName(base), sortIndex: nextSortIndex())
+        if mode == .putt, let preset = activePuttPreset {        // on the length in use, as the stick will be
+            config.profile.reachLeds = puttReach(for: preset, tempo: config.profile)
+        }
         configurations.append(config)
         store.save(configurations)
         activate(config.id)
@@ -1017,7 +1055,10 @@ final class TempoController {
     func resetToDefaults() {
         for p in Param.perModeParams { writeScheduler.cancelPending(p) }
         state.pending = [:]; state.inFlightValue = [:]
-        let activeDefault = Profile.default(for: state.settings.mode)
+        var activeDefault = Profile.default(for: state.settings.mode)
+        if state.settings.mode == .putt, let preset = activePuttPreset {   // the length in use, at the default tempo
+            activeDefault.reachLeds = puttReach(for: preset, tempo: activeDefault)
+        }
         let globalsDefault = GlobalSettings.default
 
         for p in Self.globalParams {

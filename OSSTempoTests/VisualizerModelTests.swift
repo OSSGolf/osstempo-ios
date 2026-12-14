@@ -42,7 +42,7 @@ import Testing
     }
 
     @Test func ratioText() {
-        #expect(VisualizerModel.ratioText(TempoSettings(mode: .putt)) == "2.0 : 1")
+        #expect(VisualizerModel.ratioText(TempoSettings(mode: .putt)) == "2.1 : 1")
         var full = TempoSettings(); full.mode = .full
         #expect(VisualizerModel.ratioText(full) == "3.0 : 1")
     }
@@ -51,14 +51,14 @@ import Testing
         let s = TempoSettings(mode: .putt)
         let d = VisualizerModel.reduceMotionDiagram(s)
         #expect(d.reachLeds == 23)
-        #expect(d.ratioText == "2.0 : 1")
+        #expect(d.ratioText == "2.1 : 1")
         #expect(d.dots == VisualizerModel.referenceDots(s))
     }
 
     @Test func accessibilitySummaryContents() {
         let summary = VisualizerModel.accessibilitySummary(TempoSettings(mode: .putt), .loop)
         #expect(summary.contains("Putt mode"))
-        #expect(summary.contains("2.0 : 1"))
+        #expect(summary.contains("2.1 : 1"))
         #expect(summary.contains("23 LEDs"))
         #expect(summary.contains("Running"))
     }
