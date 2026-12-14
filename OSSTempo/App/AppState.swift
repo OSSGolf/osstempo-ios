@@ -89,6 +89,17 @@ nonisolated struct AppState: Equatable {
         )
     }
 
+    /// `settings` as the connected stick plays them, for everything that previews the stroke (the
+    /// strips, the glyphs, the derived follow-through time). Firmware without …0016 always holds
+    /// impact speed after the ball, whatever the app holds, so it is previewed as constant speed.
+    /// Edits still read and write `settings`.
+    var playedSettings: TempoSettings {
+        guard unsupportedParams.contains(.through) else { return settings }
+        var s = settings
+        s.global.throughMode = StrokeKinematics.throughConstant
+        return s
+    }
+
     /// Whether the connected stick can be turned off and on from the app. The off state arrived in
     /// the same firmware as the auto-off timer; older firmware reads `Control.off` as Set point, so
     /// the timer characteristic being present is what says an off state exists.

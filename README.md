@@ -139,7 +139,11 @@ top pause. The full-swing default is 800 / 267 ms with no top pause (Tour Tempo 
 ball: 0 = pendulum (the downswing's last leg mirrored through the ball, so it takes
 the same time and comes to rest at the finish), 2 = tour finish, the default (the putt coasts through the ball, then
 slows to rest 1.78x the backswing past it over 1.59x the downswing, both shortened together past a
-40 LED backswing so the finish stays on the strip; a full swing plays it as pendulum), or 1 = constant speed (holds impact speed, so it finishes sooner). Full swing keeps its
+40 LED backswing so the finish stays on the strip; a full swing plays it as pendulum), or 1 = constant speed (holds impact speed, so it finishes sooner). The picker offers Tour finish,
+Pendulum and Constant speed for a putt, and Pendulum and Constant speed for a full swing, where
+Pendulum shows for 0 or 2 and writes 2 so the putt keeps its tour finish (`ThroughStyle`). A stick
+without `0016` always holds impact speed, so it is previewed as constant speed
+(`AppState.playedSettings`). Full swing keeps its
 own downswing, release and top-hold controls.
 
 **Putt-length presets.** In putt mode the Putt length card offers 5 / 10 / 15 / 20 / 30 ft, plus

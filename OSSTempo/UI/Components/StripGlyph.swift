@@ -31,6 +31,8 @@ struct StripGlyph: View {
     let aspect: StripAspect
     /// Amber (top-of-backswing) position as a fraction of the strip width, from center + reach.
     var amberFrac: Double = 0.80
+    /// Where the through-swing comes to rest, as a fraction of the strip width (`finishFrac(_:)`).
+    var finishFrac: Double = 0.20
     /// Mirror the glyph with the hero strip. These are little pictures of the same 144-LED layout,
     /// drawn in the same visual language and sitting on the same screen — so if the strip above
     /// runs right-to-left and these still run left-to-right, they contradict each other.
@@ -48,6 +50,14 @@ struct StripGlyph: View {
         min(max(StripGeometry(flipped: false).xFrac(ledFromCenter: Double(reachLeds)), 0.5), 0.97)
     }
 
+    /// The finish's unmirrored position, where the stroke's own kinematics put it: the far strip end
+    /// for a full swing, `puttFinishLeds` past the ball for a putt (the tour finish 1.78× the reach,
+    /// on LED 0 once shortened; the reach for the other styles). Kept clear of the very end, as amber is.
+    static func finishFrac(_ s: TempoSettings) -> Double {
+        let leds = s.mode == .full ? StrokeKinematics.center : StrokeKinematics.puttFinishLeds(s)
+        return min(max(StripGeometry(flipped: false).xFrac(ledFromCenter: -leds), 0.03), 0.5)
+    }
+
     var body: some View {
         Canvas { ctx, size in draw(ctx, size) }
             .frame(height: 20)
@@ -57,7 +67,7 @@ struct StripGlyph: View {
     /// Amber's drawn position. Every other landmark is expressed relative to this or to centre,
     /// so mirroring here mirrors the whole glyph — arrows, bars and hold marks included.
     private var amber: Double { flipped ? 1 - amberFrac : amberFrac }
-    private var followFrac: Double { 1 - amber }        // mirror of amber across center
+    private var followFrac: Double { flipped ? 1 - finishFrac : finishFrac }
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize) {
         let midY = size.height / 2

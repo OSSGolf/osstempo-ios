@@ -678,6 +678,15 @@ intent.
   `PuttSuggestionModel`) is the helper a green change will reuse. `legacySuggestedReachLeds` keeps
   model 1, with its own 0.6944 cm per LED, for the migration alone. `StoredLibrary.currentVersion` is
   2 for the record; `load()` ignores it.
+- **Through-swing picker for kinematics 2** (2026-12-14, shared spec with the web page). `ThroughStyle`
+  (in `TempoCard.swift`, pure) offers Tour finish, Pendulum, Constant speed for a putt and Pendulum,
+  Constant speed for a full swing; the full swing shows Pendulum for 0 or 2 and writes 2 for it, so the
+  shared setting keeps the putt's tour finish. Captions are the web page's, plus "At this backswing the
+  finish is shortened to stay on the strip." while `tourScale < 1`. `StripGlyph.finishFrac` draws the
+  finish at the kinematics' own position (`puttFinishLeds`; the strip end for a full swing; the ball
+  for the finish hold with no follow-through) instead of mirroring amber. Every preview (both strips,
+  the Tempo card, the glyphs) reads `AppState.playedSettings`, which plays a stick without `0016` as
+  constant speed, as that firmware does; edits still go through `settings`.
 - **`0018` rolling start** (2026-11-18, tracking a firmware change). u8, global, optional,
   persisted on the stick, default 0, wired exactly like `0016 through`: `Param.rollingStart`,
   `GlobalSettings.startMode` (so a `Configuration` saves it and one written before it existed

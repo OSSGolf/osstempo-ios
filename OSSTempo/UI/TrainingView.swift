@@ -46,7 +46,7 @@ struct TrainingView: View {
     /// The stick as drawn on screen. Watch-only here: each putt sets the backswing, so a drag would
     /// be overwritten by the next one.
     private var strip: some View {
-        var s = state.settings
+        var s = state.playedSettings
         s.mode = .putt
         return SectionCard {
             StripView(settings: s, control: state.control, reachDragActive: false,

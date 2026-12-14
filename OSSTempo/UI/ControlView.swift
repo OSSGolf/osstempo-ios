@@ -53,7 +53,7 @@ struct ControlView: View {
 
                 SectionCard {
                     StripView(
-                        settings: s,
+                        settings: state.playedSettings,
                         control: state.control,
                         reachDragActive: state.reachDragActive,
                         onReachBegin: { controller.beginReachPreview() },
@@ -93,7 +93,7 @@ struct ControlView: View {
                                    onReset: { controller.resetActivePuttPresetToSuggested() })
                 }
 
-                TempoCard(settings: s,
+                TempoCard(settings: state.playedSettings,
                           selectedProTempo: controller.selectedProTempo,
                           flipped: state.flip != 0,
                           throughSupported: !state.unsupportedParams.contains(.through),
@@ -376,6 +376,8 @@ struct ControlView: View {
     private func glyph(_ p: Param) -> StripGlyph {
         StripGlyph(aspect: p.glyphAspect,
                    amberFrac: StripGlyph.amberFrac(reachLeds: s.active.reachLeds),
+                   // The finish hold rests where the stroke ends: on the ball with no follow-through.
+                   finishFrac: s.active.followMs > 0 ? StripGlyph.finishFrac(state.playedSettings) : 0.5,
                    flipped: state.flip != 0,
                    showExtent: s.mode == .full,
                    brightnessFrac: Double(s.global.brightness) / 255.0)
