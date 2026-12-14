@@ -85,10 +85,6 @@ private final class RecordingCues: DrillCues {
         await TestSync.drain(rig.controller) { rig.runner.run?.phase != .stroke }
     }
 
-    private func controlWrites(_ fake: FakeTransport) -> [Int] {
-        fake.receivedCommands.compactMap { if case .write(.control, let v, _) = $0 { return v }; return nil }
-    }
-
     /// The per-value writes sent since `from`, in order.
     private func writes(_ fake: FakeTransport, from: Int = 0) -> [(Param, Int)] {
         fake.receivedCommands.dropFirst(from).compactMap { if case .write(let p, let v, _) = $0 { return (p, v) }; return nil }

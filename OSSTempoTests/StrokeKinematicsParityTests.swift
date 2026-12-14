@@ -33,12 +33,11 @@ private final class TestBundleAnchor {}
 
     @Test func easingMatchesGoldenOracle() throws {
         let rows = try Self.goldenRows()
-        #expect(rows.count >= 50)
+        #expect(rows.count >= 40)
         for row in rows {
             let actual: Double
             switch row.fn {
             case "easeInOut": actual = StrokeKinematics.easeInOut(row.phase)
-            case "easeOut":   actual = StrokeKinematics.easeOut(row.phase)
             case "dropEase":  actual = StrokeKinematics.dropEase(row.phase, release01: row.release)
             default: Issue.record("unknown fn \(row.fn)"); continue
             }

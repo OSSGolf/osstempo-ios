@@ -28,9 +28,6 @@ nonisolated enum StrokeKinematics {
     /// Zero velocity at both ends — used at turnarounds.
     static func easeInOut(_ p: Double) -> Double { 0.5 - 0.5 * cos(p * .pi) }
 
-    /// Fast → slow (decelerate to a stop). Firmware `sinf(ph*π/2)`.
-    static func easeOut(_ p: Double) -> Double { sin(p * .pi / 2.0) }
-
     /// Drop-to-impact shape: blends free pendulum (release 0) → late lag (release 1).
     /// Both ends start at zero velocity and reach 1 at impact, so tempo is unchanged.
     static func dropEase(_ p: Double, release01: Double) -> Double {

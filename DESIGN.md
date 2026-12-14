@@ -250,7 +250,6 @@ A `nil` decode is **dropped** by the transport (no `.value` emitted). Most heavi
 ```swift
 enum StrokeKinematics {
   static func easeInOut(_ p:Double)->Double      // 0.5 - 0.5*cos(p*π)
-  static func easeOut(_ p:Double)->Double        // sin(p*π/2)
   static func dropEase(_ p:Double, release01:Double)->Double  // pend=1-cos(p*π/2); pend+(p⁴-pend)*rel
   static func position(at t:TimeInterval,_ s:TempoSettings)->Double  // normalized [-1,1]
   static func cycleDuration(_ s:TempoSettings)->TimeInterval         // 2*getReady + stroke + hold + rest
