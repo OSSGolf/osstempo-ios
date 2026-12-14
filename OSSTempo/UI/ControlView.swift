@@ -97,6 +97,7 @@ struct ControlView: View {
                           selectedProTempo: controller.selectedProTempo,
                           flipped: state.flip != 0,
                           throughSupported: !state.unsupportedParams.contains(.through),
+                          kinematics: state.kinematics,
                           onDrag: { controller.drag($0, $1) },
                           onCommit: { controller.commit($0, $1) },
                           onSetFollowThrough: { controller.setFollowThrough($0) },

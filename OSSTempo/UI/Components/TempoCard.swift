@@ -9,7 +9,8 @@
 //  Follow-through is an on/off, not a time: the comet leaves the ball at the speed it had at
 //  impact and then coasts and slows to the tour finish, mirrors the downswing (pendulum) or holds
 //  that speed (constant), so its duration follows from the downswing
-//  (StrokeKinematics.followDurationMs). The row shows that derived time so the number is still visible.
+//  (StrokeKinematics.followDurationMs). The row shows that derived time so the number is still visible,
+//  except on a stick whose stroke model differs from the preview: there a notice says so instead.
 //
 
 import SwiftUI
@@ -34,9 +35,12 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
     }
 
     /// The value a pick writes. A full-swing Pendulum writes 2, which the full swing plays as the
-    /// pendulum, so the putt, which shares this one setting, keeps its tour finish.
-    static func value(picking style: ThroughStyle, mode: Mode) -> Int {
-        mode == .full && style == .pendulum ? ThroughStyle.tour.rawValue : style.rawValue
+    /// pendulum, so the putt, which shares this one setting, keeps its tour finish. An older stick
+    /// may be firmware that predates value 2 and clamps it to constant speed, so there it writes 0,
+    /// which every firmware with …0016 plays as the pendulum.
+    static func value(picking style: ThroughStyle, mode: Mode, stick: StickKinematics) -> Int {
+        guard mode == .full, style == .pendulum else { return style.rawValue }
+        return stick == .older ? ThroughStyle.pendulum.rawValue : ThroughStyle.tour.rawValue
     }
 
     /// True when the tour finish shows and is shortened, length and time together, to stay on the
@@ -76,6 +80,7 @@ struct TempoCard: View {
     let selectedProTempo: ProTempo?    // the entry the profile holds, ties broken by the last pick; nil = Custom
     let flipped: Bool                  // mirror the mini strip glyphs with the hero strip
     let throughSupported: Bool         // false on firmware older than the through-swing setting (…0016)
+    let kinematics: StickKinematics    // the connected stick's stroke model against the preview's
     let onDrag: (Param, Int) -> Void
     let onCommit: (Param, Int) -> Void
     let onSetFollowThrough: (Bool) -> Void
@@ -110,6 +115,7 @@ struct TempoCard: View {
             rowDivider
             followThroughRow
             if settings.active.followMs > 0 { throughStyleRow }
+            if let notice = kinematics.notice { KinematicsNotice(text: notice) }   // in both modes, follow-through or not
         }
     }
 
@@ -198,7 +204,7 @@ struct TempoCard: View {
         return VStack(alignment: .leading, spacing: 6) {
             Picker("Through-swing", selection: Binding(
                 get: { style },
-                set: { onCommit(.through, ThroughStyle.value(picking: $0, mode: mode)) }
+                set: { onCommit(.through, ThroughStyle.value(picking: $0, mode: mode, stick: kinematics)) }
             )) {
                 ForEach(ThroughStyle.choices(for: mode)) { Text($0.label).tag($0) }
             }
@@ -220,7 +226,7 @@ struct TempoCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Follow-through").font(Fonts.label(.subheadline, weight: .medium))
-                    if on {
+                    if on, kinematics.timesMatchPreview {   // another stroke model's time is not this one
                         Text("\(StrokeKinematics.followDurationMs(settings)) ms")
                             .font(Fonts.readoutRegular(13))
                             .foregroundStyle(Theme.textSecondary)
@@ -254,5 +260,21 @@ struct TempoCard: View {
                    finishFrac: StripGlyph.finishFrac(settings),
                    flipped: flipped,
                    showExtent: settings.mode == .full)
+    }
+}
+
+/// The inline notice for a stick whose stroke model differs from the preview (`StickKinematics.notice`):
+/// under the through-swing picker and on the Training setup card. Plain text, never a toast, so it
+/// stays for as long as it is true and VoiceOver reads it in place.
+struct KinematicsNotice: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle")
+            .font(.caption).foregroundStyle(Theme.amber)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
     }
 }

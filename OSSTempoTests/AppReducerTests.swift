@@ -242,4 +242,61 @@ import Foundation
         #expect(s.firmwareVersion == nil)                              // a fact about a link we no longer have
         #expect(s.firmwareModel == nil)
     }
+
+    // MARK: The stick's stroke model (kin<N> in the Firmware Revision)
+
+    private func reduced(_ s: AppState, _ events: BLEEvent...) -> AppState {
+        events.reduce(s) { AppReducer.reduce($0, .ble($1)).0 }
+    }
+
+    @Test func theStrokeModelIsUnknownUntilTheStickAnswers() {
+        #expect(AppState.initial(hasPrimed: true, lastPeripheralID: nil).kinematics == .unknown)
+        #expect(base(.connected).kinematics == .unknown)
+    }
+
+    @Test func aCurrentRevisionIsCurrent() {
+        let s = reduced(base(.connected), .firmware(version: "abc1234 kin\(StrokeKinematics.kinematicsVersion) Dec 14 2026 10:00:00", model: nil))
+        #expect(s.kinematics == .current)
+        #expect(s.kinematics.notice == nil)
+    }
+
+    @Test func aRevisionWithoutTheTokenIsOlder() {
+        let s = reduced(base(.connected), .firmware(version: "abc1234 Nov 16 2026 14:23:28", model: nil))
+        #expect(s.kinematics == .older)
+        #expect(s.kinematics.notice == "This stick plays the older putt stroke. Reflash it to match the preview.")
+    }
+
+    @Test func aLowerTokenIsOlder() {
+        #expect(reduced(base(.connected), .firmware(version: "abc1234 kin1 Dec 14 2026 10:00:00", model: nil)).kinematics == .older)
+    }
+
+    @Test func noFirmwareRevisionIsOlder() {
+        let s = reduced(base(.connecting(id)), .firmwareUnreported)
+        #expect(s.kinematics == .older)
+        #expect(s.firmwareVersion == nil)                              // nothing to show in Diagnostics either
+    }
+
+    @Test func aHigherTokenAsksForTheAppToBeUpdated() {
+        let s = reduced(base(.connected), .firmware(version: "abc1234 kin\(StrokeKinematics.kinematicsVersion + 1) Jan  2 2027 09:00:00", model: nil))
+        #expect(s.kinematics == .newer)
+        #expect(s.kinematics.notice == "Update the app to match this stick.")
+    }
+
+    @Test func aModelNumberAloneLeavesTheStrokeModelUnknown() {
+        let s = reduced(base(.connected), .firmware(version: nil, model: "generic-esp32"))
+        #expect(s.kinematics == .unknown)
+        // ...and does not undo a revision already read.
+        let both = reduced(base(.connected), .firmware(version: "abc1234 kin1 x", model: nil),
+                           .firmware(version: nil, model: "generic-esp32"))
+        #expect(both.kinematics == .older)
+    }
+
+    @Test func theStrokeModelIsClearedOnDisconnect() {
+        for answer in [BLEEvent.firmwareUnreported, .firmware(version: "abc1234 kin\(StrokeKinematics.kinematicsVersion) x", model: nil),
+                       .firmware(version: "abc1234 kin99 x", model: nil)] {
+            let s = reduced(base(.connected), answer, .disconnected(reason: nil))
+            #expect(s.kinematics == .unknown, "\(answer)")
+            #expect(s.kinematics.notice == nil)
+        }
+    }
 }

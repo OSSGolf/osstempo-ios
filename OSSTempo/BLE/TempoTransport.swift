@@ -78,8 +78,12 @@ nonisolated enum BLEEvent: Sendable, Equatable {
     /// What the stick says it is running, from the standard Device Information Service (0x180A):
     /// Firmware Revision (0x2A26) and Model Number (0x2A24). Each arrives on its own read, so a nil
     /// field means "not in this event", not "absent". A stick that never sends one predates the
-    /// service. Purely informational: nothing gates on it.
+    /// service. Nothing gates on it; the version's `kin<N>` word sets `AppState.kinematics`.
     case firmware(version: String?, model: String?)
+    /// The stick has no Firmware Revision to give: no Device Information Service, no 0x2A26 in it,
+    /// or a read of it that failed or came back empty. Such firmware predates the `kin<N>` word, so
+    /// it plays kinematics 1. Without this event such a stick would read as unknown for good.
+    case firmwareUnreported
     case value(Param, Int)
     case writeAck(WriteToken), writeFailed(Param, token: WriteToken)
     case disconnected(reason: String?)

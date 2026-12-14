@@ -16,6 +16,50 @@ nonisolated enum ConnectionState: Equatable {
     case reconnecting(attempt: Int)     // 1...3
 }
 
+/// The connected stick's stroke model against the one this app previews
+/// (`StrokeKinematics.kinematicsVersion`), from the `kin<N>` word in its Firmware Revision.
+nonisolated enum StickKinematics: Equatable, Sendable {
+    case unknown        // not answered yet, or no stick
+    case older          // plays an older stroke than the preview: reflash it
+    case current
+    case newer          // plays a stroke this app does not know: update the app
+
+    /// The stick named by `revision`, its Firmware Revision string. A string without a `kin<N>`
+    /// word, or none at all (no Device Information Service, or no Firmware Revision), is model 1.
+    init(revision: String?) {
+        let stick = revision.flatMap(Self.version(inRevision:)) ?? 1
+        let app = StrokeKinematics.kinematicsVersion
+        self = stick < app ? .older : stick > app ? .newer : .current
+    }
+
+    /// N from the first whitespace-delimited word `kin<N>` (N ASCII digits) in `revision`, or nil.
+    /// The same as the web page's `/(?:^|\s)kin(\d+)(?=\s|$)/` with `parseInt`: "kin02" is 2, and a
+    /// number too large for Int reads as `Int.max`, newer than any app.
+    static func version(inRevision revision: String) -> Int? {
+        for word in revision.split(whereSeparator: \.isWhitespace) where word.hasPrefix("kin") {
+            let digits = word.dropFirst(3)
+            guard !digits.isEmpty, digits.unicodeScalars.allSatisfy(Self.asciiDigits.contains) else { continue }
+            return Int(digits) ?? Int.max
+        }
+        return nil
+    }
+
+    private static let asciiDigits: ClosedRange<Unicode.Scalar> = "0"..."9"
+
+    /// The inline notice for a stick whose stroke differs from the preview, else nil.
+    var notice: String? {
+        switch self {
+        case .older:            return "This stick plays the older putt stroke. Reflash it to match the preview."
+        case .newer:            return "Update the app to match this stick."
+        case .unknown, .current: return nil
+        }
+    }
+
+    /// Whether the app's derived times (the follow-through) are the stick's. Not for a stick on
+    /// another stroke model, whose times this app cannot compute.
+    var timesMatchPreview: Bool { notice == nil }
+}
+
 nonisolated struct AppState: Equatable {
     var connection: ConnectionState
     var settings: TempoSettings
@@ -54,6 +98,10 @@ nonisolated struct AppState: Equatable {
     /// answers, and nil for good on firmware that predates the service. Cleared on disconnect.
     var firmwareVersion: String?
     var firmwareModel: String?
+
+    /// The connected stick's stroke model against the preview's, from `firmwareVersion` (or its
+    /// absence: `.firmwareUnreported`). Unknown until the stick answers; cleared on disconnect.
+    var kinematics: StickKinematics = .unknown
 
     var discovered: [DiscoveredDevice]
     var previewActive: Bool

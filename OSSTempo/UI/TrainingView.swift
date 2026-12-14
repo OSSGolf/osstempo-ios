@@ -70,6 +70,7 @@ struct TrainingView: View {
                 .font(Fonts.label(.footnote, weight: .regular))
                 .foregroundStyle(Theme.textSecondary)
                 .accessibilityIdentifier(A11yID.drillSummary)
+            if let notice = state.kinematics.notice { KinematicsNotice(text: notice) }
             Button { drills.start() } label: {
                 Label("Start drill", systemImage: "play.fill")
                     .font(Fonts.label(.headline, weight: .semibold))

@@ -176,5 +176,9 @@ Get-ready.
 
 **Firmware version.** The app reads the standard Device Information Service (`0x180A`: Firmware
 Revision `0x2A26`, Model Number `0x2A24`) and shows it under Diagnostics while connected. A stick
-that does not report one predates the service. After reflashing a stick with a changed characteristic set, toggle the
+that does not report one predates the service. The revision's word `kin<N>` names the stroke
+model the stick plays (no word, or no revision, is 1); against the app's own
+(`StrokeKinematics.kinematicsVersion`) an older stick shows "This stick plays the older putt stroke.
+Reflash it to match the preview." under the through-swing picker and on the Training setup card, a
+newer one "Update the app to match this stick.", and either shows no follow-through time. After reflashing a stick with a changed characteristic set, toggle the
 iPhone's Bluetooth (or forget the device) to drop the cached GATT table.

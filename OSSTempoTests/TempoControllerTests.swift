@@ -361,6 +361,28 @@ import Foundation
         #expect(c.state.lastError == nil)
     }
 
+    // MARK: The stick's stroke model
+
+    @Test func theNormalFakeIsACurrentStickWithNoNotice() async {
+        let (c, _, _) = await connect()
+        #expect(c.state.firmwareVersion == FakeTransport.firmwareVersion)
+        #expect(c.state.kinematics == .current)
+        #expect(c.state.kinematics.notice == nil)
+        c.disconnect()
+        await TestSync.drain(c) { c.state.kinematics == .unknown }
+    }
+
+    @Test func aStickThatReportsNoFirmwareIsOlderAndPreviewedAsItPlays() async {
+        // Firmware predating …0015 / …0016 also predates version reporting, so it plays kinematics 1
+        // and, with no through-swing setting, always holds impact speed after the ball.
+        let (c, _, _) = await connect(.missingTail)
+        #expect(c.state.firmwareVersion == nil)
+        #expect(c.state.kinematics == .older)
+        #expect(c.state.kinematics.notice != nil)
+        #expect(c.state.settings.global.throughMode == StrokeKinematics.throughTour)          // what the app holds
+        #expect(c.state.playedSettings.global.throughMode == StrokeKinematics.throughConstant) // what it previews
+    }
+
     @Test func puttBackswingTimeSetsTheDownswingAtTheStrokesRatio() async {
         let (c, fake, _) = await connect()                        // putt 670 / 317: 2.11, coupled at 2.1
         let start = fake.receivedCommands.count

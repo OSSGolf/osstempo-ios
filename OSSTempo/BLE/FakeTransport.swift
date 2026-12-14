@@ -12,7 +12,8 @@ import Foundation
 
 nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
 
-    static let firmwareVersion = "fake000 Jan  1 2026 00:00:00"
+    /// A current stick's Firmware Revision: its `kin<N>` word is this app's own stroke model.
+    static let firmwareVersion = "fake000 kin\(StrokeKinematics.kinematicsVersion) Jan  1 2026 00:00:00"
     static let firmwareModel = "generic-esp32"
 
     enum Scenario: String {
@@ -111,6 +112,8 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
             if scenario != .missingFlip && scenario != .missingTail {
                 cont.yield(.firmware(version: Self.firmwareVersion, model: nil))
                 cont.yield(.firmware(version: nil, model: Self.firmwareModel))
+            } else {
+                cont.yield(.firmwareUnreported)      // no Device Information Service: kinematics 1
             }
             cont.yield(.servicesReady)
         case .disconnect:

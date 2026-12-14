@@ -687,6 +687,17 @@ intent.
   for the finish hold with no follow-through) instead of mirroring amber. Every preview (both strips,
   the Tempo card, the glyphs) reads `AppState.playedSettings`, which plays a stick without `0016` as
   constant speed, as that firmware does; edits still go through `settings`.
+- **The stick's stroke model and the older-stick notice** (2026-12-14, shared spec with the web page).
+  `AppState.kinematics` (`StickKinematics`: unknown / older / current / newer) is set by the reducer from
+  the first whole word `kin<N>` in `.firmware(version:)` (the web page's `(?:^|\s)kin(\d+)(?=\s|$)`;
+  no word = 1) and from the new `.firmwareUnreported` (no Device Information Service, no `0x2A26`, or
+  a failed or empty read of it; also 1), compared with `StrokeKinematics.kinematicsVersion`. A model-only
+  event leaves it alone; disconnect clears it to unknown. `KinematicsNotice` shows older / newer inline
+  under the through-swing picker (both modes, follow-through on or off) and on the Training setup card,
+  and the follow-through time is hidden then. On an older stick a full-swing Pendulum writes 0, not 2,
+  since firmware that predates value 2 clamps it to constant speed. `FakeTransport` reports a current
+  `kin` word; `.missingFlip` and `.missingTail` emit `.firmwareUnreported`, so they run as older sticks.
+  The "gates nothing" in the 2026-11-16 firmware-version entry below no longer holds.
 - **`0018` rolling start** (2026-11-18, tracking a firmware change). u8, global, optional,
   persisted on the stick, default 0, wired exactly like `0016 through`: `Param.rollingStart`,
   `GlobalSettings.startMode` (so a `Configuration` saves it and one written before it existed

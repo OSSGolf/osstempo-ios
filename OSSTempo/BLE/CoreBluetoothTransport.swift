@@ -394,18 +394,22 @@ nonisolated extension CoreBluetoothTransport: CBPeripheralDelegate {
         guard isPrimary(peripheral) else { return }
         peripheral.discoverCharacteristics(Self.charUUIDs + [Self.followerStatusUUID, Self.sessionCmdUUID], for: svc)
         // Firmware identity, if the stick has it. Independent of the tempo service: older firmware
-        // simply has no such service and nothing below waits on it.
+        // simply has no such service and nothing below waits on it, but the app is told, because a
+        // stick that cannot name its stroke model plays the oldest one.
         if let info = services.first(where: { $0.uuid == Self.deviceInfoUUID }) {
             peripheral.discoverCharacteristics([Self.firmwareRevUUID, Self.modelNumberUUID], for: info)
+        } else {
+            emit(.firmwareUnreported)
         }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         // Device Information is advisory: read what is there and never let it affect the connect.
         if service.uuid == Self.deviceInfoUUID {
-            guard error == nil, isPrimary(peripheral) else { return }
-            for ch in service.characteristics ?? []
-            where ch.uuid == Self.firmwareRevUUID || ch.uuid == Self.modelNumberUUID {
+            guard isPrimary(peripheral) else { return }
+            let found = error == nil ? service.characteristics ?? [] : []
+            if !found.contains(where: { $0.uuid == Self.firmwareRevUUID }) { emit(.firmwareUnreported) }
+            for ch in found where ch.uuid == Self.firmwareRevUUID || ch.uuid == Self.modelNumberUUID {
                 peripheral.readValue(for: ch)
             }
             return
@@ -450,10 +454,14 @@ nonisolated extension CoreBluetoothTransport: CBPeripheralDelegate {
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         if characteristic.uuid == Self.firmwareRevUUID || characteristic.uuid == Self.modelNumberUUID {
-            guard error == nil, isPrimary(peripheral), let data = characteristic.value,
-                  let text = String(data: data, encoding: .utf8), !text.isEmpty else { return }
-            if characteristic.uuid == Self.firmwareRevUUID { emit(.firmware(version: text, model: nil)) }
-            else { emit(.firmware(version: nil, model: text)) }
+            guard isPrimary(peripheral) else { return }
+            let isRevision = characteristic.uuid == Self.firmwareRevUUID
+            guard error == nil, let data = characteristic.value,
+                  let text = String(data: data, encoding: .utf8), !text.isEmpty else {
+                if isRevision { emit(.firmwareUnreported) }     // no revision to read a stroke model from
+                return
+            }
+            emit(isRevision ? .firmware(version: text, model: nil) : .firmware(version: nil, model: text))
             return
         }
         if characteristic.uuid == Self.followerStatusUUID {   // …0012 read / NOTIFY — the set-health channel

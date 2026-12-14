@@ -59,11 +59,22 @@ import Foundation
     }
 
     @Test func aFullSwingPendulumWritesTheTourFinishSoThePuttKeepsIt() {
-        #expect(ThroughStyle.value(picking: .pendulum, mode: .full) == Self.tour)
-        #expect(ThroughStyle.value(picking: .constant, mode: .full) == Self.constant)
-        #expect(ThroughStyle.value(picking: .tour, mode: .putt) == Self.tour)
-        #expect(ThroughStyle.value(picking: .pendulum, mode: .putt) == Self.pendulum)
-        #expect(ThroughStyle.value(picking: .constant, mode: .putt) == Self.constant)
+        for stick in [StickKinematics.unknown, .current, .newer] {
+            #expect(ThroughStyle.value(picking: .pendulum, mode: .full, stick: stick) == Self.tour, "\(stick)")
+            #expect(ThroughStyle.value(picking: .constant, mode: .full, stick: stick) == Self.constant, "\(stick)")
+        }
+        for stick in [StickKinematics.unknown, .older, .current, .newer] {
+            #expect(ThroughStyle.value(picking: .tour, mode: .putt, stick: stick) == Self.tour, "\(stick)")
+            #expect(ThroughStyle.value(picking: .pendulum, mode: .putt, stick: stick) == Self.pendulum, "\(stick)")
+            #expect(ThroughStyle.value(picking: .constant, mode: .putt, stick: stick) == Self.constant, "\(stick)")
+        }
+    }
+
+    @Test func onAnOlderStickAFullSwingPendulumWritesThePendulum() {
+        // Firmware that predates value 2 clamps it to constant speed, so a 2 would not play the pendulum.
+        #expect(ThroughStyle.value(picking: .pendulum, mode: .full, stick: .older) == Self.pendulum)
+        #expect(ThroughStyle.value(picking: .constant, mode: .full, stick: .older) == Self.constant)
+        #expect(ThroughStyle.shown(throughMode: Self.pendulum, mode: .full) == .pendulum)   // and it still shows so
     }
 
     // MARK: Captions (the web page's words)
