@@ -182,6 +182,12 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
 
     // MARK: Device behavior hooks (no wall-clock)
 
+    /// Sets a per-mode value the stick holds for `mode` without the app writing it, as another phone
+    /// or the web page would. The app sees it at the next read of that mode.
+    func setStored(_ param: Param, _ value: Int, for mode: Mode) {
+        device.profiles[Int(mode.rawValue)].setValue(value, for: param)
+    }
+
     /// Simulates the firmware NOTIFY when a single stroke auto-resets to idle.
     func completeStroke() {
         deviceControl = .idle

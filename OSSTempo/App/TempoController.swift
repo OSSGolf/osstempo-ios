@@ -88,6 +88,13 @@ final class TempoController {
     @ObservationIgnored private var puttCoupling: (ratio: Double, backswingMs: Int, downswingMs: Int)?
     /// The putt settings a running drill found at its start, for `endDrill()`. Nil when none runs.
     @ObservationIgnored private var drillPuttBefore: Profile?
+    /// The followed putt length moved (`setGreen`) while a connected stick was in full swing, where a
+    /// reach write would land in the full-swing profile, so the stick's putt length is stale. The next
+    /// putt-mode read-back writes the suggestion instead of taking the stick's (`settlePuttReadBack`).
+    /// Never set while disconnected or connecting, so the stick wins at connect; cleared at every
+    /// putt-mode read-back, by any putt-mode reach write (a pick, a hand-set length, a configuration
+    /// load, a drill), and on connect and disconnect. The web page's `puttReachOwed`.
+    @ObservationIgnored private var puttReachOwed = false
 
     private static let connectTimeout: Double = 10
     private static let reconnectBackoff: [Double] = [1, 2, 4]
@@ -291,7 +298,13 @@ final class TempoController {
         // Seed from this stick's cache the moment we know which stick it is, so switching between
         // two differently-oriented sticks does not draw the previous one's orientation until the
         // read-back lands.
+        // The putt settings were just read back in putt mode: an owed length is written now.
+        if case .ble(.value(.reachLeds, _)) = event, isConnected(state), state.settings.mode == .putt {
+            settlePuttReadBack()
+        }
+        if wasConnected, !isConnected(state) { puttReachOwed = false }
         if case .ble(.connecting(let id)) = event {
+            puttReachOwed = false                 // the stick wins at connect
             state.flip = defaults.integer(forKey: Keys.flipPrefix + id.raw.uuidString)
                 .clamped(to: Param.flip.clampRange)
         }
@@ -474,6 +487,7 @@ final class TempoController {
     }
 
     func disconnect() {
+        puttReachOwed = false
         state.connection = .idle           // set first so the inbound .disconnected is ignored (not a drop)
         state.discovered = []
         state.set = .initial               // deliberate leave: drop the set view (else setDisplay shows a
@@ -866,8 +880,24 @@ final class TempoController {
         if state.settings.mode == .putt {
             commit(.reachLeds, reach)
         } else {
-            state.settings.profiles[Int(Mode.putt.rawValue)].reachLeds = reach   // the stick hears it with the putt settings
+            // A reach write now would land in the full-swing profile. The stick hears it with the
+            // putt settings: a putt configuration load writes it, and the next switch to putt is owed it.
+            state.settings.profiles[Int(Mode.putt.rawValue)].reachLeds = reach
+            if isDeviceConnected { puttReachOwed = true }
         }
+    }
+
+    /// The putt settings have just been read back from the stick in putt mode. An owed length is
+    /// written once, the active length's suggestion at the tempo the stick just reported (its downswing
+    /// is read before its reach); otherwise the stick's length stands. Nothing is owed while a drill
+    /// runs: it holds no followed length, and its end loads the golfer's own settings.
+    private func settlePuttReadBack() {
+        let owed = puttReachOwed
+        puttReachOwed = false
+        guard owed, !isDrillActive, let preset = activePuttPreset, preset.savedReachLeds == nil else { return }
+        let reach = suggestedPuttReach(for: preset)
+        guard reach != puttReachLeds else { return }            // the stick holds it already
+        commit(.reachLeds, reach)
     }
 
     /// Why a calibration cannot be taken now, in the order the golfer would fix it.
@@ -1294,6 +1324,7 @@ final class TempoController {
     }
 
     private func mintAndTrack(_ param: Param, _ value: Int) -> WriteToken {
+        settleOwedPuttReach(by: param)
         let token = mint()
         if let old = state.pending[param] { state.inFlightValue[old] = nil }  // drop coalesced-away token
         state.pending[param] = token
@@ -1306,7 +1337,13 @@ final class TempoController {
     /// and it is (re)applied to the device when the active config is next loaded.
     private func rawWrite(_ param: Param, _ value: Int) {
         guard canWrite(param) else { return }
+        settleOwedPuttReach(by: param)
         transport.send(.write(param, value: value, token: mint()))
+    }
+
+    /// A reach write in putt mode puts the stick on a length the app chose: nothing is owed after it.
+    private func settleOwedPuttReach(by param: Param) {
+        if param == .reachLeds, state.settings.mode == .putt { puttReachOwed = false }
     }
 
     /// Toggle the physical strip orientation on the connected stick.

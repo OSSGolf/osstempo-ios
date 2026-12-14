@@ -446,6 +446,125 @@ private final class SilentCues: DrillCues {
         #expect(zip(sent, sent.dropFirst()).allSatisfy { $0 != $1 })
     }
 
+    // MARK: A followed putt length changed while the stick is in full swing (owed)
+
+    /// A full-swing configuration active on a connected stick, the putt settings on 5 ft.
+    private func connectedInFullSwing() async -> (TempoController, FakeTransport, World) {
+        let full = Self.fullSwing()
+        let w = world([Self.putt(reach: 23), full], active: full.id)
+        let (c, fake, _) = await connected(w)
+        #expect(c.state.settings.mode == .full)
+        #expect(c.state.settings.profiles[Int(Mode.putt.rawValue)].reachLeds == 23)
+        return (c, fake, w)
+    }
+
+    /// Switch to putt, run `meanwhile` before the read-back is processed, and let the read-back (and
+    /// any write it leads to) land and be acknowledged. The stick's putt `aim2When`, the read-back's
+    /// last value, is first set to one the app does not hold, so its arrival marks the end.
+    private func switchToPutt(_ c: TempoController, _ fake: FakeTransport, meanwhile: () -> Void = {}) async {
+        let marker = (c.state.settings.profiles[Int(Mode.putt.rawValue)].aim2When + 1) % 4
+        fake.setStored(.aim2When, marker, for: .putt)
+        c.setMode(.putt)
+        meanwhile()
+        await TestSync.drain(c) { c.state.settings.active.aim2When == marker }
+        await TestSync.drain(c) { c.state.pending.isEmpty }
+    }
+
+    /// Review finding 2: the stick still held the old putt length, and the read-back at the mode
+    /// switch replaced the followed one with it. The length is written instead, for the suggestion
+    /// at the tempo the stick just reported.
+    @Test func aGreenChangeInFullSwingReachesTheStickAtTheNextSwitchToPutt() async throws {
+        let (c, fake, _) = await connectedInFullSwing()
+        fake.setStored(.backswingMs, 800, for: .putt)             // a tempo set from elsewhere
+        fake.setStored(.downswingMs, 400, for: .putt)
+        let fast = Self.green(stimp: 12)
+        c.setGreen(fast)
+        #expect(c.state.settings.profiles[Int(Mode.putt.rawValue)].reachLeds == 21)
+        let start = fake.receivedCommands.count
+        await switchToPutt(c, fake)
+        let expected = Self.suggested(5, fast, downswingMs: 400)
+        #expect(expected != 23 && expected != 21)
+        #expect(c.state.settings.active.downswingMs == 400)
+        #expect(reachWrites(fake, from: start) == [expected])
+        #expect(c.state.settings.active.reachLeds == expected)
+        #expect(c.isOnSuggestedPuttReach)
+        let preset = try #require(c.activePuttPreset)
+        #expect(PuttLengthCopy.status(preset: preset, reachLeds: c.state.settings.active.reachLeds,
+                                      suggestion: c.puttSuggestion(for: preset), green: c.green)
+                == "Suggested for 5 ft · Stimp 12")
+        // Written once: the next switch back to putt reads it and writes nothing.
+        let again = fake.receivedCommands.count
+        c.setMode(.full)
+        await switchToPutt(c, fake)
+        #expect(reachWrites(fake, from: again).isEmpty)
+        #expect(c.state.settings.active.reachLeds == expected)
+    }
+
+    /// Nothing is owed for a change made with no stick connected: the stick wins at connect. Its own
+    /// length then shows truthfully as not the suggestion, with the suggestion offered.
+    @Test func aChangeMadeDisconnectedIsNotOwedAndTheSticksLengthShowsAsItsOwn() async throws {
+        let full = Self.fullSwing()
+        let w = world([Self.putt(reach: 23), full], active: full.id)
+        let (c, fake, _) = launch(w)
+        c.setGreen(Self.green(stimp: 12))
+        #expect(c.state.settings.profiles[Int(Mode.putt.rawValue)].reachLeds == 21)
+        await connect(c)
+        let start = fake.receivedCommands.count
+        await switchToPutt(c, fake)
+        #expect(reachWrites(fake, from: start).isEmpty)
+        #expect(c.state.settings.active.reachLeds == 23)
+        #expect(!c.isOnSuggestedPuttReach)
+        #expect(c.puttReachIsUnsaved)
+        let preset = try #require(c.activePuttPreset)
+        let suggestion = c.puttSuggestion(for: preset)
+        #expect(PuttLengthCopy.status(preset: preset, reachLeds: 23, suggestion: suggestion, green: c.green)
+                == "Not the suggested length")
+        #expect(PuttLengthCopy.useSuggested(suggestion) == "Use suggested (15 cm)")
+        c.resetActivePuttPresetToSuggested()                      // and taking it writes the suggestion
+        #expect(c.state.settings.active.reachLeds == 21)
+        #expect(reachWrites(fake, from: start) == [21])
+    }
+
+    @Test func aLengthPickedBeforeTheReadBackWinsOverTheOwedLength() async {
+        let (c, fake, _) = await connectedInFullSwing()
+        let fast = Self.green(stimp: 12)
+        c.setGreen(fast)
+        let start = fake.receivedCommands.count
+        await switchToPutt(c, fake) { c.selectPuttPreset(preset(c, 10).id) }
+        #expect(reachWrites(fake, from: start) == [Self.suggested(10, fast)])
+        #expect(c.state.settings.active.reachLeds == Self.suggested(10, fast))
+    }
+
+    @Test func aReachSetByHandBeforeTheReadBackWinsOverTheOwedLength() async {
+        let (c, fake, _) = await connectedInFullSwing()
+        c.setGreen(Self.green(stimp: 12))
+        let start = fake.receivedCommands.count
+        await switchToPutt(c, fake) { c.commit(.reachLeds, 30) }
+        #expect(reachWrites(fake, from: start) == [30])
+        #expect(c.state.settings.active.reachLeds == 30)
+    }
+
+    @Test func aDisconnectDropsWhatIsOwed() async {
+        let (c, fake, _) = await connectedInFullSwing()
+        c.setGreen(Self.green(stimp: 12))
+        c.disconnect()
+        await connect(c)
+        let start = fake.receivedCommands.count
+        await switchToPutt(c, fake)
+        #expect(reachWrites(fake, from: start).isEmpty)
+        #expect(c.state.settings.active.reachLeds == 23)
+    }
+
+    @Test func nothingOwedIsWrittenWhileADrillRuns() async {
+        let (c, fake, _) = await connectedInFullSwing()
+        c.setGreen(Self.green(stimp: 12))
+        _ = c.beginDrill()
+        let start = fake.receivedCommands.count
+        await switchToPutt(c, fake)
+        #expect(reachWrites(fake, from: start).isEmpty)
+        #expect(c.state.settings.active.reachLeds == 23)
+    }
+
     // MARK: The stored green
 
     @Test func theGreenSurvivesARelaunch() throws {
