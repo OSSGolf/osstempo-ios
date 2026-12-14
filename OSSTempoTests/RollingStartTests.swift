@@ -88,12 +88,10 @@ import Foundation
     }
 
     /// The first leg of the backswing in seconds, as `position(at:)` times it: the whole putt
-    /// backswing, or the full swing's (untruncated) run out to the red end.
+    /// backswing, or the full swing's run out to the red end in the stick's whole milliseconds.
     private func firstLeg(_ s: TempoSettings) -> TimeInterval {
-        let back = Double(s.active.backswingMs) / 1000
-        guard s.mode == .full else { return back }
-        let dOut = Double(StrokeKinematics.ledCount - 1) - StrokeKinematics.center
-        return back * dOut / (dOut + dOut - Double(s.active.reachLeds))
+        guard s.mode == .full else { return Double(s.active.backswingMs) / 1000 }
+        return Double(StrokeKinematics.fullLegs(s.active).bOut) / 1000
     }
 
     /// The approach speed in normalized units per second: D/leg, with the firmware's
@@ -144,6 +142,34 @@ import Foundation
         #expect(StrokeKinematics.isLeadIn(at: start + 1e-6, s))
         #expect(!StrokeKinematics.isLeadIn(at: start - 1e-6, s))
         #expect(StrokeKinematics.isLeadIn(at: getReady(s) - 1e-6, s))
+    }
+
+    /// The comet appears on the stick's millisecond, `u = getReady − leadIn`, where the firmware's
+    /// `(getReadyMs − u) <= leadInMs` first holds, and not one before. Compared in seconds, the two
+    /// sides rounded differently and the comet appeared an instant late (still on the ball) for
+    /// about a third of the putts. Cases: (reach, backswing, get-ready), the golden CSV's
+    /// `rolling-short` (a countdown shorter than the lead-in, so the instant is u = 0) and
+    /// `rolling-pend41`, and backswings that the seconds arithmetic missed; then full swings.
+    @Test func theApproachAppearsOnTheSticksMillisecond() {
+        let putts = [(23, 670, 300), (41, 700, 1000), (23, 300, 1000), (30, 600, 2000), (35, 850, 2500),
+                     (50, 1200, 5000), (23, 670, 1000)]
+        let fulls = [(60, 800, 1000), (46, 1000, 3000), (62, 950, 2000), (12, 1300, 4000)]
+        let cases = putts.map { (Mode.putt, $0) } + fulls.map { (Mode.full, $0) }
+        for (mode, (reach, back, ready)) in cases {
+            var s = rolling(mode)
+            s.apply(reach, for: .reachLeds); s.apply(back, for: .backswingMs); s.apply(ready, for: .getReadyMs)
+            let lead = StrokeKinematics.leadInMs(s), leg = StrokeKinematics.rollLegMs(s)
+            let u = ready - lead
+            let t = Double(u) / 1000
+            let label = "\(mode) reach \(reach), backswing \(back), get-ready \(ready): u = \(u) ms"
+            #expect(StrokeKinematics.isLeadIn(at: t, s), "\(label)")
+            let dN = StrokeKinematics.rollLegLeds(s) / StrokeKinematics.half
+            #expect(abs(StrokeKinematics.position(at: t, s) + dN * Double(lead) / Double(leg)) < 1e-9, "\(label)")
+            if u > 0 {
+                #expect(!StrokeKinematics.isLeadIn(at: Double(u - 1) / 1000, s), "\(label), a ms before")
+                #expect(StrokeKinematics.position(at: Double(u - 1) / 1000, s) == 0, "\(label), a ms before")
+            }
+        }
     }
 
     /// Unclipped, the approach appears exactly D away on the target side, and nothing moves

@@ -278,11 +278,7 @@ private final class TestBundleAnchor {}
     /// The downswing leg that arrives at impact, in whole ms as the firmware splits it: the whole
     /// putt downswing; the full swing's far-end-to-ball leg.
     private func lastDownLegMs(_ s: TempoSettings) -> Int {
-        let p = s.active
-        guard s.mode == .full else { return p.downswingMs }
-        let dOut = Double(StrokeKinematics.ledCount - 1) - StrokeKinematics.center
-        let dIn = dOut - Double(p.reachLeds)
-        return p.downswingMs - Int(Double(p.downswingMs) * (dIn / (dIn + dOut)))
+        s.mode == .full ? StrokeKinematics.fullLegs(s.active).dDown : s.active.downswingMs
     }
 
     @Test func pendulumThroughSwingTakesAsLongAsTheDownswingLeg() {
@@ -331,18 +327,16 @@ private final class TestBundleAnchor {}
         }
     }
 
-    /// The full swing mirrors its last downswing leg the same way (to the far strip end). The
-    /// follow time is that leg in whole ms while the leg itself is untruncated, so compare by phase.
+    /// The full swing mirrors its last downswing leg the same way (to the far strip end): the
+    /// follow-through takes exactly that leg's whole milliseconds, so it mirrors in time too.
     @Test func pendulumFullSwingMirrorsItsLastDownswingLeg() {
         let s = full(through: Self.pendulum)
         let impact = impactTime(s)
-        let dOut = Double(StrokeKinematics.ledCount - 1) - StrokeKinematics.center
-        let dIn = dOut - Double(s.active.reachLeds)
-        let leg = Double(s.active.downswingMs) / 1000.0 * dOut / (dOut + dIn)
-        let follow = followSeconds(s)
+        let leg = Double(lastDownLegMs(s)) / 1000.0
+        #expect(followSeconds(s) == leg)
         var ph = 0.05
         while ph < 1 {
-            let after = StrokeKinematics.position(at: impact + ph * follow, s)
+            let after = StrokeKinematics.position(at: impact + ph * leg, s)
             let before = StrokeKinematics.position(at: impact - ph * leg, s)
             #expect(abs(after + before) < 1e-9, "phase \(ph)")
             ph += 0.05
