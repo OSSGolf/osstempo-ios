@@ -85,6 +85,93 @@ import Foundation
     }
 }
 
+// MARK: - The words
+
+@Suite struct GreenCopyTests {
+
+    private static func green(stimp: Double = 10, slopePct: Double = 0, pastIn: Double = 12,
+                              cal: Double = 1) -> GreenConditions {
+        GreenConditions(stimp: stimp, slopePct: slopePct, pastIn: pastIn, cal: cal)
+    }
+
+    @Test func theControlsReadoutsAndSpokenValues() {
+        #expect(GreenCopy.stimpText(10) == "Stimp 10")
+        #expect(GreenCopy.stimpText(10.5) == "Stimp 10.5")
+        #expect(GreenCopy.spokenSpeed(10) == "Stimp 10, medium")
+        #expect(GreenCopy.spokenSpeed(8) == "Stimp 8, slow")
+        #expect(GreenCopy.spokenSpeed(12) == "Stimp 12, fast")
+        #expect(GreenCopy.spokenSpeed(11.5) == "Stimp 11.5")          // no named speed is selected
+        #expect(GreenCopy.speedName(11.5) == nil)
+        #expect(GreenCopy.slopeText(0) == "Level")
+        #expect(GreenCopy.slopeText(2) == "Uphill 2%")
+        #expect(GreenCopy.slopeText(-1) == "Downhill 1%")
+        #expect(GreenConditions.pastChoices.map(GreenCopy.pastText) == ["At the hole", "6 in", "12 in", "18 in"])
+    }
+
+    /// The status lines repeat what differs from the default green; never the calibration.
+    @Test func theConditionsInWords() {
+        #expect(GreenCopy.words(.default) == "")
+        #expect(GreenCopy.words(Self.green(cal: 1.2)) == "")
+        #expect(GreenCopy.words(Self.green(stimp: 12, slopePct: -2)) == "Stimp 12, downhill 2%")
+        #expect(GreenCopy.words(Self.green(slopePct: 3)) == "Uphill 3%")
+        #expect(GreenCopy.words(Self.green(stimp: 8, pastIn: 6)) == "Stimp 8, 6 in past")
+        #expect(GreenCopy.words(Self.green(pastIn: 0)) == "At the hole")
+    }
+
+    @Test func theSteepNoteNamesTheGreensLimit() {
+        #expect(GreenCopy.steepText(Self.green(slopePct: -3)) == nil)              // limit 3.9% at Stimp 10
+        #expect(GreenCopy.steepText(Self.green(slopePct: -4))
+                == "Steep for this green: past 3.9% downhill the suggested length is less reliable. Treat it as a guide.")
+        #expect(GreenCopy.steepText(Self.green(stimp: 14, slopePct: -3))?.contains("past 2.8% downhill") == true)
+        #expect(GreenCopy.steepText(Self.green(stimp: 6, slopePct: 4)) == nil)     // uphill is never steep
+    }
+
+    @Test func theCalibrationInWords() {
+        #expect(GreenCopy.calibrationText(1) == "Your stroke: matches the model")
+        #expect(GreenCopy.calibrationText(1.004) == "Your stroke: matches the model")
+        #expect(GreenCopy.calibrationText(1.08) == "Your stroke: +8% backswing")
+        #expect(GreenCopy.calibrationText(0.92) == "Your stroke: \u{2212}8% backswing")
+        #expect(GreenCopy.calibrationText(1.35) == "Your stroke: +35% backswing")
+    }
+
+    @Test func thePuttLengthStatusLine() {
+        let ten = PuttPreset(feet: 10)
+        let s = PuttDistance.suggest(feet: 10, downswingMs: 317, release: 0, green: .default)
+        #expect(PuttLengthCopy.status(preset: ten, reachLeds: 31, suggestion: s, green: .default) == "Suggested for 10 ft")
+        let fast = Self.green(stimp: 12, slopePct: -2, cal: 1.1)
+        let sf = PuttDistance.suggest(feet: 10, downswingMs: 317, release: 0, green: fast)
+        #expect(PuttLengthCopy.status(preset: ten, reachLeds: sf.reach, suggestion: sf, green: fast)
+                == "Suggested for 10 ft · Stimp 12, downhill 2%")
+        let past = Self.green(pastIn: 18)
+        let sp = PuttDistance.suggest(feet: 10, downswingMs: 317, release: 0, green: past)
+        #expect(PuttLengthCopy.status(preset: ten, reachLeds: sp.reach, suggestion: sp, green: past)
+                == "Suggested for 10 ft · 18 in past")
+        #expect(PuttLengthCopy.status(preset: ten, reachLeds: 33, suggestion: s, green: .default) == "Not the suggested length")
+        let saved = PuttPreset(feet: 10, savedReachLeds: 33)
+        #expect(PuttLengthCopy.status(preset: saved, reachLeds: 33, suggestion: s, green: .default)
+                == "Your length for 10 ft. It does not change with the green. Suggested here: 22 cm.")
+        #expect(PuttLengthCopy.status(preset: saved, reachLeds: 35, suggestion: s, green: .default) == "Not the suggested length")
+        #expect(PuttLengthCopy.readout(reachLeds: 23) == "Backswing 16.0 cm")
+        #expect(PuttLengthCopy.useSuggested(s) == "Use suggested (22 cm)")
+        #expect(PuttLengthCopy.save(reachLeds: 33, preset: ten) == "Save 23 cm for 10 ft")
+    }
+
+    /// 60 ft on the default green needs 51.48 cm (74.1 LEDs); the strip's longest is 71 LEDs, 49 cm.
+    @Test func theStripLimitIsInlineAndArticleFree() {
+        let sixty = PuttPreset(feet: 60)
+        let s = PuttDistance.suggest(feet: 60, downswingMs: 317, release: 0, green: .default)
+        #expect(PuttLengthCopy.stripLimit(preset: sixty, reachLeds: 71, suggestion: s)
+                == "60 ft on this green needs 51 cm. The strip shows its longest, 49 cm: take the putter back past the amber dot.")
+        let eight = PuttPreset(feet: 8)
+        let slow = PuttDistance.suggest(feet: 8, downswingMs: 900, release: 0, green: .default)
+        #expect(PuttLengthCopy.stripLimit(preset: eight, reachLeds: 71, suggestion: slow)?.hasPrefix("8 ft on this green needs") == true)
+        #expect(PuttLengthCopy.stripLimit(preset: sixty, reachLeds: 60, suggestion: s) == nil)          // not following
+        #expect(PuttLengthCopy.stripLimit(preset: PuttPreset(feet: 60, savedReachLeds: 71), reachLeds: 71, suggestion: s) == nil)
+        let ten = PuttDistance.suggest(feet: 10, downswingMs: 317, release: 0, green: .default)
+        #expect(PuttLengthCopy.stripLimit(preset: PuttPreset(feet: 10), reachLeds: 31, suggestion: ten) == nil)
+    }
+}
+
 // MARK: - The stored green, the controller
 
 @MainActor
@@ -373,6 +460,12 @@ private final class SilentCues: DrillCues {
         #expect(w.store.saved.first { $0.mode == .putt }?.profile.reachLeds == level)
         #expect(second.state.settings.active.reachLeds == level)
         #expect(second.isOnSuggestedPuttReach)
+        let preset = try #require(second.activePuttPreset)
+        #expect(PuttLengthCopy.status(preset: preset, reachLeds: second.state.settings.active.reachLeds,
+                                      suggestion: second.puttSuggestion(for: preset), green: .default) == "Suggested for 5 ft")
+        #expect(PuttLengthCopy.status(preset: preset, reachLeds: second.state.settings.active.reachLeds,
+                                      suggestion: second.puttSuggestion(for: preset), green: second.green)
+                == "Suggested for 5 ft · Stimp 12")
         let data = try #require(w.defaults.data(forKey: "greenConditions.v1"))
         #expect(try JSONDecoder().decode(GreenConditions.self, from: data).slopePct == 0)
     }

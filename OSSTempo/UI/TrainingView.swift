@@ -23,7 +23,12 @@ struct TrainingView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     strip
-                    if let run = drills.run { RunCard(drills: drills, run: run) } else { setup }
+                    if let run = drills.run {
+                        RunCard(drills: drills, run: run, greenWords: GreenCopy.words(controller.green))
+                    } else {
+                        setup
+                        GreenCard(controller: controller)    // drills use the green; locked while one runs
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
@@ -70,6 +75,11 @@ struct TrainingView: View {
                 .font(Fonts.label(.footnote, weight: .regular))
                 .foregroundStyle(Theme.textSecondary)
                 .accessibilityIdentifier(A11yID.drillSummary)
+            Text(drills.backswingLine(of: drill))
+                .font(Fonts.label(.footnote, weight: .regular))
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(A11yID.drillBackswing)
             if let notice = state.kinematics.notice { KinematicsNotice(text: notice) }
             Button { drills.start() } label: {
                 Label("Start drill", systemImage: "play.fill")
@@ -144,6 +154,8 @@ private struct DrillPicker: View {
 private struct RunCard: View {
     let drills: DrillRunner
     let run: DrillRunner.Run
+    /// The green's conditions that differ from the default ("Stimp 12, downhill 2%"), or empty.
+    let greenWords: String
 
     private var putt: DrillPutt { run.putt }
     private var done: Bool { run.phase == .done }
@@ -174,6 +186,12 @@ private struct RunCard: View {
                     .lineLimit(2)
                     .accessibilityLabel("Tempo: \(run.tempoLabel)")
                     .accessibilityIdentifier(A11yID.drillRunTempo)
+                if !greenWords.isEmpty {
+                    Text(greenWords)
+                        .font(Fonts.readoutRegular(13))
+                        .foregroundStyle(Theme.textSecondary)
+                        .accessibilityLabel("Green: \(greenWords)")
+                }
             }
             ProgressView(value: run.progress).tint(Theme.green)
             TimelineView(.periodic(from: .now, by: 0.25)) { context in
@@ -284,7 +302,7 @@ struct DrillEditorView: View {
                 .accessibilityLabel("Set every distance's tempo")
                 .accessibilityIdentifier(A11yID.drillSetAllTempo)
             } header: { Text("Distances, in order") } footer: {
-                Text("Each putt plays its distance's tempo, with the backswing length for that tempo. My tempo is your own putt setup when the drill starts.")
+                Text("Each putt plays its distance's tempo, with the suggested backswing for that tempo on the green set in Training. Drills always use the suggestion, never a length you saved. My tempo is your own putt setup when the drill starts.")
             }
 
             Section {

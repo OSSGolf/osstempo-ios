@@ -57,6 +57,14 @@ enum A11yID {
     static let puttLengthReadout = "putt-length-readout"
     static let puttLengthSave = "putt-length-save"
     static let puttLengthReset = "putt-length-reset"
+
+    // The Green card (GreenCard) and the calibration
+    static let greenCard = "green-card"
+    static func greenSpeed(_ name: String) -> String { "green-speed-\(name.lowercased())" }   // Slow / Medium / Fast
+    static let greenSpeedStepper = "green-speed"          // adjustable: "Stimp 10, medium"
+    static let greenSlope = "green-slope"                 // adjustable: "Level", "Downhill 2%"
+    static let greenPast = "green-past"                   // adjustable: "12 in"
+    static let greenDrillNote = "green-drill-note"        // "Finish the drill first", while a drill runs
     static let aimDotToggle = "aim-dot-toggle"
     static let aimWhenPicker = "aim-when-picker"
     static let overflowMenu = "overflow-menu"
@@ -92,6 +100,7 @@ enum A11yID {
     // Training tab (TrainingView)
     static let drillPicker = "drill-picker"
     static let drillSummary = "drill-summary"
+    static let drillBackswing = "drill-backswing"         // "Backswing: 3 ft 13 cm · 5 ft 16 cm · …"
     static let drillStart = "drill-start"
     static let drillEdit = "drill-edit"
     static let drillRunFeet = "drill-run-feet"

@@ -84,13 +84,15 @@ struct ControlView: View {
                     PuttLengthCard(presets: controller.puttPresets,
                                    activeID: controller.activePuttPresetID,
                                    reachLeds: s.active.reachLeds,
-                                   suggestedReach: controller.activePuttPreset.map { controller.suggestedPuttReach(for: $0) },
+                                   suggestion: controller.activePuttPreset.map { controller.puttSuggestion(for: $0) },
+                                   green: controller.green,
                                    isUnsaved: controller.puttReachIsUnsaved,
                                    onSelect: { controller.selectPuttPreset($0) },
                                    onAdd: { controller.addPuttPreset(feet: $0) },
                                    onRemove: { controller.removePuttPreset($0) },
                                    onSave: { controller.savePuttReachToActivePreset() },
                                    onReset: { controller.resetActivePuttPresetToSuggested() })
+                    GreenCard(controller: controller)
                 }
 
                 TempoCard(settings: state.playedSettings,
