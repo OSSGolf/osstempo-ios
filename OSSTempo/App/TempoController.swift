@@ -33,9 +33,14 @@ final class TempoController {
     private(set) var puttPresets: [PuttPreset] = []
     private(set) var activePuttPresetID: UUID?
 
-    /// The green every suggested putt length is for, with the golfer's calibration. The default
-    /// green for now: nothing sets it yet (the Green card will, through one guarded path).
+    /// The green every suggested putt length is for, with the golfer's calibration. Stored under
+    /// `Keys.greenConditions`; changed only through `setGreen`, which moves every length following
+    /// the suggestion with it. Level at every launch (see `init`).
     private(set) var green: GreenConditions = .default
+
+    /// A training drill run exists, from Start to End or Close (a pause and the finished screen
+    /// included). The green cannot change meanwhile, so a drill ends on the green it began on.
+    private(set) var isDrillActive = false
 
     /// When the stick's auto-off timer is due, as mirrored here; nil when none is running. The
     /// timer lives on the stick. This is only what the countdown on screen is drawn from, started
@@ -108,19 +113,33 @@ final class TempoController {
             initialState.flip = defaults.integer(forKey: Keys.flipPrefix + lastID.raw.uuidString)
                 .clamped(to: Param.flip.clampRange)
         }
-        state = initialState
 
         let presets = Self.loadPuttPresets(defaults)
-        puttPresets = presets
         // Default to the 5 ft putt, which is what a fresh stick is set up for.
         let activePresetID = defaults.string(forKey: Keys.activePuttPresetID).flatMap(UUID.init)
             .flatMap { id in presets.contains { $0.id == id } ? id : nil }
             ?? presets.first?.id
+        let activePreset = presets.first { $0.id == activePresetID }
+        // The slope is stored only so that this launch can find what was following it: it starts Level.
+        let storedGreen = Self.loadGreen(defaults)
+        let levelGreen = storedGreen.level
+        // Until a stick says otherwise, the putt is on the length the active preset stands for on
+        // this green (the defaults' 23 LEDs is the 5 ft suggestion on the default green only).
+        if let activePreset {
+            let putt = initialState.settings.profiles[Int(Mode.putt.rawValue)]
+            initialState.settings.profiles[Int(Mode.putt.rawValue)].reachLeds = activePreset.savedReachLeds
+                ?? PuttDistance.suggest(feet: activePreset.feet, downswingMs: putt.downswingMs,
+                                        release: putt.release, green: levelGreen).reach
+        }
+        state = initialState
+        puttPresets = presets
         activePuttPresetID = activePresetID
+        green = levelGreen
 
         // Locals: reading the @Observable properties here would touch self.
-        let loaded = Self.migratedToPuttModel(store.load(), presets: presets, activePresetID: activePresetID,
-                                              store: store, defaults: defaults)
+        let migrated = Self.migratedToPuttModel(store.load(), presets: presets, activePresetID: activePresetID,
+                                                store: store, defaults: defaults)
+        let loaded = Self.leveled(migrated, preset: activePreset, from: storedGreen, store: store, defaults: defaults)
         configurations = loaded
         activeConfigID = defaults.string(forKey: Keys.activeConfigID).flatMap(UUID.init)
         if !loaded.isEmpty { defaults.set(true, forKey: Keys.hasSeeded) }
@@ -164,6 +183,29 @@ final class TempoController {
         return migrated
     }
 
+    /// At launch: every putt configuration following the suggestion on the stored green follows the
+    /// same green on the level, and the stored slope becomes Level (plan 3.5). Saves only a change.
+    private static func leveled(_ configs: [Configuration], preset: PuttPreset?, from stored: GreenConditions,
+                                store: ConfigurationStore, defaults: UserDefaults) -> [Configuration] {
+        let level = stored.level
+        guard stored != level else { return configs }
+        let moved = PuttReachRebase.rebase(configs, preset: preset, from: .v2(stored), to: .v2(level))
+        if moved != configs { store.save(moved) }
+        saveGreen(level, defaults)
+        return moved
+    }
+
+    /// The stored green, clamped and snapped; the default when there is none or it is unreadable.
+    private static func loadGreen(_ defaults: UserDefaults) -> GreenConditions {
+        guard let data = defaults.data(forKey: Keys.greenConditions),
+              let stored = try? JSONDecoder().decode(GreenConditions.self, from: data) else { return .default }
+        return stored.clamped()
+    }
+
+    private static func saveGreen(_ green: GreenConditions, _ defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(green) { defaults.set(data, forKey: Keys.greenConditions) }
+    }
+
     /// Reference wrapper so the AsyncStream iterator can be advanced across `await`
     /// without mutating a MainActor-isolated stored property. Used single-threaded.
     nonisolated private final class EventPuller: @unchecked Sendable {
@@ -185,6 +227,8 @@ final class TempoController {
         static let activePuttPresetID = "activePuttPresetID"
         /// The putt model the stored configurations were last migrated to; absent = 1.
         static let puttModelVersion = "puttModelVersion"
+        /// The green and the personal calibration, `GreenConditions` as JSON `{ stimp, slopePct, pastIn, cal }`.
+        static let greenConditions = "greenConditions.v1"
     }
 
     func stop() {
@@ -683,14 +727,19 @@ final class TempoController {
 
     var activePuttPreset: PuttPreset? { puttPresets.first { $0.id == activePuttPresetID } }
 
-    /// The suggested backswing length for a putt of `feet` with `tempo`'s downswing and release, on
-    /// the current green. Every suggestion the app makes comes from here.
-    private func suggestedReach(feet: Double, tempo: Profile) -> Int {
-        PuttDistance.suggest(feet: feet, downswingMs: tempo.downswingMs, release: tempo.release, green: green).reach
+    /// The suggested backswing for a putt of `feet` with `tempo`'s downswing and release, on the
+    /// current green. Every suggestion the app makes comes from here.
+    private func suggestion(feet: Double, tempo: Profile) -> PuttDistance.Suggestion {
+        PuttDistance.suggest(feet: feet, downswingMs: tempo.downswingMs, release: tempo.release, green: green)
     }
 
+    private func suggestedReach(feet: Double, tempo: Profile) -> Int { suggestion(feet: feet, tempo: tempo).reach }
+
+    /// The suggested backswing for a preset at the current putt tempo, with its strip and slope flags.
+    func puttSuggestion(for preset: PuttPreset) -> PuttDistance.Suggestion { suggestion(feet: preset.feet, tempo: puttProfile) }
+
     /// The suggested backswing length for a preset at the current putt tempo.
-    func suggestedPuttReach(for preset: PuttPreset) -> Int { suggestedReach(feet: preset.feet, tempo: puttProfile) }
+    func suggestedPuttReach(for preset: PuttPreset) -> Int { puttSuggestion(for: preset).reach }
 
     /// The backswing length a preset stands for: the golfer's own if they saved one, else the suggestion.
     func puttReach(for preset: PuttPreset) -> Int { puttReach(for: preset, tempo: puttProfile) }
@@ -707,8 +756,9 @@ final class TempoController {
         return puttReachLeds != puttReach(for: preset)
     }
 
-    /// True when the active preset has no saved length and the stick is on its suggestion.
-    private var isOnSuggestedPuttReach: Bool {
+    /// True when the active preset has no saved length and the stick is on its suggestion: the
+    /// length follows the tempo and the green.
+    var isOnSuggestedPuttReach: Bool {
         guard let preset = activePuttPreset, preset.savedReachLeds == nil else { return false }
         return puttReachLeds == suggestedPuttReach(for: preset)
     }
@@ -768,6 +818,78 @@ final class TempoController {
         if state.settings.mode == .putt { commit(.reachLeds, suggestedPuttReach(for: puttPresets[index])) }
     }
 
+    // MARK: The green and the personal calibration
+
+    /// Change the green or the calibration (plan 3.5). One path for every change, so a following
+    /// length moves the same way whatever changed:
+    /// - every putt configuration following the old suggestion for the active length follows the new
+    ///   one (`PuttReachRebase`), saved at once; a saved length on that preset blocks them all;
+    /// - the stick's putt length, when it was following, moves with one commit, written only in putt
+    ///   mode and only when the LED count changes; in full swing the putt settings move locally;
+    /// - nothing happens while a drill run exists (the Green card is disabled then too).
+    func setGreen(_ requested: GreenConditions) {
+        let new = requested.clamped()
+        guard !isDrillActive, new != green else { return }
+        let wasFollowing = isOnSuggestedPuttReach          // judged on the OLD green
+        let rebased = PuttReachRebase.rebase(configurations, preset: activePuttPreset, from: .v2(green), to: .v2(new))
+        green = new
+        Self.saveGreen(new, defaults)
+        if rebased != configurations {
+            configurations = rebased
+            store.save(configurations)
+        }
+        emitHaptic(.selection)
+        guard wasFollowing, !state.reachDragActive, let preset = activePuttPreset else { return }
+        let reach = suggestedPuttReach(for: preset)
+        guard reach != puttReachLeds else { return }
+        if state.settings.mode == .putt {
+            commit(.reachLeds, reach)
+        } else {
+            state.settings.profiles[Int(Mode.putt.rawValue)].reachLeds = reach   // the stick hears it with the putt settings
+        }
+    }
+
+    /// Why a calibration cannot be taken now, in the order the golfer would fix it.
+    enum CalibrationBlock: Equatable, Sendable {
+        case drillRunning, notSuggested, tooShort, notLevel
+    }
+
+    /// Nil when Calibrate is offered: the active length is at least `PuttDistance.calibrationMinFeet`,
+    /// follows the suggestion (no saved length, no nudge), the slope is Level and no drill runs.
+    var calibrationBlock: CalibrationBlock? {
+        if isDrillActive { return .drillRunning }
+        guard let preset = activePuttPreset, isOnSuggestedPuttReach else { return .notSuggested }
+        if preset.feet < PuttDistance.calibrationMinFeet { return .tooShort }
+        if green.slopePct != 0 { return .notLevel }
+        return nil
+    }
+
+    /// What a ball that rolled `rollFt` on the active length would set the calibration to, or nil
+    /// when calibration is blocked or the roll is not one (`PuttDistance.calibrate`).
+    func calibration(rollFt: Double) -> PuttDistance.Calibration? {
+        guard calibrationBlock == nil, let preset = activePuttPreset else { return nil }
+        return PuttDistance.calibrate(feet: preset.feet, downswingMs: puttProfile.downswingMs,
+                                      release: puttProfile.release, green: green, rollFt: rollFt)
+    }
+
+    /// Take the calibration for `rollFt` (the clamped value, when the range binds) through `setGreen`.
+    /// Returns what was applied; nil, changing nothing, when blocked or the roll is not one.
+    @discardableResult
+    func applyCalibration(rollFt: Double) -> PuttDistance.Calibration? {
+        guard let result = calibration(rollFt: rollFt) else { return nil }
+        var g = green
+        g.cal = result.cal
+        setGreen(g)
+        return result
+    }
+
+    /// Back to the model's own backswing (calibration 1.00), through `setGreen`.
+    func resetCalibration() {
+        var g = green
+        g.cal = GreenConditions.default.cal
+        setGreen(g)
+    }
+
     private func savePuttPresets() {
         if let data = try? JSONEncoder().encode(puttPresets) { defaults.set(data, forKey: Keys.puttPresets) }
     }
@@ -790,10 +912,13 @@ final class TempoController {
     /// suggestion for that tempo (at the putt settings' release, which a drill leaves alone), exactly
     /// as the web page's drills use it. A length saved on a putt preset is not used, so a drill plays
     /// the same on the phone and in the browser.
-    func drillReach(feet: Double, downswingMs: Int) -> Int {
+    func drillReach(feet: Double, downswingMs: Int) -> Int { drillSuggestion(feet: feet, downswingMs: downswingMs).reach }
+
+    /// The same suggestion with its flags, for the Training screen's backswing line.
+    func drillSuggestion(feet: Double, downswingMs: Int) -> PuttDistance.Suggestion {
         var tempo = puttProfile
         tempo.downswingMs = downswingMs
-        return suggestedReach(feet: feet, tempo: tempo)
+        return suggestion(feet: feet, tempo: tempo)
     }
 
     /// The golfer's own putt tempo, a drill's "My tempo": the active configuration's if it is a putt
@@ -808,6 +933,7 @@ final class TempoController {
     /// when no putt configuration will, and return the golfer's own tempo for "My tempo".
     func beginDrill() -> DrillStrokeTempo {
         drillPuttBefore = state.settings.profiles[Int(Mode.putt.rawValue)]
+        isDrillActive = true
         return ownPuttTempo
     }
 
@@ -854,6 +980,7 @@ final class TempoController {
     /// the backswing, downswing and length they had at `beginDrill()` first.
     func endDrill() {
         idleForDrill()
+        isDrillActive = false
         let before = drillPuttBefore
         drillPuttBefore = nil
         let config = activeConfiguration

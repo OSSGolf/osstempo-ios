@@ -59,6 +59,35 @@ nonisolated struct GreenConditions: Equatable, Codable, Sendable {
     static let pastChoices: [Double] = [0, 6, 12, 18]
     static let calRange: ClosedRange<Double> = 0.75...1.35
 
+    init(stimp: Double, slopePct: Double, pastIn: Double, cal: Double) {
+        self.stimp = stimp
+        self.slopePct = slopePct
+        self.pastIn = pastIn
+        self.cal = cal
+    }
+
+    private enum CodingKeys: String, CodingKey { case stimp, slopePct, pastIn, cal }
+
+    /// Field by field, like the web page's `cleanGreen`: a field that is missing or not a number
+    /// takes the default's, so one bad field in a stored green does not throw away the rest.
+    /// Callers clamp the result.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Self.default
+        func field(_ key: CodingKeys, _ fallback: Double) -> Double {
+            ((try? c.decodeIfPresent(Double.self, forKey: key)) ?? nil) ?? fallback
+        }
+        self.init(stimp: field(.stimp, d.stimp), slopePct: field(.slopePct, d.slopePct),
+                  pastIn: field(.pastIn, d.pastIn), cal: field(.cal, d.cal))
+    }
+
+    /// The same green on the level: what every launch starts on (plan 3.2).
+    var level: GreenConditions {
+        var g = self
+        g.slopePct = 0
+        return g
+    }
+
     /// Inside the ranges and on the steps above (half-way between two past choices goes to the
     /// shorter). A value that is not finite takes the default's.
     func clamped() -> GreenConditions {
@@ -111,9 +140,7 @@ nonisolated enum PuttDistance {
     /// The suggested backswing for a putt of `feet` (callers keep it in `feetRange`; 0 is accepted)
     /// with a `downswingMs` downswing at `release` (0…100) on `green` (clamped by the caller).
     static func suggest(feet: Double, downswingMs: Int, release: Int, green: GreenConditions) -> Suggestion {
-        let a = stimpReleaseSpeed * stimpReleaseSpeed / (2 * green.stimp * metresPerFoot)
-        let alongSlope = rollingFraction * gravity * green.slopePct / 100
-        let aEff = max(a + alongSlope, a / 4)
+        let (a, alongSlope, aEff) = deceleration(green)
         let d = (feet.isFinite ? max(feet, 0) : 0) * metresPerFoot
         let vRoll = (2 * aEff * d + 2 * a * green.pastIn * metresPerInch).squareRoot()
         let vHead = vRoll * skidFactor / ballPerHeadSpeed
@@ -127,6 +154,50 @@ nonisolated enum PuttDistance {
                           exceedsStrip: rounded > Double(range.upperBound),
                           steep: -alongSlope > a / 2,
                           steepLimitPct: 100 * a / (2 * rollingFraction * gravity))
+    }
+
+    /// The green's rolling deceleration on the level (`a`), gravity's share along the slope, and
+    /// the deceleration along the line of the putt (`aEff`, floored at a quarter of `a`), in m/s².
+    private static func deceleration(_ green: GreenConditions) -> (a: Double, alongSlope: Double, aEff: Double) {
+        let a = stimpReleaseSpeed * stimpReleaseSpeed / (2 * green.stimp * metresPerFoot)
+        let alongSlope = rollingFraction * gravity * green.slopePct / 100
+        return (a, alongSlope, max(a + alongSlope, a / 4))
+    }
+
+    // MARK: Personal calibration (plan 3.3)
+
+    /// The rolls, in feet, a calibration accepts.
+    static let calibrationRollRange: ClosedRange<Double> = 1...150
+    /// The shortest putt length a calibration is offered on: the chain runs low on short putts (plan 3.4).
+    static let calibrationMinFeet: Double = 8
+
+    /// A new personal calibration, and whether the range held it back.
+    struct Calibration: Equatable, Sendable {
+        /// The new `GreenConditions.cal`, inside `GreenConditions.calRange`.
+        let cal: Double
+        /// The roll asked for more than the range allows; `cal` is the nearest bound.
+        let clamped: Bool
+    }
+
+    /// The calibration that makes the suggestion for a `feet` putt on `green` (its `cal` the one in
+    /// use) roll the golfer's ball as far as the model aims, from `rollFt`, how far it actually
+    /// rolled. The same contract as the web page's `calibrate`:
+    ///
+    ///     target  = D + past · a / a_eff      the roll aimed for (D + past on a level green), in feet
+    ///     played  = reach / ideal              the stick plays the rounded reach, not the ideal
+    ///     cal_new = clamp(cal · played · √(target / roll), 0.75, 1.35)
+    ///
+    /// Roll goes as the square of the stroke, hence the square root. Nil when `rollFt` is not a roll
+    /// in `calibrationRollRange`.
+    static func calibrate(feet: Double, downswingMs: Int, release: Int, green: GreenConditions,
+                          rollFt: Double) -> Calibration? {
+        guard rollFt.isFinite, calibrationRollRange.contains(rollFt) else { return nil }
+        let (a, _, aEff) = deceleration(green)
+        let s = suggest(feet: feet, downswingMs: downswingMs, release: release, green: green)
+        let target = feet + (green.pastIn / 12) * a / aEff
+        let raw = green.cal * (Double(s.reach) / s.ideal) * (target / rollFt).squareRoot()
+        let cal = raw.clamped(to: GreenConditions.calRange)
+        return Calibration(cal: cal, clamped: cal != raw)
     }
 
     /// Distance model 1's suggestion (Grober's resonant stroke, 0.62 average over impact speed,

@@ -300,6 +300,22 @@ final class DrillRunner {
         }
     }
 
+    /// "Backswing: 3 ft 13 cm · 5 ft 16 cm · 10 ft 22 cm", each distance at its own tempo on the
+    /// current green, "(strip limit)" after one the strip cannot hold, a repeated row once. As the
+    /// web page's Training tab.
+    func backswingLine(of drill: Drill) -> String {
+        let mine = ownTempo
+        var rows: [String] = []
+        for set in drill.sets {
+            let tempo = set.tempo.resolved(feet: set.feet, mine: mine)
+            let s = controller.drillSuggestion(feet: set.feet, downswingMs: tempo.downswingMs)
+            let cm = Int((Double(s.reach) * StrokeKinematics.cmPerLed).rounded())
+            let row = "\(PuttDistance.label(feet: set.feet)) \(cm) cm" + (s.exceedsStrip ? " (strip limit)" : "")
+            if !rows.contains(row) { rows.append(row) }
+        }
+        return "Backswing: " + rows.joined(separator: " · ")
+    }
+
     /// One single stroke on the stick at `tempo` with a `reachLeds` backswing: the whole cycle less
     /// the rest gap, in putt mode. The reach matters because a tour finish past reach 40 is shortened
     /// to stay on the strip, and takes less time with it.

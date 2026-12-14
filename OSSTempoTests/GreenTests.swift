@@ -1,0 +1,533 @@
+//
+//  GreenTests.swift
+//  OSSTempoTests
+//
+//  The green and the personal calibration (osstempo plan "Putt model v2", 3.2, 3.3 and 3.5): the
+//  calibration maths, the stored green and the launch that puts it back on the level, and
+//  `TempoController.setGreen`, the one path every change takes. Over FakeTransport +
+//  ManualScheduler; nothing reads the real clock.
+//
+
+import Testing
+import Foundation
+@testable import OSSTempo
+
+// MARK: - Calibration maths
+
+@Suite struct CalibrationTests {
+
+    private static func calibrate(feet: Double = 10, downswingMs: Int = 317, release: Int = 0,
+                                  green: GreenConditions = .default, rollFt: Double) -> PuttDistance.Calibration? {
+        PuttDistance.calibrate(feet: feet, downswingMs: downswingMs, release: release, green: green, rollFt: rollFt)
+    }
+
+    /// The roll the model predicts for the reach the stick plays: target × (reach / ideal)².
+    private static func predictedRoll(feet: Double, green: GreenConditions = .default, downswingMs: Int = 317,
+                                      release: Int = 0) -> Double {
+        let s = PuttDistance.suggest(feet: feet, downswingMs: downswingMs, release: release, green: green)
+        let a = 1.83 * 1.83 / (2 * green.stimp * 0.3048)
+        let aEff = max(a + (5.0 / 7.0) * 9.81 * green.slopePct / 100, a / 4)
+        let played = Double(s.reach) / s.ideal
+        return (feet + green.pastIn / 12 * a / aEff) * played * played
+    }
+
+    /// 10 ft on the default green aims for 11 ft (10 + 12 in past); the stick plays 31 of 31.478
+    /// LEDs, so a golfer whose stroke is the model's rolls 11 × (31 / 31.478)² = 10.67 ft.
+    @Test func aRollTheModelPredictsKeepsTheCalibration() throws {
+        let roll = Self.predictedRoll(feet: 10)
+        #expect(abs(roll - 10.6686) < 1e-4)
+        let same = try #require(Self.calibrate(rollFt: roll))
+        #expect(abs(same.cal - 1) < 1e-12 && !same.clamped)
+        var calibrated = GreenConditions.default
+        calibrated.cal = 1.1                                   // 34.63 LEDs, plays 35
+        let kept = try #require(Self.calibrate(green: calibrated, rollFt: Self.predictedRoll(feet: 10, green: calibrated)))
+        #expect(abs(kept.cal - 1.1) < 1e-12)
+    }
+
+    /// A ball that rolls short needs more backswing: roll goes as the square of the stroke.
+    @Test func aShortRollAddsBackswingAndALongOneTakesItAway() throws {
+        let s = PuttDistance.suggest(feet: 10, downswingMs: 317, release: 0, green: .default)
+        let short = try #require(Self.calibrate(rollFt: 9))
+        #expect(abs(short.cal - Double(s.reach) / s.ideal * (11.0 / 9).squareRoot()) < 1e-12)
+        #expect(abs(short.cal - 1.08876) < 1e-5 && !short.clamped)
+        let eightPercent = try #require(Self.calibrate(rollFt: Self.predictedRoll(feet: 10) / (1.08 * 1.08)))
+        #expect(abs(eightPercent.cal - 1.08) < 1e-12)
+        #expect(try #require(Self.calibrate(rollFt: 13)).cal < 1)
+    }
+
+    /// On a slope the roll aimed for is D + past × a / a_eff (the roll past is valued on the level).
+    @Test func onASlopeTheTargetIsTheLengthPlusThePastAtTheSlopesDeceleration() throws {
+        var uphill = GreenConditions.default
+        uphill.slopePct = 2
+        let roll = Self.predictedRoll(feet: 15, green: uphill)
+        #expect(roll < 15 + 1)                                 // uphill, the ball finishes closer
+        let same = try #require(Self.calibrate(feet: 15, green: uphill, rollFt: roll))
+        #expect(abs(same.cal - 1) < 1e-12)
+    }
+
+    @Test func theRangeHoldsTheCalibrationAndSaysSo() throws {
+        let tooShort = try #require(Self.calibrate(rollFt: 1))
+        #expect(tooShort.cal == 1.35 && tooShort.clamped)
+        let tooLong = try #require(Self.calibrate(rollFt: 150))
+        #expect(tooLong.cal == 0.75 && tooLong.clamped)
+        let atTheBound = try #require(Self.calibrate(rollFt: Self.predictedRoll(feet: 10) / (1.35 * 1.35)))
+        #expect(abs(atTheBound.cal - 1.35) < 1e-12)
+        var high = GreenConditions.default
+        high.cal = 1.3
+        #expect(Self.calibrate(green: high, rollFt: 9) == PuttDistance.Calibration(cal: 1.35, clamped: true))
+    }
+
+    @Test func aRollOutsideOneToOneHundredFiftyFeetIsNotOne() {
+        for roll in [0, -5, 0.99, 150.01, .nan, .infinity, -.infinity] {
+            #expect(Self.calibrate(rollFt: roll) == nil, "roll \(roll)")
+        }
+        #expect(Self.calibrate(rollFt: 1) != nil && Self.calibrate(rollFt: 150) != nil)
+    }
+}
+
+// MARK: - The stored green, the controller
+
+@MainActor
+private final class SilentCues: DrillCues {
+    func say(_ text: String) {}
+    func stopSpeaking() {}
+    func keepAwake(_ on: Bool) {}
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct GreenControllerTests {
+
+    // MARK: Harness
+
+    /// What survives a relaunch: the defaults suite and the configuration library.
+    private struct World {
+        let defaults: UserDefaults
+        let store: FakeConfigurationStore
+    }
+
+    /// A fresh install, or one with `configs` stored (on putt model 2) and `active` loaded.
+    private func world(_ configs: [Configuration] = [], active: UUID? = nil) -> World {
+        let suite = "green-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set(true, forKey: TempoController.Keys.hasPrimed)
+        if !configs.isEmpty {
+            defaults.set(PuttDistance.modelVersion, forKey: TempoController.Keys.puttModelVersion)
+            defaults.set(true, forKey: TempoController.Keys.hasSeeded)
+        }
+        if let active { defaults.set(active.uuidString, forKey: TempoController.Keys.activeConfigID) }
+        return World(defaults: defaults, store: FakeConfigurationStore(configs))
+    }
+
+    private func launch(_ w: World) -> (TempoController, FakeTransport, ManualScheduler) {
+        let fake = FakeTransport()
+        let scheduler = ManualScheduler()
+        let c = TempoController(transport: fake, scheduler: scheduler, defaults: w.defaults, store: w.store,
+                                testMode: true, now: { scheduler.date })
+        return (c, fake, scheduler)
+    }
+
+    /// Connect and let the active configuration's re-apply (or the first-run seed) land.
+    private func connect(_ c: TempoController) async {
+        let reapplies = c.activeConfiguration != nil          // a first-run seed issues no read-back
+        c.beginScan()
+        await TestSync.drain(c) { !c.state.discovered.isEmpty }
+        c.connect(FakeTransport.deviceID)
+        await TestSync.drain(c) { c.state.connection == .connected }
+        if reapplies { await TestSync.drainReadBack(c) }
+    }
+
+    private func connected(_ w: World) async -> (TempoController, FakeTransport, ManualScheduler) {
+        let (c, fake, sch) = launch(w)
+        await connect(c)
+        return (c, fake, sch)
+    }
+
+    private static func putt(_ back: Int = 670, _ down: Int = 317, reach: Int, name: String = "Putt",
+                             sortIndex: Int = 0) -> Configuration {
+        Configuration(name: name, mode: .putt, profile: Profile(back, down, reach, 0, 0, 350),
+                      global: GlobalSettings(throughMode: 2), sortIndex: sortIndex)
+    }
+
+    private static func fullSwing(sortIndex: Int = 1) -> Configuration {
+        Configuration(name: "Full swing", mode: .full, profile: .fullDefault, global: GlobalSettings(throughMode: 2),
+                      sortIndex: sortIndex)
+    }
+
+    private static func green(stimp: Double = 10, slopePct: Double = 0, pastIn: Double = 12,
+                              cal: Double = 1) -> GreenConditions {
+        GreenConditions(stimp: stimp, slopePct: slopePct, pastIn: pastIn, cal: cal)
+    }
+
+    private static func suggested(_ feet: Double, _ green: GreenConditions, downswingMs: Int = 317) -> Int {
+        PuttDistance.suggest(feet: feet, downswingMs: downswingMs, release: 0, green: green).reach
+    }
+
+    /// The commands sent from `start` on, as "param:value" writes.
+    private func writes(_ fake: FakeTransport, from start: Int) -> [String] {
+        fake.receivedCommands[start...].compactMap { cmd in
+            if case .write(let p, let v, _) = cmd { return "\(p):\(v)" }
+            return nil
+        }
+    }
+
+    private func reachWrites(_ fake: FakeTransport, from start: Int) -> [Int] {
+        fake.receivedCommands[start...].compactMap { cmd in
+            if case .write(.reachLeds, let v, _) = cmd { return v }
+            return nil
+        }
+    }
+
+    private func preset(_ c: TempoController, _ feet: Double) -> PuttPreset { c.puttPresets.first { $0.feet == feet }! }
+
+    private func drillRig(_ w: World) -> (TempoController, FakeTransport, ManualScheduler, DrillRunner) {
+        let (c, fake, sch) = launch(w)
+        let runner = DrillRunner(controller: c, scheduler: sch, defaults: w.defaults, cues: SilentCues(),
+                                 now: { sch.date })
+        return (c, fake, sch, runner)
+    }
+
+    // MARK: setGreen
+
+    /// The default green and tempo: 5 ft 23, 10 ft 31; Stimp 12: 21 and 29 (plan 3.1).
+    @Test func aFasterGreenMovesAFollowingLengthWithOneWrite() async {
+        let w = world()
+        let (c, fake, _) = await connected(w)
+        c.selectPuttPreset(preset(c, 10).id)
+        #expect(c.state.settings.active.reachLeds == 31)
+        let start = fake.receivedCommands.count
+        c.setGreen(Self.green(stimp: 12))
+        #expect(c.green == Self.green(stimp: 12))
+        #expect(c.state.settings.active.reachLeds == 29)
+        #expect(writes(fake, from: start) == ["reachLeds:29"])
+        #expect(c.isOnSuggestedPuttReach)
+        let again = fake.receivedCommands.count
+        c.setGreen(Self.green(stimp: 12))                         // the same green: nothing at all
+        #expect(fake.receivedCommands.count == again)
+    }
+
+    @Test func inFullSwingItSendsNoWriteAndLeavesTheFullSwingConfigurationAlone() async throws {
+        let full = Self.fullSwing()
+        let w = world([Self.putt(reach: 23), full], active: full.id)
+        let (c, fake, _) = await connected(w)
+        #expect(c.state.settings.mode == .full)
+        let start = fake.receivedCommands.count
+        c.setGreen(Self.green(stimp: 12))
+        #expect(writes(fake, from: start).isEmpty)
+        #expect(try #require(c.configurations.first { $0.id == full.id }) == full)
+        #expect(c.state.settings.active == full.profile)
+    }
+
+    @Test func withAFullSwingConfigurationActiveTheStoredPuttConfigurationFollowsWithNoWrite() async throws {
+        let putt = Self.putt(reach: 23), full = Self.fullSwing()
+        let w = world([putt, full], active: full.id)
+        let (c, fake, _) = await connected(w)
+        let saves = w.store.saveCount
+        let start = fake.receivedCommands.count
+        c.setGreen(Self.green(stimp: 12))
+        #expect(writes(fake, from: start).isEmpty)
+        #expect(try #require(c.configurations.first { $0.id == putt.id }).profile.reachLeds == 21)
+        #expect(try #require(w.store.saved.first { $0.id == putt.id }).profile.reachLeds == 21)   // saved at once
+        #expect(w.store.saveCount == saves + 1)
+        // The putt settings the app holds move too: drills and "following" read them.
+        #expect(c.state.settings.profiles[Int(Mode.putt.rawValue)].reachLeds == 21)
+        #expect(c.isOnSuggestedPuttReach)
+    }
+
+    @Test func aSecondPuttConfigurationThatWasFollowingFollowsAndANudgedOneDoesNot() async throws {
+        let active = Self.putt(reach: 23)
+        let slower = Self.putt(760, 360, reach: Self.suggested(5, .default, downswingMs: 360), name: "Slow", sortIndex: 1)
+        let nudged = Self.putt(reach: 25, name: "Nudged", sortIndex: 2)
+        let full = Self.fullSwing(sortIndex: 3)
+        let w = world([active, slower, nudged, full], active: active.id)
+        let (c, fake, _) = await connected(w)
+        let start = fake.receivedCommands.count
+        let fast = Self.green(stimp: 12)
+        c.setGreen(fast)
+        func reach(_ config: Configuration) throws -> Int {
+            try #require(w.store.saved.first { $0.id == config.id }).profile.reachLeds
+        }
+        #expect(try reach(active) == 21)
+        #expect(try reach(slower) == Self.suggested(5, fast, downswingMs: 360))      // at its own tempo
+        #expect(try reach(slower) != slower.profile.reachLeds)
+        #expect(try reach(nudged) == 25)
+        #expect(try #require(w.store.saved.first { $0.id == full.id }) == full)
+        #expect(reachWrites(fake, from: start) == [21])           // only the one on the stick is written
+    }
+
+    @Test func aSavedLengthStaysPut() async throws {
+        let w = world()
+        let (c, fake, _) = await connected(w)                     // seeds Putt + Full swing
+        c.selectPuttPreset(preset(c, 10).id)
+        c.commit(.reachLeds, 37)
+        c.savePuttReachToActivePreset()
+        c.flushPendingConfigSave()
+        let start = fake.receivedCommands.count
+        c.setGreen(Self.green(stimp: 12, cal: 1.2))
+        #expect(c.state.settings.active.reachLeds == 37)
+        #expect(reachWrites(fake, from: start).isEmpty)
+        #expect(w.store.saved.first { $0.mode == .putt }?.profile.reachLeds == 37)
+        #expect(preset(c, 10).savedReachLeds == 37)
+        c.selectPuttPreset(preset(c, 5).id)                       // a length with no saved one does follow
+        #expect(c.state.settings.active.reachLeds == Self.suggested(5, Self.green(stimp: 12, cal: 1.2)))
+    }
+
+    @Test func anUnsavedNudgeStaysPut() async throws {
+        let w = world()
+        let (c, fake, _) = await connected(w)
+        c.selectPuttPreset(preset(c, 10).id)
+        c.commit(.reachLeds, 33)                                  // dragged, not saved
+        c.flushPendingConfigSave()
+        let start = fake.receivedCommands.count
+        c.setGreen(Self.green(stimp: 12))
+        #expect(c.state.settings.active.reachLeds == 33)
+        #expect(reachWrites(fake, from: start).isEmpty)
+        #expect(w.store.saved.first { $0.mode == .putt }?.profile.reachLeds == 33)
+        #expect(c.puttReachIsUnsaved)
+    }
+
+    @Test func disconnectedItMovesTheLengthLocallyAndSendsNothing() async throws {
+        let putt = Self.putt(reach: 23)
+        let w = world([putt], active: putt.id)
+        let (c, fake, _) = launch(w)
+        c.setGreen(Self.green(stimp: 12))
+        #expect(c.state.settings.active.reachLeds == 21)
+        #expect(writes(fake, from: 0).isEmpty)
+        #expect(try #require(w.store.saved.first).profile.reachLeds == 21)
+        await connect(c)                                          // and it reaches the stick on connect
+        #expect(c.state.settings.active.reachLeds == 21)
+    }
+
+    /// Eight quick taps from Stimp 10 to 14 on a 30 ft putt: one write each time the LED count
+    /// changes, none for a tap that leaves it where it was.
+    @Test func quickTapsWriteAtMostOncePerLEDChange() async {
+        let w = world()
+        let (c, fake, _) = await connected(w)
+        c.selectPuttPreset(preset(c, 30).id)
+        let start = fake.receivedCommands.count
+        var expected: [Int] = []
+        var shown = c.state.settings.active.reachLeds
+        for tap in 1...8 {
+            var g = c.green
+            g.stimp += 0.5
+            c.setGreen(g)
+            let reach = Self.suggested(30, Self.green(stimp: 10 + 0.5 * Double(tap)))
+            if reach != shown { expected.append(reach); shown = reach }
+        }
+        #expect(c.green.stimp == 14)
+        let sent = reachWrites(fake, from: start)
+        #expect(sent == expected)
+        #expect(sent.count < 8)                                   // some taps did not move it a whole LED
+        #expect(zip(sent, sent.dropFirst()).allSatisfy { $0 != $1 })
+    }
+
+    // MARK: The stored green
+
+    @Test func theGreenSurvivesARelaunch() throws {
+        let w = world()
+        let (first, _, _) = launch(w)
+        let chosen = Self.green(stimp: 11.5, pastIn: 6, cal: 1.08)
+        first.setGreen(chosen)
+        let data = try #require(w.defaults.data(forKey: "greenConditions.v1"))
+        let keys = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any]).keys
+        #expect(Set(keys) == ["stimp", "slopePct", "pastIn", "cal"])
+        let (second, _, _) = launch(w)
+        #expect(second.green == chosen)
+        // and the putt it opens on is that green's 5 ft suggestion, before any stick says otherwise
+        #expect(second.state.settings.active.reachLeds == Self.suggested(5, chosen))
+        #expect(second.isOnSuggestedPuttReach)
+    }
+
+    @Test func aCorruptOrOutOfRangeStoredGreenIsClamped() {
+        let w = world()
+        func stored(_ json: String) -> GreenConditions {
+            w.defaults.set(Data(json.utf8), forKey: "greenConditions.v1")
+            return launch(w).0.green
+        }
+        #expect(stored(#"{"stimp":99,"slopePct":0,"pastIn":40,"cal":0.1}"#) == Self.green(stimp: 14, pastIn: 18, cal: 0.75))
+        #expect(stored(#"{"stimp":10.3,"pastIn":"far","cal":1.07}"#) == Self.green(stimp: 10.5, cal: 1.07))
+        #expect(stored(#"{"stimp":2}"#) == Self.green(stimp: 6))
+        #expect(stored("not json") == .default)
+        #expect(stored("[]") == .default)
+        w.defaults.set(5, forKey: "greenConditions.v1")         // not even data
+        #expect(launch(w).0.green == .default)
+    }
+
+    /// A slope left from last time cannot shorten every putt: the launch puts the green back on the
+    /// level, and a length that followed the slope follows the level again.
+    @Test func theSlopeIsLevelAfterARelaunchAndALengthThatFollowedItFollowsTheLevel() async throws {
+        let w = world()
+        let (first, _, _) = await connected(w)                    // seeds Putt + Full swing, 5 ft
+        let uphill = Self.green(stimp: 12, slopePct: 2)
+        first.setGreen(uphill)
+        let followed = Self.suggested(5, uphill)
+        #expect(first.state.settings.active.reachLeds == followed)
+        first.stop()
+        #expect(w.store.saved.first { $0.mode == .putt }?.profile.reachLeds == followed)
+
+        let (second, _, _) = await connected(w)
+        #expect(second.green == Self.green(stimp: 12))
+        #expect(second.green.slopePct == 0)
+        let level = Self.suggested(5, Self.green(stimp: 12))
+        #expect(level != followed)
+        #expect(w.store.saved.first { $0.mode == .putt }?.profile.reachLeds == level)
+        #expect(second.state.settings.active.reachLeds == level)
+        #expect(second.isOnSuggestedPuttReach)
+        let data = try #require(w.defaults.data(forKey: "greenConditions.v1"))
+        #expect(try JSONDecoder().decode(GreenConditions.self, from: data).slopePct == 0)
+    }
+
+    // MARK: Calibration
+
+    @Test func calibrateIsNotOfferedWithASavedLengthBelowEightFeetOnASlopeOrDuringADrill() async {
+        let w = world()
+        let (c, _, _, runner) = drillRig(w)
+        await connect(c)
+        #expect(c.calibrationBlock == .tooShort)                  // 5 ft
+        c.selectPuttPreset(preset(c, 10).id)
+        #expect(c.calibrationBlock == nil)
+        c.commit(.reachLeds, 33)
+        #expect(c.calibrationBlock == .notSuggested)              // a nudge
+        c.savePuttReachToActivePreset()
+        #expect(c.calibrationBlock == .notSuggested)              // a saved length
+        #expect(c.calibration(rollFt: 10) == nil)
+        c.resetActivePuttPresetToSuggested()
+        #expect(c.calibrationBlock == nil)
+        c.setGreen(Self.green(slopePct: -1))
+        #expect(c.calibrationBlock == .notLevel)
+        #expect(c.calibration(rollFt: 10) == nil)
+        c.setGreen(.default)
+        c.addPuttPreset(feet: 7.5)
+        #expect(c.calibrationBlock == .tooShort)
+        c.addPuttPreset(feet: 8)
+        #expect(c.calibrationBlock == nil)                        // the shortest length offered
+        runner.start()
+        #expect(c.calibrationBlock == .drillRunning)
+        #expect(c.calibration(rollFt: 10) == nil)
+        runner.end()
+        #expect(c.calibrationBlock == nil)
+    }
+
+    @Test func applyingACalibrationMovesAFollowingLengthWithOneCommitAndLeavesASavedOne() async throws {
+        let w = world()
+        let (c, fake, _) = await connected(w)
+        c.selectPuttPreset(preset(c, 15).id)
+        c.commit(.reachLeds, 44); c.savePuttReachToActivePreset()
+        c.selectPuttPreset(preset(c, 10).id)
+        let start = fake.receivedCommands.count
+        let result = try #require(c.applyCalibration(rollFt: 9))
+        #expect(abs(result.cal - 1.08876) < 1e-5 && !result.clamped)
+        #expect(c.green == Self.green(cal: result.cal))
+        let reach = Self.suggested(10, Self.green(cal: result.cal))
+        #expect(reach == 34)
+        #expect(writes(fake, from: start) == ["reachLeds:34"])
+        #expect(w.store.saved.first { $0.mode == .putt }?.profile.reachLeds == 34)
+        #expect(preset(c, 15).savedReachLeds == 44)
+        c.selectPuttPreset(preset(c, 15).id)
+        #expect(c.state.settings.active.reachLeds == 44)
+    }
+
+    @Test func aClampedCalibrationAppliesTheBound() async throws {
+        let w = world()
+        let (c, _, _) = await connected(w)
+        c.selectPuttPreset(preset(c, 10).id)
+        let result = try #require(c.applyCalibration(rollFt: 1))
+        #expect(result == PuttDistance.Calibration(cal: 1.35, clamped: true))
+        #expect(c.green.cal == 1.35)
+    }
+
+    @Test func resetReturnsToOneAndFollowsAgain() async throws {
+        let w = world()
+        let (c, fake, _) = await connected(w)
+        c.selectPuttPreset(preset(c, 10).id)
+        try #require(c.applyCalibration(rollFt: 9) != nil)
+        #expect(c.state.settings.active.reachLeds == 34)
+        let start = fake.receivedCommands.count
+        c.resetCalibration()
+        #expect(c.green.cal == 1)
+        #expect(c.state.settings.active.reachLeds == 31)
+        #expect(writes(fake, from: start) == ["reachLeds:31"])
+        #expect(c.isOnSuggestedPuttReach)
+    }
+
+    @Test func anInvalidRollChangesNothing() async {
+        let w = world()
+        let (c, fake, _) = await connected(w)
+        c.selectPuttPreset(preset(c, 10).id)
+        let start = fake.receivedCommands.count
+        for roll in [0, -3, 0.5, 151, .nan, .infinity] {
+            #expect(c.applyCalibration(rollFt: roll) == nil, "roll \(roll)")
+        }
+        #expect(c.green == .default)
+        #expect(w.defaults.data(forKey: "greenConditions.v1") == nil)
+        #expect(fake.receivedCommands.count == start)
+    }
+
+    // MARK: Drills
+
+    @Test func theGreenIsLockedFromStartToCloseOfADrill() async {
+        let w = world()
+        let (c, fake, sch, runner) = drillRig(w)
+        runner.edit { $0 = Drill(name: "t", sets: [DrillSet(feet: 3, reps: 1)], rounds: 1, shuffle: false, breakSeconds: 0) }
+        #expect(!c.isDrillActive)
+        runner.start()
+        #expect(c.isDrillActive)
+        c.setGreen(Self.green(stimp: 12))
+        #expect(c.green == .default)
+        runner.pause()
+        #expect(c.isDrillActive)
+        c.resetCalibration(); c.setGreen(Self.green(pastIn: 0))
+        #expect(c.green == .default)
+        runner.resume()
+        await TestSync.fire(sch, .drillWait)                      // the putt is played (offline: timed here)
+        await TestSync.fire(sch, .drillStroke)
+        await TestSync.until("the drill to finish") { runner.run?.phase == .done }
+        #expect(c.isDrillActive)                                  // the finished screen still holds it
+        c.setGreen(Self.green(stimp: 12))
+        #expect(c.green == .default)
+        #expect(w.defaults.data(forKey: "greenConditions.v1") == nil)
+        #expect(!fake.receivedCommands.contains { if case .write = $0 { return true } else { return false } })
+        runner.end()
+        #expect(!c.isDrillActive)
+        c.setGreen(Self.green(stimp: 12))
+        #expect(c.green == Self.green(stimp: 12))
+    }
+
+    /// 30 ft plays a capped tour finish, so its stroke time, and the drill's, depend on the reach.
+    @Test func drillReachesAndTheTimeEstimateFollowTheGreen() async {
+        let w = world()
+        let (c, fake, _, runner) = drillRig(w)
+        await connect(c)
+        let drill = Drill(name: "t", sets: [DrillSet(feet: 10, reps: 1), DrillSet(feet: 30, reps: 2)],
+                          rounds: 1, shuffle: false, breakSeconds: 0)
+        runner.edit { $0 = drill }
+        let tempo = DrillTempo.auto.resolved(feet: 30, mine: runner.ownTempo)
+        let before = runner.estimatedDuration(of: runner.library.current)
+        let slow = Self.green(stimp: 8)
+        c.setGreen(slow)
+        #expect(c.drillReach(feet: 30, downswingMs: tempo.downswingMs) == Self.suggested(30, slow, downswingMs: tempo.downswingMs))
+        #expect(c.drillReach(feet: 30, downswingMs: tempo.downswingMs) != Self.suggested(30, .default, downswingMs: tempo.downswingMs))
+        #expect(runner.estimatedDuration(of: runner.library.current) != before)
+        let ten = DrillTempo.auto.resolved(feet: 10, mine: runner.ownTempo)
+        let start = fake.receivedCommands.count
+        runner.start()                                            // the first putt's Set point
+        #expect(reachWrites(fake, from: start) == [Self.suggested(10, slow, downswingMs: ten.downswingMs)])
+        runner.end()
+    }
+
+    @Test func theTrainingBackswingLineIsEachDistanceOnTheGreen() async {
+        let w = world()
+        let (c, _, _, runner) = drillRig(w)
+        let drill = Drill(name: "t", sets: [DrillSet(feet: 3, reps: 2), DrillSet(feet: 10, reps: 1, tempo: .mine),
+                                            DrillSet(feet: 3, reps: 1), DrillSet(feet: 60, reps: 1, tempo: .mine)],
+                          rounds: 1, shuffle: false, breakSeconds: 0)
+        func cm(_ feet: Double, _ down: Int) -> Int {
+            Int((Double(c.drillReach(feet: feet, downswingMs: down)) * StrokeKinematics.cmPerLed).rounded())
+        }
+        let three = DrillTempo.auto.resolved(feet: 3, mine: runner.ownTempo).downswingMs
+        #expect(runner.backswingLine(of: drill)
+                == "Backswing: 3 ft \(cm(3, three)) cm · 10 ft \(cm(10, 317)) cm · 60 ft 49 cm (strip limit)")
+        c.setGreen(Self.green(stimp: 12))
+        #expect(runner.backswingLine(of: drill).contains("10 ft \(Int((29 * StrokeKinematics.cmPerLed).rounded())) cm"))
+    }
+}
