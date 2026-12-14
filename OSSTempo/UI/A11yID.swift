@@ -65,6 +65,14 @@ enum A11yID {
     static let greenSlope = "green-slope"                 // adjustable: "Level", "Downhill 2%"
     static let greenPast = "green-past"                   // adjustable: "12 in"
     static let greenDrillNote = "green-drill-note"        // "Finish the drill first", while a drill runs
+    static let greenCalibration = "green-calibration"     // "Your stroke: +8% backswing"
+    static let greenCalibrate = "green-calibrate"
+    static let greenCalibrationReset = "green-calibration-reset"
+    static let greenCalibrationNote = "green-calibration-note"   // why Calibrate is unavailable
+    static let calibrationRoll = "calibration-roll"
+    static let calibrationMessage = "calibration-message"
+    static let calibrationApply = "calibration-apply"
+    static let calibrationCancel = "calibration-cancel"
     static let aimDotToggle = "aim-dot-toggle"
     static let aimWhenPicker = "aim-when-picker"
     static let overflowMenu = "overflow-menu"

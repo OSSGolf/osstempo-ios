@@ -66,6 +66,16 @@ nonisolated enum GreenCopy {
             + "length is less reliable. Treat it as a guide."
     }
 
+    /// Why Calibrate is unavailable, in the web page's words.
+    static func reason(_ block: TempoController.CalibrationBlock) -> String {
+        switch block {
+        case .drillRunning: return drillReason
+        case .notSuggested: return "Calibration uses the suggested length"
+        case .tooShort:     return "Pick 10 ft to calibrate"
+        case .notLevel:     return "Set the slope to Level to calibrate"
+        }
+    }
+
     /// "Your stroke: matches the model", "Your stroke: +8% backswing", "Your stroke: −8% backswing".
     /// Rounded half up, as the web page's `Math.round`.
     static func calibrationText(_ cal: Double) -> String {
@@ -77,6 +87,8 @@ nonisolated enum GreenCopy {
 
 struct GreenCard: View {
     let controller: TempoController
+
+    @State private var calibrating = false
 
     private var green: GreenConditions { controller.green }
     private var isDrillActive: Bool { controller.isDrillActive }
@@ -97,11 +109,57 @@ struct GreenCard: View {
                 slope
                 Divider().overlay(Theme.hairline)
                 past
+                Divider().overlay(Theme.hairline)
+                calibration
             }
             .disabled(isDrillActive)
             .opacity(isDrillActive ? 0.55 : 1)
         }
         .accessibilityIdentifier(A11yID.greenCard)
+        .sheet(isPresented: $calibrating) { CalibrationSheet(controller: controller) }
+    }
+
+    // MARK: Your stroke (calibration)
+
+    /// The calibration in words, Calibrate and Reset, and why Calibrate is unavailable when it is
+    /// (except during a drill: the card already says so).
+    private var calibration: some View {
+        let block = controller.calibrationBlock
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(GreenCopy.calibrationText(green.cal))
+                    .font(Fonts.label(.subheadline, weight: .medium)).foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(A11yID.greenCalibration)
+                Spacer(minLength: 4)
+                rowButton("Calibrate", id: A11yID.greenCalibrate, enabled: block == nil) { calibrating = true }
+                rowButton("Reset", id: A11yID.greenCalibrationReset, enabled: green.cal != GreenConditions.default.cal) {
+                    guard !isDrillActive else { return }
+                    controller.resetCalibration()
+                }
+                .accessibilityLabel("Reset the calibration")
+            }
+            if let block, block != .drillRunning {
+                caption(GreenCopy.reason(block))
+                    .accessibilityIdentifier(A11yID.greenCalibrationNote)
+            }
+        }
+    }
+
+    private func rowButton(_ title: String, id: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(Fonts.label(.footnote, weight: .semibold))
+                .padding(.horizontal, 12)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(Theme.card, in: .rect(cornerRadius: 11))
+                .overlay(RoundedRectangle(cornerRadius: 11).stroke(Theme.hairline, lineWidth: 1))
+                .foregroundStyle(enabled ? Theme.green : Theme.textSecondary)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityIdentifier(id)
     }
 
     private func change(_ edit: (inout GreenConditions) -> Void) {

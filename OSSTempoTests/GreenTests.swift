@@ -172,6 +172,44 @@ import Foundation
     }
 }
 
+// MARK: - The calibration sheet
+
+@Suite struct CalibrationEntryTests {
+
+    @Test func theRollIsReadWithTheLocalesDecimalSeparator() {
+        let us = Locale(identifier: "en_US"), de = Locale(identifier: "de_DE")
+        #expect(CalibrationEntry.roll("9.5", locale: us) == 9.5)
+        #expect(CalibrationEntry.roll(" 12 ", locale: us) == 12)
+        #expect(CalibrationEntry.roll("9,5", locale: de) == 9.5)
+        for junk in ["", "   ", "abc", "9 ft", "9.5.1", "--3"] {
+            #expect(CalibrationEntry.roll(junk, locale: us) == nil, "'\(junk)'")
+        }
+    }
+
+    /// Nothing is said for an empty field until Apply; anything that is not a roll says so; a roll
+    /// shows the result before it is applied, with the clamp note when the range holds it back.
+    @Test func theMessageUnderTheField() {
+        #expect(CalibrationEntry.message(for: nil, text: "", insist: false) == "")
+        #expect(CalibrationEntry.message(for: nil, text: "", insist: true) == "Enter the roll in feet")
+        #expect(CalibrationEntry.message(for: nil, text: "abc", insist: false) == "Enter the roll in feet")
+        #expect(CalibrationEntry.message(for: nil, text: "0", insist: false) == "Enter the roll in feet")
+        let short = PuttDistance.calibrate(feet: 10, downswingMs: 317, release: 0, green: .default, rollFt: 9)
+        #expect(CalibrationEntry.message(for: short, text: "9", insist: false) == "Your stroke: +9% backswing")
+        let clamped = PuttDistance.calibrate(feet: 10, downswingMs: 317, release: 0, green: .default, rollFt: 1)
+        #expect(CalibrationEntry.message(for: clamped, text: "1", insist: false)
+                == "Your stroke: +35% backswing. That is more than calibration can correct. Check the green speed first.")
+        #expect(CalibrationEntry.instructions(feet: 10)
+                == "On a level part of the green, with no hole in the way, putt the 10 ft length a few times, matching the light. How far did the ball roll, on average?")
+    }
+
+    @Test func whyCalibrateIsUnavailable() {
+        #expect(GreenCopy.reason(.tooShort) == "Pick 10 ft to calibrate")
+        #expect(GreenCopy.reason(.notLevel) == "Set the slope to Level to calibrate")
+        #expect(GreenCopy.reason(.notSuggested) == "Calibration uses the suggested length")
+        #expect(GreenCopy.reason(.drillRunning) == "Finish the drill first")
+    }
+}
+
 // MARK: - The stored green, the controller
 
 @MainActor
