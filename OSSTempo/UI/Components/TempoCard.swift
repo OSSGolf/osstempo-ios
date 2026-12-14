@@ -7,7 +7,7 @@
 //  sections). A ratio readout sits under the downswing. In putt mode the downswing follows backswing
 //  edits at that ratio; in full swing the two are independent.
 //  Follow-through is an on/off, not a time: the comet leaves the ball at the speed it had at
-//  impact and then mirrors the downswing (pendulum, the default), mirrors it stretched 1.5× (long
+//  impact and then mirrors the downswing (pendulum), coasts and slows to a longer finish (tour
 //  finish) or holds that speed (constant), so its duration follows from the downswing
 //  (StrokeKinematics.followDurationMs). The row shows that derived time so the number is still visible.
 //
@@ -16,25 +16,22 @@ import SwiftUI
 
 /// The three through-swing styles (…0016), in the order they are offered.
 private enum ThroughStyle: Int, CaseIterable, Identifiable {
-    case pendulum = 0, long = 2, constant = 1        // raw values are the characteristic's
+    case pendulum = 0, tour = 2, constant = 1        // raw values are the characteristic's
     var id: Int { rawValue }
 
     var label: String {
         switch self {
         case .pendulum: return "Pendulum"
-        case .long:     return "Long finish (1.5×)"
+        case .tour:     return "Tour finish"
         case .constant: return "Constant speed"
         }
     }
-
-    /// What fits in a third of the segmented control; VoiceOver and the caption use `label`.
-    var shortLabel: String { self == .long ? "Long 1.5×" : label }
 
     /// What the selected style does, shown under the choice.
     var caption: String {
         switch self {
         case .pendulum: return "Mirrors the downswing through the ball and takes the same time, coming to rest at the finish."
-        case .long:     return "The pendulum finish stretched 1.5× in time and length, like tour putters, who take about 500 ms after impact and swing about 1.8× the backswing past the ball."
+        case .tour:     return "Coasts through the ball, then slows to a stop about 1.8x the backswing past it, taking about 1.6x the downswing. The tour average."
         case .constant: return "Holds impact speed all the way, so it finishes sooner."
         }
     }
@@ -158,7 +155,7 @@ struct TempoCard: View {
 
     // MARK: Through-swing style
 
-    /// Pendulum / long finish / constant speed after the ball. Hidden while the follow-through is off
+    /// Pendulum / tour finish / constant speed after the ball. Hidden while the follow-through is off
     /// (there is nothing to style) and disabled on a stick whose firmware has no such setting.
     private var throughStyleRow: some View {
         let style = ThroughStyle(rawValue: settings.global.throughMode) ?? .pendulum
@@ -167,7 +164,7 @@ struct TempoCard: View {
                 get: { style },
                 set: { onCommit(.through, $0.rawValue) }
             )) {
-                ForEach(ThroughStyle.allCases) { Text($0.shortLabel).accessibilityLabel($0.label).tag($0) }
+                ForEach(ThroughStyle.allCases) { Text($0.label).tag($0) }
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier(A11yID.throughPicker)
@@ -182,7 +179,7 @@ struct TempoCard: View {
 
     private func throughCaption(_ style: ThroughStyle) -> String {
         guard throughSupported else { return "This stick's firmware is older than this setting. Reflash it to choose." }
-        if style == .long, settings.mode == .full {
+        if style == .tour, settings.mode == .full {
             return "A full swing already finishes at the end of the strip, so this plays as Pendulum. It lengthens the putt's finish."
         }
         return style.caption + " The stroke is the same up to impact."

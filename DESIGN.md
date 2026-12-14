@@ -653,6 +653,17 @@ intent.
   impact at arrival speed. `cometBounds` widens the through-stroke envelope to `−k·reach`. In a full
   swing k = 1, so 2 plays exactly as the pendulum. Older firmware clamps a written 2 to 1 and reads
   back constant speed.
+- **Putt kinematics 2** (2026-12-13, tracking a firmware change; supersedes the Grober putt and the
+  long finish above). Downswing `D(s) = s² + (s⁴ − s²)·release` (uniform acceleration at release 0,
+  impact speed `sigma = 2 + 2·release` times the average); backswing `E(s)` with top deceleration
+  `d = clamp(2(1 − release)R², 6, 10)` (`puttTopDecel`); `0016` = 2 is the tour finish (`tourEase`):
+  a coast at impact speed, then the downswing mirrored, ending `tourFinishLeds` = min(1.78·reach,
+  CENTER) past the ball after `⌊(down × 1.59) × tourScale⌋` ms. Length (`puttFinishLeds`, used by
+  `puttOffset` and `cometBounds`) and time (`tourScale`) are separate. The putt's durations use
+  float32 in the firmware's operation order; `PuttKinematicsParityTests` checks every case of the
+  firmware's `putt_kinematics_golden.csv` (durations exact, positions to 1e-3 LED, SHA-256 pinned)
+  and the two exhaustive duration checksums. `Tools/check_shared_vectors.sh` compares the copy with
+  an osstempo checkout. `cmPerLed` is 100 / 144, as on the web page.
 - **`0018` rolling start** (2026-11-18, tracking a firmware change). u8, global, optional,
   persisted on the stick, default 0, wired exactly like `0016 through`: `Param.rollingStart`,
   `GlobalSettings.startMode` (so a `Configuration` saves it and one written before it existed

@@ -251,9 +251,7 @@ import Foundation
             let reachN = Double(on.active.reachLeds) / StrokeKinematics.half
             let top = getReady(on) + back
             #expect(abs(StrokeKinematics.position(at: top, on) - reachN) < 1e-9)
-            // 1e-7: the standing putt's Grober amplitude is the firmware's 8-digit float literal,
-            // so its backswing ends a few parts in 1e9 short of the reach.
-            #expect(abs(StrokeKinematics.position(at: top, on) - StrokeKinematics.position(at: top, off)) < 1e-7)
+            #expect(abs(StrokeKinematics.position(at: top, on) - StrokeKinematics.position(at: top, off)) < 1e-12)
 
             var t = getReady(on) + firstLeg(on) + 1e-9
             while t < StrokeKinematics.cycleDuration(on) {

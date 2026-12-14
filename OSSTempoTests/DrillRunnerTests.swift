@@ -299,8 +299,9 @@ private final class RecordingCues: DrillCues {
             $0 = Drill(name: "t", sets: [DrillSet(feet: 3, reps: 1, tempo: .preset(.roberts))],
                        rounds: 1, shuffle: false, breakSeconds: 0)
         }
-        let slow = rig.runner.strokeSeconds(DrillStrokeTempo(backswingMs: 977, downswingMs: 444))
-        #expect(slow > rig.runner.strokeSeconds(rig.runner.ownTempo))
+        let roberts = DrillStrokeTempo(backswingMs: 977, downswingMs: 444), own = rig.runner.ownTempo
+        let slow = rig.runner.strokeSeconds(roberts, reachLeds: rig.controller.drillReach(feet: 3, downswingMs: 444))
+        #expect(slow > rig.runner.strokeSeconds(own, reachLeds: rig.controller.drillReach(feet: 3, downswingMs: own.downswingMs)))
         rig.runner.start()
         await tick(rig)
         #expect(rig.runner.run?.phase == .stroke)
@@ -314,18 +315,45 @@ private final class RecordingCues: DrillCues {
         #expect(rig.runner.run?.phase == .done)
     }
 
+    /// One putt of `feet` at `tempo`, timed with the backswing length the drill plays it at.
+    private func stroke(_ rig: Rig, _ feet: Double, _ tempo: DrillStrokeTempo) -> Double {
+        rig.runner.strokeSeconds(tempo, reachLeds: rig.controller.drillReach(feet: feet, downswingMs: tempo.downswingMs))
+    }
+
     @Test func theEstimateTimesEachPuttAtItsTempo() {
         let rig = makeRig()
         let rest = rig.runner.restSeconds
-        let ladder = Drill.builtIn[0]
-        let expected = 20 * (rig.runner.strokeSeconds(Self.short) + rest)
-            + 20 * (rig.runner.strokeSeconds(Self.long) + rest) + 3 * Double(ladder.breakSeconds)
+        let ladder = Drill.builtIn[0]                           // 10 each at 3, 5, 10 and 15 ft
+        let expected = 10 * (stroke(rig, 3, Self.short) + stroke(rig, 5, Self.short)
+                             + stroke(rig, 10, Self.long) + stroke(rig, 15, Self.long) + 4 * rest)
+            + 3 * Double(ladder.breakSeconds)
         #expect(abs(rig.runner.estimatedDuration(of: ladder) - expected) < 1e-9)
         var mine = ladder
         for i in mine.sets.indices { mine.sets[i].tempo = .mine }
-        let own = 40 * (rig.runner.strokeSeconds(rig.runner.ownTempo) + rest) + 3 * Double(ladder.breakSeconds)
+        let o = rig.runner.ownTempo
+        let own = 10 * (stroke(rig, 3, o) + stroke(rig, 5, o) + stroke(rig, 10, o) + stroke(rig, 15, o) + 4 * rest)
+            + 3 * Double(ladder.breakSeconds)
         #expect(abs(rig.runner.estimatedDuration(of: mine) - own) < 1e-9)
         #expect(rig.runner.estimatedDuration(of: mine) != rig.runner.estimatedDuration(of: ladder))
+    }
+
+    /// The tour finish of a long putt is shortened to stay on the strip, and so is its time: the
+    /// offline stroke clock and the estimate use the backswing length the putt is played at.
+    @Test func aCappedTourFinishIsTimedAtItsOwnLength() {
+        let rig = makeRig()
+        rig.controller.commit(.through, StrokeKinematics.throughTour)
+        let tempo = DrillStrokeTempo(backswingMs: 670, downswingMs: 317)
+        let fits = rig.runner.strokeSeconds(tempo, reachLeds: 40), capped = rig.runner.strokeSeconds(tempo, reachLeds: 71)
+        let g = rig.controller.state.settings.global
+        #expect(abs(fits - Double(g.getReadyMs + 670 + 317 + 504 + g.holdMs) / 1000) < 1e-12)
+        #expect(abs(capped - Double(g.getReadyMs + 670 + 317 + 285 + g.holdMs) / 1000) < 1e-12)
+        let long = Drill(name: "t", sets: [DrillSet(feet: 30, reps: 1, tempo: .preset(.tourAverage))],
+                         rounds: 1, shuffle: false, breakSeconds: 0)
+        let reach = rig.controller.drillReach(feet: 30, downswingMs: 317)
+        #expect(reach > 40)                                     // past where the tour finish fits
+        #expect(abs(rig.runner.estimatedDuration(of: long)
+                    - (rig.runner.strokeSeconds(tempo, reachLeds: reach) + rig.runner.restSeconds)) < 1e-12)
+        #expect(rig.runner.strokeSeconds(tempo, reachLeds: reach) < fits)
     }
 
     @Test func drillsUseTheSuggestedLengthLikeTheWebPage() async {

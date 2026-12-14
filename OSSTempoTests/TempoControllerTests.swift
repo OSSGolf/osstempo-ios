@@ -526,17 +526,17 @@ import Foundation
         #expect(c.selectedProTempo == nil)       // the picker reads Custom
     }
 
-    @Test func theLongFinishReachesTheStickAndTheConfiguration() async throws {
+    @Test func theTourFinishReachesTheStickAndTheConfiguration() async throws {
         let (c, fake, _, _) = await connectWithStore()
         let start = fake.receivedCommands.count
-        c.commit(.through, StrokeKinematics.throughLong)
+        c.commit(.through, StrokeKinematics.throughTour)
         #expect(c.state.settings.global.throughMode == 2)
         #expect(writeTrace(fake.receivedCommands[start...]).contains("through:2"))
         await TestSync.drain(c) { c.state.pending[.through] == nil }      // the stick acks it and keeps 2
         #expect(c.state.settings.global.throughMode == 2)
         let putt = try #require(c.configurations.first { $0.id == c.activeConfigID })
         #expect(putt.global.throughMode == 2)
-        // Away to the other configuration and back: loading this one writes the long finish again.
+        // Away to the other configuration and back: loading this one writes the tour finish again.
         let full = try #require(c.configurations.first { $0.id != putt.id })
         c.activate(full.id)
         #expect(c.state.settings.global.throughMode == 0)

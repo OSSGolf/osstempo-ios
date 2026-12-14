@@ -3,7 +3,7 @@
 //  OSSTempoTests
 //
 //  The pro tempos for both modes (labels and sections shared with the web page, matching), the putt ratio coupling's
-//  arithmetic, and the long-finish value (…0016 = 2) surviving every path a setting travels.
+//  arithmetic, and the tour-finish value (…0016 = 2) surviving every path a setting travels.
 //
 
 import Testing
@@ -220,18 +220,18 @@ import Foundation
         #expect(PuttTempo.downswingMs(forBackswing: 2000, ratio: 0.1) == 5000)
     }
 
-    // MARK: Long finish (…0016 = 2) is a storable value
+    // MARK: Tour finish (…0016 = 2) is a storable value
 
-    @Test func throughAcceptsTheLongFinish() {
+    @Test func throughAcceptsTheTourFinish() {
         #expect(Param.through.clampRange == 0...2)
-        #expect(GlobalSettings(throughMode: StrokeKinematics.throughLong).clamped().throughMode == 2)
+        #expect(GlobalSettings(throughMode: StrokeKinematics.throughTour).clamped().throughMode == 2)
         #expect(GlobalSettings(throughMode: 7).clamped().throughMode == 2)
         #expect(GATTCodec.decode(.through, GATTCodec.encode(.through, 2)) == 2)
     }
 
-    @Test func aConfigurationKeepsTheLongFinish() throws {
-        var c = Configuration.makeDefault(mode: .putt, name: "Long", sortIndex: 0)
-        c.global.throughMode = StrokeKinematics.throughLong
+    @Test func aConfigurationKeepsTheTourFinish() throws {
+        var c = Configuration.makeDefault(mode: .putt, name: "Tour", sortIndex: 0)
+        c.global.throughMode = StrokeKinematics.throughTour
         let back = try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(c))
         #expect(back.global.throughMode == 2)
         #expect(back.applied(to: TempoSettings()).global.throughMode == 2)

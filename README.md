@@ -116,13 +116,15 @@ either (it reads 4 as preview), so on such a stick the whole card is disabled.
 
 **Follow-through is an on/off.** The comet leaves the ball at the speed it had at impact, so the
 follow-through time follows from the downswing (`StrokeKinematics.followDurationMs`, a port of the
-firmware's `followDurMs`): the same time as the downswing leg for the pendulum style, 1.5x it for
-the putt's long finish, less for constant speed. `000d followMs` is only the switch: 0 = off. The Tempo card shows a toggle with
+firmware's `followDurMs`): the same time as the downswing leg for the pendulum style, 1.59x the
+downswing for the putt's tour finish (less when a long backswing shortens it), less for constant speed. `000d followMs` is only the switch: 0 = off. The Tempo card shows a toggle with
 the derived time beside it.
 
-**Putt tempo.** The stroke up to impact is Grober's resonant pendulum (*Resonance in Putting*,
-arXiv:0903.1762), ported in `StrokeKinematics.puttBackEase` / `puttDownEase`; the release row is
-hidden in putt mode. The downswing is editable. Changing the backswing carries the downswing with
+**Putt tempo.** The putt follows measured tour strokes (kinematics 2, the firmware's
+`stroke_kinematics.h`): the downswing accelerates uniformly, so impact speed is twice its average,
+and the backswing decelerates into the top at the downswing's starting acceleration
+(`StrokeKinematics.puttBackEase` / `puttDownEase`). `PuttKinematicsParityTests` holds the preview to
+the firmware's own golden output, durations to the millisecond. The release row is hidden in putt mode. The downswing is editable. Changing the backswing carries the downswing with
 it at the stroke's current ratio, rounded to one decimal (`PuttTempo`), so the default 650 / 325
 stays 2:1. A **Pro tempo** picker at the top of the Tempo card applies a measured pro
 putting tempo exactly: tour average 670 / 317, Tiger Woods 660 / 300, Loren Roberts 977 / 444, Greg
@@ -135,9 +137,9 @@ and the backswing and downswing stay independent. Both lists end with a "Reporte
 verified)" section of unpublished figures (range midpoints), whose full-swing entries set their own
 top pause. The full-swing default is 800 / 267 ms with no top pause (Tour Tempo 24/8). `0016 through` picks what happens after the
 ball: 0 = pendulum, the default (the downswing's last leg mirrored through the ball, so it takes
-the same time and comes to rest at the finish), 2 = long finish (the putt's pendulum stretched 1.5x
-in time and length, less at a long backswing so the finish stays on the strip; a full swing plays it
-as pendulum), or 1 = constant speed (holds impact speed, so it finishes sooner). Full swing keeps its
+the same time and comes to rest at the finish), 2 = tour finish (the putt coasts through the ball, then
+slows to rest 1.78x the backswing past it over 1.59x the downswing, both shortened together past a
+40 LED backswing so the finish stays on the strip; a full swing plays it as pendulum), or 1 = constant speed (holds impact speed, so it finishes sooner). Full swing keeps its
 own downswing, release and top-hold controls.
 
 **Putt-length presets.** In putt mode the Putt length card offers 5 / 10 / 15 / 20 / 30 ft, plus

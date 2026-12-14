@@ -59,7 +59,8 @@ import Testing
     @Test func reachCmConversion() {
         var s = TempoSettings()
         s.apply(72, for: .reachLeds)  // clamp not applied by apply(); use raw to test math
-        #expect(abs(s.reachCm - 72 * 0.6944) < 0.0001)
+        #expect(StrokeKinematics.cmPerLed == 100.0 / 144.0)     // 144 LEDs per metre, as the web page has it
+        #expect(abs(s.reachCm - 50) < 1e-12)
     }
 
     @Test func inactiveModeSeedsToDefault() {

@@ -245,7 +245,8 @@ final class DrillRunner {
         controller.playDrillStep(feet: r.putt.feet, tempo: r.tempo(of: r.putt), control: .single)
         // A connected stick reports the end of the stroke; with none, the on-screen one is timed here.
         guard !controller.isTrainerConnected else { return }
-        let stroke = strokeSeconds(r.tempo(of: r.putt))
+        let tempo = r.tempo(of: r.putt)
+        let stroke = strokeSeconds(tempo, reachLeds: controller.drillReach(feet: r.putt.feet, downswingMs: tempo.downswingMs))
         timer = Task { [weak self, scheduler] in
             do { try await scheduler.sleep(stroke, as: .drillStroke) } catch { return }
             guard let self else { return }
@@ -293,18 +294,22 @@ final class DrillRunner {
     /// Roughly how long `drill` takes with each putt at its own tempo, at the current Rest gap.
     func estimatedDuration(of drill: Drill) -> TimeInterval {
         let mine = ownTempo
-        return drill.estimatedDuration(restSeconds: restSeconds) {
-            strokeSeconds($0.tempo.resolved(feet: $0.feet, mine: mine))
+        return drill.estimatedDuration(restSeconds: restSeconds) { putt in
+            let tempo = putt.tempo.resolved(feet: putt.feet, mine: mine)
+            return strokeSeconds(tempo, reachLeds: controller.drillReach(feet: putt.feet, downswingMs: tempo.downswingMs))
         }
     }
 
-    /// One single stroke on the stick at `tempo`: the whole cycle less the rest gap, in putt mode.
-    func strokeSeconds(_ tempo: DrillStrokeTempo) -> Double {
+    /// One single stroke on the stick at `tempo` with a `reachLeds` backswing: the whole cycle less
+    /// the rest gap, in putt mode. The reach matters because a tour finish past reach 40 is shortened
+    /// to stay on the strip, and takes less time with it.
+    func strokeSeconds(_ tempo: DrillStrokeTempo, reachLeds: Int) -> Double {
         var s = settings
         s.mode = .putt
         s.profiles[Int(Mode.putt.rawValue)].backswingMs = tempo.backswingMs
         s.profiles[Int(Mode.putt.rawValue)].downswingMs = tempo.downswingMs
-        return StrokeKinematics.cycleDuration(s) - Double(s.global.restMs) / 1000
+        s.profiles[Int(Mode.putt.rawValue)].reachLeds = reachLeds
+        return Double(StrokeKinematics.cycleMs(s)) / 1000
     }
 
     private func say(feet: Double) {
