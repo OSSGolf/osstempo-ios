@@ -668,16 +668,34 @@ intent.
   reach 23, through 2 (`Profile.puttDefault`, `GlobalSettings`); a stored configuration with no
   `throughMode` still decodes as 1. `PuttDistance.suggest(feet:downswingMs:release:green:)` is the
   plan's 3.1 chain and the only suggestion the app makes; the controller calls it through one
-  private `suggestedReach(feet:tempo:)` with its `green` (always `.default` until the Green card)
+  private `suggestion(feet:tempo:)` with its `green`
   and the putt profile's release. Reset and a new putt configuration take `puttReach(for:)` at the
   default tempo. `PuttModelMigration.migrate` runs once in `TempoController.init`, gated by
   UserDefaults `puttModelVersion` (absent = 1), and saves only a change: (1) putt 650 / 325 release 0
   → 670 / 317; (2) every `throughMode` 0 → 2; (3) the putt configurations that followed the model 1
   suggestion for the active length at their own tempo, marked before (1), take the model 2
   suggestion at their new tempo. `PuttReachRebase` (followers / refollow / rebase over a
-  `PuttSuggestionModel`) is the helper a green change will reuse. `legacySuggestedReachLeds` keeps
+  `PuttSuggestionModel`) is the helper `setGreen` and the launch reuse. `legacySuggestedReachLeds` keeps
   model 1, with its own 0.6944 cm per LED, for the migration alone. `StoredLibrary.currentVersion` is
   2 for the record; `load()` ignores it.
+- **The green and the personal calibration** (2026-12-14, plan 3.2, 3.3, 3.5; same card as the web
+  page). `GreenConditions` (Domain) is stored as JSON under UserDefaults `greenConditions.v1`, decoded
+  field by field (a bad field takes the default, like the web's `cleanGreen`) and `clamped()`.
+  Launch: the stored green, slope included, is loaded; `PuttReachRebase.rebase` moves what followed
+  it onto the same green on the level, saves, and stores slope 0. The putt profile opens on the
+  active preset's length on that green until a stick reports. `TempoController.setGreen` is the only
+  path that changes it: refused while `isDrillActive` (set by `beginDrill`, cleared by `endDrill`,
+  so from Start to Close); `wasFollowing = isOnSuggestedPuttReach` on the OLD green; rebase over all
+  configurations and save at once; then, when it was following and no reach drag is active, one
+  `commit(.reachLeds)` in putt mode if the LED count changed, or a local putt-profile update in full
+  swing (no write). `calibrationBlock` (drill, not following, under 8 ft, not level, in that order)
+  gates `calibration(rollFt:)` / `applyCalibration` (pure `PuttDistance.calibrate`, nil for a roll
+  outside 1-150 ft); Apply and `resetCalibration` go through `setGreen`. UI: `GreenCard` (own
+  segmented buttons so an off-name speed selects none; each control one adjustable VoiceOver
+  element; steep note in the slope's value), `CalibrationSheet` (locale-aware decimal field,
+  preview, clamp note), and the copy in pure `GreenCopy` / `PuttLengthCopy` / `CalibrationEntry`.
+  `DrillRunner.backswingLine` is the Training "Backswing: 3 ft 13 cm · …" line.
+  `PuttDistanceVectorTests` checks every vector and calibration row of the web page's file.
 - **Through-swing picker for kinematics 2** (2026-12-14, shared spec with the web page). `ThroughStyle`
   (in `TempoCard.swift`, pure) offers Tour finish, Pendulum, Constant speed for a putt and Pendulum,
   Constant speed for a full swing; the full swing shows Pendulum for 0 or 2 and writes 2 for it, so the
@@ -782,8 +800,7 @@ intent.
   saved length FOLLOWS the tempo: changing the backswing time re-derives its reach, because the
   same putt needs less backswing at a quicker stroke; a saved length is never touched. The default
   putt profile (650 / 325 ms, reach 23) is the 5 ft suggestion, in the firmware too, so a fresh stick
-  and a fresh app agree with nothing unsaved. Green speed (stimp 10) and ball/head speed ratio
-  (1.6) are constants in `PuttDistance`; a green-speed setting is the obvious next step.
+  and a fresh app agree with nothing unsaved. (Superseded: distance model 2 and the green, above.)
 - **`0014 flip`** (u8, global, persisted on the device, default 0) — runs the stroke the other way
   down the stick, for left-handers or a stick lying the other way round. The firmware mirrors the
   finished LED frame end-for-end at its single output choke point, so every element flips together

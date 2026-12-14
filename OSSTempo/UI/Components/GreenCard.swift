@@ -115,7 +115,6 @@ struct GreenCard: View {
             .disabled(isDrillActive)
             .opacity(isDrillActive ? 0.55 : 1)
         }
-        .accessibilityIdentifier(A11yID.greenCard)
         .sheet(isPresented: $calibrating) { CalibrationSheet(controller: controller) }
     }
 

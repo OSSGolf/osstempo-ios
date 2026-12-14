@@ -18,6 +18,7 @@ set -eu
 # app path (relative to this repo) = path in the osstempo repo. One pair per line.
 SHARED='
 OSSTempoTests/putt_kinematics_golden.csv=firmware_tests/putt_kinematics_golden.csv
+OSSTempoTests/putt_distance_vectors.json=web/putt_distance_vectors.json
 '
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

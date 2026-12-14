@@ -149,17 +149,37 @@ own downswing, release and top-hold controls.
 **Putt-length presets.** In putt mode the Putt length card offers 5 / 10 / 15 / 20 / 30 ft, plus
 any length the golfer adds. Choosing one sets the backswing length on the stick. Each starts on a
 suggested length from distance model 2, the same chain as the web page (`PuttDistance.suggest`):
-the green's deceleration from its Stimp reading, the launch speed that rolls the ball to the hole
-and 12 in past, a skidding ball leaving 1.20x its rolling speed and 1.67x the head speed, and a
-backswing of the downswing's average speed (half the impact speed) times its time. The green and a
-personal calibration are `GreenConditions`; for now every suggestion uses the default green
-(Stimp 10, level, 12 in past, calibration 1). The chain is a starting point, so the golfer can drag
-the amber dot, save the result as their own for that length, or go back to the suggestion. Presets
+the green's deceleration from its Stimp reading and slope, the launch speed that rolls the ball to
+the hole and the chosen distance past, a skidding ball leaving 1.20x its rolling speed and 1.67x the head speed, and a
+backswing of the downswing's average speed (half the impact speed) times its time, scaled by the
+golfer's calibration (see "The green" below). The chain is a starting point, so the golfer can drag
+the amber dot, save the result as their own for that length, or go back to the suggestion. The
+card's status line says which: "Suggested for 10 ft · Stimp 12, downhill 2%" (the conditions off the
+default green), "Your length for 10 ft. It does not change with the green. Suggested here: 20 cm.",
+or "Not the suggested length"; a putt the strip cannot hold says how long it needs. Presets
 live in UserDefaults, app-side only; the stick just holds a backswing length. The default putt
 (670 / 317 ms, 23 LEDs) is the 5 ft suggestion. Stored configurations made on putt model 1 are
 moved once at launch (`PuttModelMigration`): the old 650 / 325 default becomes 670 / 317, the
 pendulum through-swing becomes the tour finish, and a length that was following the old suggestion
 follows the new one.
+
+**The green.** The Green card, under the Putt length card in putt mode and on the Training setup
+screen, sets what every suggested length (putt lengths and drills) is for: green speed (Slow /
+Medium / Fast = Stimp 8 / 10 / 12, or a stepper in half steps 6-14), the slope along the line
+(-4 to +4 %, "Level" / "Uphill 2%" / "Downhill 1%", with an inline note when it is steep for that
+green) and the roll past the hole (at the hole, 6, 12 or 18 in). With "Your stroke" it holds one
+personal calibration, 0.75-1.35: on a followed length of 8 ft or more, on the level, the golfer
+putts it a few times matching the light and enters how far the ball rolled; the factor becomes
+`cal · (reach / ideal) · √(target / roll)`, previewed before Apply (`PuttDistance.calibrate`, the web
+page's `calibrate`). These are app settings, not stick settings: `GreenConditions`, stored as JSON
+`{ stimp, slopePct, pastIn, cal }` under UserDefaults `greenConditions.v1`, clamped on load. The
+slope is back to Level at every launch, so last week's slope cannot shorten every putt. Every
+change goes through `TempoController.setGreen`: each putt configuration whose length follows the
+suggestion for the active length moves to the new one (a saved length, or an unsaved nudge, stays),
+and the stick's length moves with one write, in putt mode only and only when the LED count changes.
+The card is locked while a drill runs, so a drill ends on the green it began on.
+`PuttDistanceVectorTests` holds `suggest` and `calibrate` to the web page's
+`putt_distance_vectors.json` (SHA-256 pinned; `Tools/check_shared_vectors.sh` compares the copy).
 
 **Rolling start.** `0018` (uint8, global, persisted on the stick, default 0, saved in a
 configuration like `0016`) picks how the comet arrives at the end of the countdown: 0 = it appears

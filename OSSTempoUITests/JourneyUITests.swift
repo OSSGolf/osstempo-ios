@@ -69,6 +69,19 @@ final class JourneyUITests: XCTestCase {
         flip.tap()
         XCTAssertTrue(waitFor(flip, "value", containing: "1"), "the toggle reflects the reversed stick")
 
+        // A green speed reaches the controller, and the suggested length follows it.
+        let fast = app.buttons["green-speed-fast"]
+        XCTAssertTrue(fast.waitForExistence(timeout: wait))
+        for _ in 0..<6 where !fast.isHittable { app.swipeUp() }
+        let readout = app.descendants(matching: .any)["putt-length-readout"].firstMatch
+        XCTAssertTrue(readout.waitForExistence(timeout: wait))
+        let before = readout.label
+        fast.tap()
+        let speed = app.descendants(matching: .any)["green-speed"].firstMatch
+        XCTAssertTrue(waitFor(speed, "value", containing: "fast"), "the green speed control reads Fast")
+        XCTAssertEqual(speed.value as? String, "Stimp 12, fast")
+        XCTAssertNotEqual(readout.label, before, "the putt length follows the green")
+
         // A menu pick writes its numbers, and the picker label is derived back from them.
         let picker = app.buttons["pro-tempo-picker"]
         XCTAssertTrue(picker.waitForExistence(timeout: wait))

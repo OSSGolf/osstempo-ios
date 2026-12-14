@@ -59,7 +59,6 @@ enum A11yID {
     static let puttLengthReset = "putt-length-reset"
 
     // The Green card (GreenCard) and the calibration
-    static let greenCard = "green-card"
     static func greenSpeed(_ name: String) -> String { "green-speed-\(name.lowercased())" }   // Slow / Medium / Fast
     static let greenSpeedStepper = "green-speed"          // adjustable: "Stimp 10, medium"
     static let greenSlope = "green-slope"                 // adjustable: "Level", "Downhill 2%"
