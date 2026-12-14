@@ -508,6 +508,70 @@ private final class SilentCues: DrillCues {
         #expect(try JSONDecoder().decode(GreenConditions.self, from: data).slopePct == 0)
     }
 
+    // MARK: The standard lengths are stored from the first launch
+
+    /// A golfer who only ever tapped the standard chips: the list is stored at the first launch, so
+    /// the active length's id still means 10 ft at the next one.
+    @Test func aRelaunchOnTenFeetStaysOnTenFeet() async throws {
+        let w = world()
+        let (first, _, _) = await connected(w)                    // seeds Putt + Full swing
+        let ids = first.puttPresets.map(\.id)
+        #expect(w.defaults.data(forKey: TempoController.Keys.puttPresets) != nil, "stored before any edit")
+        first.selectPuttPreset(preset(first, 10).id)
+        #expect(first.state.settings.active.reachLeds == 31)
+        first.stop()
+
+        let (second, _, _) = launch(w)
+        #expect(second.puttPresets.map(\.id) == ids)
+        #expect(second.activePuttPreset?.feet == 10)
+        #expect(second.state.settings.profiles[Int(Mode.putt.rawValue)].reachLeds == 31)
+        await connect(second)
+        #expect(second.state.settings.active.reachLeds == 31)
+        #expect(second.isOnSuggestedPuttReach)
+        second.stop()
+    }
+
+    /// Review finding 1: the launch's return to Level judged a sloped 10 ft against 5 ft, so the
+    /// downhill length survived the relaunch as "Not the suggested length".
+    @Test func aRelaunchAfterASlopeOnTenFeetReturnsToTheLevelTenFeetSuggestion() async throws {
+        let w = world()
+        let (first, _, _) = await connected(w)
+        first.selectPuttPreset(preset(first, 10).id)
+        let downhill = Self.green(slopePct: -2)
+        first.setGreen(downhill)
+        #expect(first.state.settings.active.reachLeds == Self.suggested(10, downhill))
+        #expect(Self.suggested(10, downhill) != 31)
+        first.stop()
+
+        let (second, _, _) = await connected(w)
+        #expect(second.green == .default)
+        #expect(second.activePuttPreset?.feet == 10)
+        #expect(w.store.saved.first { $0.mode == .putt }?.profile.reachLeds == 31)
+        #expect(second.state.settings.active.reachLeds == 31)
+        let preset = try #require(second.activePuttPreset)
+        #expect(PuttLengthCopy.status(preset: preset, reachLeds: second.state.settings.active.reachLeds,
+                                      suggestion: second.puttSuggestion(for: preset), green: second.green)
+                == "Suggested for 10 ft")
+        second.stop()
+    }
+
+    /// The same inference on model 2, for a stored list whose active id is lost on a later launch:
+    /// the length is read off the active putt configuration on the stored green before the return
+    /// to Level, which then moves it.
+    @Test func aLostActiveLengthIsInferredOnTheStoredGreenBeforeTheReturnToLevel() throws {
+        let sloped = Self.green(stimp: 12, slopePct: -2)
+        let putt = Self.putt(reach: Self.suggested(15, sloped))
+        let w = world([putt], active: putt.id)
+        w.defaults.set(try JSONEncoder().encode(PuttDistance.standardPresets()), forKey: TempoController.Keys.puttPresets)
+        w.defaults.set(UUID().uuidString, forKey: TempoController.Keys.activePuttPresetID)   // matches nothing
+        w.defaults.set(try JSONEncoder().encode(sloped), forKey: TempoController.Keys.greenConditions)
+        let (c, _, _) = launch(w)
+        #expect(c.activePuttPreset?.feet == 15)
+        #expect(w.defaults.string(forKey: TempoController.Keys.activePuttPresetID) == c.activePuttPresetID?.uuidString)
+        #expect(c.configurations[0].profile.reachLeds == Self.suggested(15, Self.green(stimp: 12)))
+        c.stop()
+    }
+
     // MARK: Calibration
 
     @Test func calibrateIsNotOfferedWithASavedLengthBelowEightFeetOnASlopeOrDuringADrill() async {

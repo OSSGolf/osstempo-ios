@@ -257,6 +257,72 @@ import Foundation
         first.stop(); second.stop()
     }
 
+    // MARK: An upgrade that never stored its lengths
+
+    /// What the model 1 app left behind for a golfer who only tapped the standard chips: no stored
+    /// list (it was rebuilt with fresh ids at every launch) and an active id that matches nothing.
+    private static func storeLostActiveLength(_ defaults: UserDefaults, activeConfig: UUID) {
+        defaults.set(UUID().uuidString, forKey: TempoController.Keys.activePuttPresetID)
+        defaults.set(activeConfig.uuidString, forKey: TempoController.Keys.activeConfigID)
+        defaults.set(true, forKey: TempoController.Keys.hasSeeded)
+    }
+
+    /// The active length is read off the active putt configuration (model 1's 10 ft at 325 ms is 33),
+    /// so the migration moves that follower to model 2's 10 ft at its new tempo, and the list is
+    /// stored so the length survives the next launch too.
+    @Test func anUpgradeWithNoStoredLengthsFindsTheFollowedLengthAndMigratesIt() {
+        let (defaults, suite) = Self.freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let putt = PuttModelMigrationTests.putt(650, 325, reach: 33)
+        let full = PuttModelMigrationTests.full(through: 0)
+        Self.storeLostActiveLength(defaults, activeConfig: putt.id)
+        let store = FakeConfigurationStore([putt, full])
+
+        let c = Self.launch(defaults, store)
+        #expect(c.activePuttPreset?.feet == 10)
+        let migrated = c.configurations[0].profile
+        #expect(migrated.backswingMs == 670 && migrated.downswingMs == 317)
+        #expect(migrated.reachLeds == PuttSuggestionModel.v2(.default).reach(feet: 10, downswingMs: 317, release: 0))
+        #expect(migrated.reachLeds == 31)
+        #expect(store.saved == c.configurations)
+        #expect(defaults.data(forKey: TempoController.Keys.puttPresets) != nil)
+        #expect(defaults.string(forKey: TempoController.Keys.activePuttPresetID) == c.activePuttPresetID?.uuidString)
+
+        let again = Self.launch(defaults, store)                            // and it is still 10 ft
+        #expect(again.activePuttPreset?.id == c.activePuttPresetID)
+        #expect(again.activePuttPreset?.feet == 10)
+        c.stop(); again.stop()
+    }
+
+    /// A full-swing configuration active: the first putt configuration says which length was followed.
+    @Test func withAFullSwingActiveTheFirstPuttConfigurationNamesTheLength() {
+        let (defaults, suite) = Self.freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let full = PuttModelMigrationTests.full(through: 0)
+        let putt = PuttModelMigrationTests.putt(650, 325, reach: 41, sortIndex: 1)   // model 1's 15 ft
+        #expect(PuttDistance.legacySuggestedReachLeds(feet: 15, downswingMs: 325) == 41)
+        Self.storeLostActiveLength(defaults, activeConfig: full.id)
+        let c = Self.launch(defaults, FakeConfigurationStore([full, putt]))
+        #expect(c.activePuttPreset?.feet == 15)
+        #expect(c.configurations[1].profile.reachLeds
+                == PuttSuggestionModel.v2(.default).reach(feet: 15, downswingMs: 317, release: 0))
+        c.stop()
+    }
+
+    /// A length that is no standard length's model 1 suggestion was the golfer's own: it stays, on 5 ft.
+    @Test func anUpgradeWhoseLengthMatchesNoStandardLengthIsLeftAlone() {
+        let (defaults, suite) = Self.freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(!PuttDistance.standardFeet.contains { PuttDistance.legacySuggestedReachLeds(feet: $0, downswingMs: 325) == 36 })
+        let putt = PuttModelMigrationTests.putt(650, 325, reach: 36)
+        Self.storeLostActiveLength(defaults, activeConfig: putt.id)
+        let c = Self.launch(defaults, FakeConfigurationStore([putt]))
+        #expect(c.activePuttPreset?.feet == 5)
+        #expect(c.configurations[0].profile.reachLeds == 36)
+        #expect(c.configurations[0].profile.backswingMs == 670)               // rule 1 still applies
+        c.stop()
+    }
+
     // MARK: On disk
 
     private static func scratchDir() -> URL {

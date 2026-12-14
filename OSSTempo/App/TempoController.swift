@@ -29,7 +29,8 @@ final class TempoController {
     var activeConfiguration: Configuration? { configurations.first { $0.id == activeConfigID } }
 
     /// Putt-length presets (5 / 10 / 15 / 20 / 30 ft plus any the golfer adds) and the one in use.
-    /// App-side only: the stick just holds a backswing length. Persisted in UserDefaults.
+    /// App-side only: the stick just holds a backswing length. Persisted in UserDefaults from the
+    /// first launch on (`init`), so the ids, and the active one, are stable.
     private(set) var puttPresets: [PuttPreset] = []
     private(set) var activePuttPresetID: UUID?
 
@@ -114,15 +115,31 @@ final class TempoController {
                 .clamped(to: Param.flip.clampRange)
         }
 
-        let presets = Self.loadPuttPresets(defaults)
-        // Default to the 5 ft putt, which is what a fresh stick is set up for.
-        let activePresetID = defaults.string(forKey: Keys.activePuttPresetID).flatMap(UUID.init)
-            .flatMap { id in presets.contains { $0.id == id } ? id : nil }
-            ?? presets.first?.id
-        let activePreset = presets.first { $0.id == activePresetID }
+        // The standard lengths are stored the first time they stand in for a missing list, so their
+        // ids, and with them the active length, mean the same at every later launch.
+        let storedPresets = Self.loadPuttPresets(defaults)
+        let presets = storedPresets ?? PuttDistance.standardPresets()
+        if storedPresets == nil { Self.savePuttPresets(presets, defaults) }
+        let storedConfigs = store.load()
         // The slope is stored only so that this launch can find what was following it: it starts Level.
         let storedGreen = Self.loadGreen(defaults)
         let levelGreen = storedGreen.level
+        // The active length. An id that matches nothing (an install from before the list was stored)
+        // is inferred from the stored configurations under the suggestion they were made on, so the
+        // migration and the return to Level below judge them against the right length. Else the
+        // 5 ft putt, which is what a fresh stick is set up for.
+        let storedActiveID = defaults.string(forKey: Keys.activePuttPresetID)
+        let model: PuttSuggestionModel = Self.storedPuttModelVersion(defaults) < PuttDistance.modelVersion
+            ? .v1 : .v2(storedGreen)
+        let activePresetID = storedActiveID.flatMap(UUID.init).flatMap { id in presets.contains { $0.id == id } ? id : nil }
+            ?? PuttReachRebase.inferredPreset(storedConfigs,
+                                              activeConfigID: defaults.string(forKey: Keys.activeConfigID).flatMap(UUID.init),
+                                              presets: presets, model: model)?.id
+            ?? presets.first?.id
+        if let activePresetID, activePresetID.uuidString != storedActiveID {
+            defaults.set(activePresetID.uuidString, forKey: Keys.activePuttPresetID)
+        }
+        let activePreset = presets.first { $0.id == activePresetID }
         // Until a stick says otherwise, the putt is on the length the active preset stands for on
         // this green (the defaults' 23 LEDs is the 5 ft suggestion on the default green only).
         if let activePreset {
@@ -137,7 +154,7 @@ final class TempoController {
         green = levelGreen
 
         // Locals: reading the @Observable properties here would touch self.
-        let migrated = Self.migratedToPuttModel(store.load(), presets: presets, activePresetID: activePresetID,
+        let migrated = Self.migratedToPuttModel(storedConfigs, presets: presets, activePresetID: activePresetID,
                                                 store: store, defaults: defaults)
         let loaded = Self.leveled(migrated, preset: activePreset, from: storedGreen, store: store, defaults: defaults)
         configurations = loaded
@@ -175,12 +192,16 @@ final class TempoController {
     /// only if that changed one, so an empty first launch writes no file. A missing version is model 1.
     private static func migratedToPuttModel(_ loaded: [Configuration], presets: [PuttPreset], activePresetID: UUID?,
                                             store: ConfigurationStore, defaults: UserDefaults) -> [Configuration] {
-        let version = defaults.object(forKey: Keys.puttModelVersion) as? Int ?? 1
-        guard version < PuttDistance.modelVersion else { return loaded }
+        guard storedPuttModelVersion(defaults) < PuttDistance.modelVersion else { return loaded }
         let migrated = PuttModelMigration.migrate(configs: loaded, presets: presets, activePresetID: activePresetID)
         if migrated != loaded { store.save(migrated) }
         defaults.set(PuttDistance.modelVersion, forKey: Keys.puttModelVersion)
         return migrated
+    }
+
+    /// The putt model the stored configurations were last migrated to; a missing version is model 1.
+    private static func storedPuttModelVersion(_ defaults: UserDefaults) -> Int {
+        defaults.object(forKey: Keys.puttModelVersion) as? Int ?? 1
     }
 
     /// At launch: every putt configuration following the suggestion on the stored green follows the
@@ -890,17 +911,18 @@ final class TempoController {
         setGreen(g)
     }
 
-    private func savePuttPresets() {
-        if let data = try? JSONEncoder().encode(puttPresets) { defaults.set(data, forKey: Keys.puttPresets) }
+    private func savePuttPresets() { Self.savePuttPresets(puttPresets, defaults) }
+
+    private static func savePuttPresets(_ presets: [PuttPreset], _ defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(presets) { defaults.set(data, forKey: Keys.puttPresets) }
     }
 
-    /// Stored presets, or the standard lengths on first run (or if the stored list is unreadable or empty).
-    private static func loadPuttPresets(_ defaults: UserDefaults) -> [PuttPreset] {
-        if let data = defaults.data(forKey: Keys.puttPresets),
-           let stored = try? JSONDecoder().decode([PuttPreset].self, from: data), !stored.isEmpty {
-            return stored.sorted { $0.feet < $1.feet }
-        }
-        return PuttDistance.standardPresets()
+    /// The stored presets, sorted by length; nil on first run, or when the stored list is unreadable
+    /// or empty (`init` then stores the standard lengths in its place).
+    private static func loadPuttPresets(_ defaults: UserDefaults) -> [PuttPreset]? {
+        guard let data = defaults.data(forKey: Keys.puttPresets),
+              let stored = try? JSONDecoder().decode([PuttPreset].self, from: data), !stored.isEmpty else { return nil }
+        return stored.sorted { $0.feet < $1.feet }
     }
 
     // MARK: Training drills (driven by DrillRunner)

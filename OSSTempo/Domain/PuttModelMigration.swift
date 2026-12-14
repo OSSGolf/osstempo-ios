@@ -58,6 +58,22 @@ nonisolated enum PuttReachRebase {
                        from old: PuttSuggestionModel, to new: PuttSuggestionModel) -> [Configuration] {
         refollow(configs, ids: followers(configs, preset: preset, model: old), preset: preset, model: new)
     }
+
+    /// The length a library was on when the stored active length is lost (its id matches no preset,
+    /// as after model 1, which rebuilt the standard lengths with new ids at every launch): the first
+    /// of `presets` whose length, under `model`, is the backswing of the active configuration if it
+    /// is a putt one, else of the first putt configuration, at that configuration's tempo. Nil when
+    /// there is no putt configuration or no preset stands for its length.
+    static func inferredPreset(_ configs: [Configuration], activeConfigID: UUID?, presets: [PuttPreset],
+                               model: PuttSuggestionModel) -> PuttPreset? {
+        let active = configs.first { $0.id == activeConfigID && $0.mode == .putt }
+        guard let config = active ?? configs.first(where: { $0.mode == .putt }) else { return nil }
+        let p = config.profile
+        return presets.first { preset in
+            (preset.savedReachLeds ?? model.reach(feet: preset.feet, downswingMs: p.downswingMs, release: p.release))
+                == p.reachLeds
+        }
+    }
 }
 
 /// The one-time move of stored configurations to putt model 2 (kinematics 2 and distance model 2).
