@@ -124,7 +124,8 @@ the derived time beside it.
 `stroke_kinematics.h`): the downswing accelerates uniformly, so impact speed is twice its average,
 and the backswing decelerates into the top at the downswing's starting acceleration
 (`StrokeKinematics.puttBackEase` / `puttDownEase`). `PuttKinematicsParityTests` holds the preview to
-the firmware's own golden output, durations to the millisecond. The release row is hidden in putt mode. The downswing is editable. Changing the backswing carries the downswing with
+the firmware's own golden output, durations to the millisecond; the full swing's legs are the
+firmware's float32 split too (`fullLegs`, `FullSwingKinematicsTests`). The release row is hidden in putt mode. The downswing is editable. Changing the backswing carries the downswing with
 it at the stroke's current ratio, rounded to one decimal (`PuttTempo`; the default 670 / 317 couples
 at 2.1). The putt default is the tour average, 670 / 317 ms. A **Pro tempo** picker at the top of the Tempo card applies a measured pro
 putting tempo exactly: tour average 670 / 317, Tiger Woods 660 / 300, Loren Roberts 977 / 444, Greg
@@ -157,7 +158,8 @@ the amber dot, save the result as their own for that length, or go back to the s
 card's status line says which: "Suggested for 10 ft · Stimp 12, downhill 2%" (the conditions off the
 default green), "Your length for 10 ft. It does not change with the green. Suggested here: 20 cm.",
 or "Not the suggested length"; a putt the strip cannot hold says how long it needs. Presets
-live in UserDefaults, app-side only; the stick just holds a backswing length. The default putt
+live in UserDefaults from the first launch on, app-side only; the stick just holds a backswing
+length. The default putt
 (670 / 317 ms, 23 LEDs) is the 5 ft suggestion. Stored configurations made on putt model 1 are
 moved once at launch (`PuttModelMigration`): the old 650 / 325 default becomes 670 / 317, the
 pendulum through-swing becomes the tour finish, and a length that was following the old suggestion
@@ -177,9 +179,11 @@ slope is back to Level at every launch, so last week's slope cannot shorten ever
 change goes through `TempoController.setGreen`: each putt configuration whose length follows the
 suggestion for the active length moves to the new one (a saved length, or an unsaved nudge, stays),
 and the stick's length moves with one write, in putt mode only and only when the LED count changes.
+With a full-swing configuration on the stick, the putt length moves in the app and is written at the
+next switch to putt (the web page does the same).
 The card is locked while a drill runs, so a drill ends on the green it began on.
 `PuttDistanceVectorTests` holds `suggest` and `calibrate` to the web page's
-`putt_distance_vectors.json` (SHA-256 pinned; `Tools/check_shared_vectors.sh` compares the copy).
+`putt_distance_vectors.json`, bit for bit (SHA-256 pinned; `Tools/check_shared_vectors.sh` compares the copy).
 
 **Rolling start.** `0018` (uint8, global, persisted on the stick, default 0, saved in a
 configuration like `0016`) picks how the comet arrives at the end of the countdown: 0 = it appears

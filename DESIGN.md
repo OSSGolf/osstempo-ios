@@ -664,6 +664,15 @@ intent.
   firmware's `putt_kinematics_golden.csv` (durations exact, positions to 1e-3 LED, SHA-256 pinned)
   and the two exhaustive duration checksums. `Tools/check_shared_vectors.sh` compares the copy with
   an osstempo checkout. `cmPerLed` is 100 / 144, as on the web page.
+- **Full-swing legs in float32** (2026-12-14, the firmware's arithmetic). `StrokeKinematics.fullLegs`
+  splits the backswing and the downswing by LED distance exactly as `positionAt`, `followDurFor` and
+  `rollLegMs` do in `stroke_kinematics.h`: `dOut = 71.5`, `dIn = 143 − (71.5 + reach)`, their sum,
+  each quotient and product rounded to Float on its own, the first leg of each swing truncated
+  (`bOut`, `dBack`) and the other the rest. `followDurationMs` (the last leg, and the constant-speed
+  divide by `π/2 + (4 − π/2)·release` in Float), `rollLegMs` (so the lead-in), `fullOffset` (every
+  boundary on a whole ms) and `cometBounds` all use it. `FullSwingKinematicsTests` pins three
+  exhaustive checksums (pendulum follow-through `0xa725e34e`, constant `0x32643fa9`, first leg
+  `0xbdcfd9d8`) and continuity at every boundary.
 - **Putt defaults, distance model 2 and the migration** (2026-12-14). Defaults: putt 670 / 317,
   reach 23, through 2 (`Profile.puttDefault`, `GlobalSettings`); a stored configuration with no
   `throughMode` still decodes as 1. `PuttDistance.suggest(feet:downswingMs:release:green:)` is the
@@ -677,7 +686,13 @@ intent.
   suggestion at their new tempo. `PuttReachRebase` (followers / refollow / rebase over a
   `PuttSuggestionModel`) is the helper `setGreen` and the launch reuse. `legacySuggestedReachLeds` keeps
   model 1, with its own 0.6944 cm per LED, for the migration alone. `StoredLibrary.currentVersion` is
-  2 for the record; `load()` ignores it.
+  2 for the record; `load()` ignores it. The putt presets are stored the first time the standard
+  lengths stand in for a missing list (before that, model 1 rebuilt them with new ids at every
+  launch), and the active id whenever it resolves to something else. A stored active id that matches
+  no preset is inferred before the migration (`PuttReachRebase.inferredPreset`): the active putt
+  configuration, else the first one, and the first preset whose length under the model it was made on
+  (model 1 before the migration, model 2 on the stored green after it) is its backswing at its tempo;
+  5 ft when none is.
 - **The green and the personal calibration** (2026-12-14, plan 3.2, 3.3, 3.5; same card as the web
   page). `GreenConditions` (Domain) is stored as JSON under UserDefaults `greenConditions.v1`, decoded
   field by field (a bad field takes the default, like the web's `cleanGreen`) and `clamped()`.
@@ -688,7 +703,13 @@ intent.
   so from Start to Close); `wasFollowing = isOnSuggestedPuttReach` on the OLD green; rebase over all
   configurations and save at once; then, when it was following and no reach drag is active, one
   `commit(.reachLeds)` in putt mode if the LED count changed, or a local putt-profile update in full
-  swing (no write). `calibrationBlock` (drill, not following, under 8 ft, not level, in that order)
+  swing (no write: it would land in the full-swing profile). On a connected stick that full-swing
+  update marks the putt reach owed (the web page's `puttReachOwed`): at the next putt-mode read-back of
+  the reach, the active length's suggestion at the downswing just read is written once instead of
+  taking the stick's, unless a drill runs or the length has a saved one. The mark is cleared at every
+  putt-mode read-back, by any putt-mode reach write, and on connect and disconnect, and never set while
+  disconnected or connecting, so the stick wins at connect (its length then reads "Not the suggested
+  length", with "Use suggested" offered). `calibrationBlock` (drill, not following, under 8 ft, not level, in that order)
   gates `calibration(rollFt:)` / `applyCalibration` (pure `PuttDistance.calibrate`, nil for a roll
   outside 1-150 ft); Apply and `resetCalibration` go through `setGreen`. UI: `GreenCard` (own
   segmented buttons so an off-name speed selects none; each control one adjustable VoiceOver
@@ -726,7 +747,7 @@ intent.
   covers (putt reach; 71.5 LEDs for the full swing). In that window
   `position(u) = CENTER − D·((getReady − u)/leg)`: a steady approach from `D` away that lasts a
   full backswing leg. The backswing's first leg then uses `rollEase(ph) = ph + ph² − ph³` instead
-  of its usual ease (Grober's `puttBackEase`; `easeInOut` on the full swing's centre-to-red leg),
+  of its usual ease (`puttBackEase`; `easeInOut` on the full swing's centre-to-red leg),
   so it leaves the ball at that same speed, `D/leg`, slows to rest at the end of the leg, and the
   comet rolls through the green dot with no pause. (The first version mirrored the backswing
   through the ball, which decelerated to rest on the dot and read as a pause; the second, until
@@ -735,9 +756,11 @@ intent.
   the whole strip during the approach, and `StripGeometry.cometDots` takes the travel direction
   from `StrokeKinematics.isLeadIn` there rather than from a finite difference, which points the
   wrong way on the approach's first frame. `StripView` draws the ball last and solid during the
-  approach, as the firmware repaints the ball LED over the comet. The approach uses the
-  firmware's truncated leg; `fullOffset` keeps the app's untruncated segment times for the leg
-  itself, as it does everywhere else, so on a full swing the two speeds differ by under 0.2%.
+  approach, as the firmware repaints the ball LED over the comet. The approach and the leg itself
+  use the firmware's truncated leg (`fullLegs`, below), so their speeds are the same. Whether a cycle
+  time is in the approach is decided in whole ms as the firmware's `inLeadIn` does
+  (`u < getReadyMs && getReadyMs − u <= leadInMs`), with the time taken to the nanosecond, so the
+  comet appears on the stick's millisecond.
 - **Off / on and the `0017` auto-off timer** (2026-11-18, tracking a firmware change). `Control`
   gained `off = 4`: strip dark, CPU clocked down, BLE still up; any other control value turns the
   stick back on, and it is runtime-only. `0017` (u16 LE minutes, 0–600, runtime, optional) arms a

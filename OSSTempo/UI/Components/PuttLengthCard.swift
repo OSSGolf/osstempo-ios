@@ -140,25 +140,30 @@ struct PuttLengthCard: View {
     }
 
     /// What the stick is on, whether that is the suggestion, the golfer's own, or neither, and a
-    /// putt the strip cannot hold: one element for VoiceOver, the strip limit included.
+    /// putt the strip cannot hold: one element for VoiceOver, the strip limit included. Its value is
+    /// the backswing alone ("Backswing 16.0 cm"), so a check that the length moved reads only that.
     private var readout: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let status = PuttLengthCopy.status(preset: active, reachLeds: reachLeds, suggestion: suggestion, green: green)
+        let limit = PuttLengthCopy.stripLimit(preset: active, reachLeds: reachLeds, suggestion: suggestion)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text(PuttLengthCopy.readout(reachLeds: reachLeds))
                     .font(Fonts.readout(20)).foregroundStyle(Theme.amber).monospacedDigit()
                 Spacer(minLength: 8)
-                Text(PuttLengthCopy.status(preset: active, reachLeds: reachLeds, suggestion: suggestion, green: green))
+                Text(status)
                     .font(.caption).foregroundStyle(isUnsaved ? Theme.amber : Theme.textSecondary)
                     .multilineTextAlignment(.trailing)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let limit = PuttLengthCopy.stripLimit(preset: active, reachLeds: reachLeds, suggestion: suggestion) {
+            if let limit {
                 Text(limit)
                     .font(.caption).foregroundStyle(Theme.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([status, limit ?? ""].filter { !$0.isEmpty }.joined(separator: " "))
+        .accessibilityValue(PuttLengthCopy.readout(reachLeds: reachLeds))
         .accessibilityIdentifier(A11yID.puttLengthReadout)
     }
 
