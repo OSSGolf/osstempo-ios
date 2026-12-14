@@ -121,7 +121,8 @@ downswing for the putt's tour finish (less when a long backswing shortens it), l
 the derived time beside it.
 
 **Putt tempo.** The putt follows measured tour strokes (kinematics 2, the firmware's
-`stroke_kinematics.h`): the downswing accelerates uniformly, so impact speed is twice its average,
+`stroke_kinematics.h`; the full reference for the stroke, the distance chain and the calibration is
+`docs/putt-model.md` in the [osstempo repo](https://github.com/OSSGolf/osstempo)): the downswing accelerates uniformly, so impact speed is twice its average,
 and the backswing decelerates into the top at the downswing's starting acceleration
 (`StrokeKinematics.puttBackEase` / `puttDownEase`). `PuttKinematicsParityTests` holds the preview to
 the firmware's own golden output, durations to the millisecond; the full swing's legs are the
