@@ -8,8 +8,8 @@
 //  `web/index.html` as they stand and checks them against the plan's chain written out again):
 //  `vectors` are suggestion inputs with `ideal`, `reach`, `exceedsStrip`, `steep`, `steepLimitPct`;
 //  `calibration` rows are the same inputs plus `rollFt` (absent = not a number) with `result`
-//  `{ cal, clamped }` or null for a rejected roll. Integers and flags must match exactly, the
-//  doubles to 1e-9.
+//  `{ cal, clamped }` or null for a rejected roll. Everything must match exactly, the doubles bit
+//  for bit: `suggest` and `calibrate` are the web page's operations in the web page's order.
 //
 //  The copy is pinned by its SHA-256. After a deliberate change to the model, copy the new file
 //  over this one, update the hash, and check the copies with
@@ -81,9 +81,11 @@ private final class PuttDistanceVectorsBundleAnchor {}
             #expect(s.reach == v.reach, "reach at \(at)")
             #expect(s.exceedsStrip == v.exceedsStrip, "exceedsStrip at \(at)")
             #expect(s.steep == v.steep, "steep at \(at)")
-            #expect(abs(s.ideal - v.ideal) <= Self.tolerance, "ideal \(s.ideal) vs \(v.ideal) at \(at)")
-            #expect(abs(s.steepLimitPct - v.steepLimitPct) <= Self.tolerance, "steepLimitPct at \(at)")
+            // The same operations in the same order as the web page's suggest(), so bit for bit.
+            #expect(s.ideal == v.ideal, "ideal \(s.ideal) vs \(v.ideal) at \(at)")
+            #expect(s.steepLimitPct == v.steepLimitPct, "steepLimitPct at \(at)")
         }
+        #expect(vectors.count == 163)
         // The file reaches both clamps and both sides of the steep limit, or the test proves less.
         #expect(vectors.contains { $0.exceedsStrip } && vectors.contains { $0.reach == 1 })
         #expect(vectors.contains { $0.steep } && vectors.contains { !$0.steep && $0.slopePct < 0 })
@@ -103,7 +105,7 @@ private final class PuttDistanceVectorsBundleAnchor {}
             }
             let result = try #require(got, "a result at \(at)")
             #expect(result.clamped == want.clamped, "clamped at \(at)")
-            #expect(abs(result.cal - want.cal) <= Self.tolerance, "cal \(result.cal) vs \(want.cal) at \(at)")
+            #expect(result.cal == want.cal, "cal \(result.cal) vs \(want.cal) at \(at)")
             if abs(want.cal - v.cal) < Self.tolerance {          // a roll the model predicts keeps the factor
                 #expect(abs(result.cal - v.cal) <= 1e-12, "identity at \(at)")
             }

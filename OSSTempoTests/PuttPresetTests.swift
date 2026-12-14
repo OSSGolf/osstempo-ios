@@ -167,7 +167,15 @@ import Foundation
         #expect(green(slopePct: -7).clamped().slopePct == -4)
         #expect(green(slopePct: 9).clamped().slopePct == 4)
         #expect(green(pastIn: 10).clamped().pastIn == 12)
-        #expect(green(pastIn: 9).clamped().pastIn == 6)                          // half-way: the shorter
+        // Half-way rounds up, as the web page's cleanGreen (Math.round(x / 6) * 6): 3, 9, 15 go long.
+        #expect(green(pastIn: 3).clamped().pastIn == 6)
+        #expect(green(pastIn: 9).clamped().pastIn == 12)
+        #expect(green(pastIn: 15).clamped().pastIn == 18)
+        #expect(green(pastIn: 2.9).clamped().pastIn == 0)
+        // and the slope as its clampSlope (Math.round): half-way toward uphill.
+        #expect(green(slopePct: -2.5).clamped().slopePct == -2)
+        #expect(green(slopePct: 2.5).clamped().slopePct == 3)
+        #expect(green(slopePct: -0.5).clamped().slopePct == 0)
         #expect(green(pastIn: -5).clamped().pastIn == 0)
         #expect(green(pastIn: 40).clamped().pastIn == 18)
         #expect(green(cal: 0.5).clamped().cal == 0.75)

@@ -318,9 +318,11 @@ final class DrillRunner {
 
     /// One single stroke on the stick at `tempo` with a `reachLeds` backswing: the whole cycle less
     /// the rest gap, in putt mode. The reach matters because a tour finish past reach 40 is shortened
-    /// to stay on the strip, and takes less time with it.
+    /// to stay on the strip, and takes less time with it. Timed as the stick plays it
+    /// (`playedSettings`: a stick without the through-swing setting holds impact speed after the
+    /// ball); with no stick connected that is the app's own settings.
     func strokeSeconds(_ tempo: DrillStrokeTempo, reachLeds: Int) -> Double {
-        var s = settings
+        var s = controller.state.playedSettings
         s.mode = .putt
         s.profiles[Int(Mode.putt.rawValue)].backswingMs = tempo.backswingMs
         s.profiles[Int(Mode.putt.rawValue)].downswingMs = tempo.downswingMs

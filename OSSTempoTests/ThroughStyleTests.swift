@@ -89,6 +89,28 @@ import Foundation
                 "Holds impact speed all the way to the finish, so it finishes sooner." + suffix)
     }
 
+    /// The full swing's pendulum mirrors only the downswing's last leg, to the far end: the web page's
+    /// THROUGH_CAP_FULL_PENDULUM, for a 0 and for the 2 it plays as the pendulum.
+    @Test func theFullSwingPendulumCaptionNamesTheLastLeg() {
+        let full = "The downswing's last leg mirrored through the ball, slowing to a stop at the far end in the same time as that leg."
+        let suffix = " Same stroke up to impact in every style."
+        #expect(ThroughStyle.pickerCaption(settings(.full, through: Self.pendulum)) == full + suffix)
+        #expect(ThroughStyle.pickerCaption(settings(.full, through: Self.tour)) == full + suffix)
+        #expect(ThroughStyle.pickerCaption(settings(.full, through: Self.constant))
+                == "Holds impact speed all the way to the finish, so it finishes sooner." + suffix)
+        #expect(ThroughStyle.pendulum.caption(in: .putt) == ThroughStyle.pendulum.caption)
+    }
+
+    /// The picker's VoiceOver hint says what this mode offers: no tour finish in full swing.
+    @Test func theHintDescribesTheModesChoices() {
+        #expect(ThroughStyle.pickerHint(mode: .putt) == Param.through.caption)
+        let full = ThroughStyle.pickerHint(mode: .full)
+        #expect(!full.localizedCaseInsensitiveContains("tour"))
+        #expect(full.localizedCaseInsensitiveContains("pendulum") && full.localizedCaseInsensitiveContains("constant speed"))
+        #expect(full == "After the ball: a pendulum finish that slows to a stop at the far end, or constant speed. "
+                + "The stroke is the same up to impact.")
+    }
+
     @Test func theShortenedTourFinishSaysSoPastFortyLeds() {
         let shortened = " At this backswing the finish is shortened to stay on the strip."
         #expect(!ThroughStyle.finishShortened(settings(.putt, through: Self.tour, reach: 40)))
@@ -101,7 +123,7 @@ import Foundation
         #expect(!ThroughStyle.finishShortened(settings(.putt, through: Self.pendulum, reach: 60)))
         #expect(!ThroughStyle.finishShortened(settings(.full, through: Self.tour, reach: 60)))
         #expect(ThroughStyle.pickerCaption(settings(.full, through: Self.tour, reach: 60)) ==
-                ThroughStyle.pendulum.caption + " Same stroke up to impact in every style.")
+                ThroughStyle.pendulum.caption(in: .full) + " Same stroke up to impact in every style.")
     }
 
     @Test func noCaptionStillCallsItTheLongFinish() {

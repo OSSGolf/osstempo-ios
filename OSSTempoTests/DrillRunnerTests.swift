@@ -35,8 +35,8 @@ private final class RecordingCues: DrillCues {
         let defaults: UserDefaults
     }
 
-    private func makeRig() -> Rig {
-        let fake = FakeTransport()
+    private func makeRig(_ scenario: FakeTransport.Scenario = .normal) -> Rig {
+        let fake = FakeTransport(scenario: scenario)
         let scheduler = ManualScheduler()
         let suite = "drill-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -57,8 +57,8 @@ private final class RecordingCues: DrillCues {
         return Rig(controller: c, fake: fake, scheduler: scheduler, runner: runner, cues: cues, defaults: defaults)
     }
 
-    private func connectedRig() async -> Rig {
-        let rig = makeRig()
+    private func connectedRig(_ scenario: FakeTransport.Scenario = .normal) async -> Rig {
+        let rig = makeRig(scenario)
         rig.controller.beginScan()
         await TestSync.drain(rig.controller) { !rig.controller.state.discovered.isEmpty }
         rig.controller.connect(FakeTransport.deviceID)
@@ -354,6 +354,22 @@ private final class RecordingCues: DrillCues {
         #expect(abs(rig.runner.estimatedDuration(of: long)
                     - (rig.runner.strokeSeconds(tempo, reachLeds: reach) + rig.runner.restSeconds)) < 1e-12)
         #expect(rig.runner.strokeSeconds(tempo, reachLeds: reach) < fits)
+    }
+
+    /// A stick without the through-swing setting holds impact speed after the ball whatever the app
+    /// holds (`AppState.playedSettings`), so a drill is timed at what that stick plays.
+    @Test func onAStickWithoutTheThroughSettingTheEstimateTimesWhatItPlays() async {
+        let rig = await connectedRig(.missingTail)
+        #expect(rig.controller.state.unsupportedParams.contains(.through))
+        #expect(rig.controller.state.settings.global.throughMode == StrokeKinematics.throughTour)
+        let tempo = DrillStrokeTempo(backswingMs: 670, downswingMs: 317)
+        let g = rig.controller.state.settings.global
+        let played = Double(g.getReadyMs + 670 + 317 + 158 + g.holdMs) / 1000      // ⌊317 / 2⌋, constant speed
+        #expect(abs(rig.runner.strokeSeconds(tempo, reachLeds: 23) - played) < 1e-12)
+        let one = Drill(name: "t", sets: [DrillSet(feet: 5, reps: 1, tempo: .preset(.tourAverage))],
+                        rounds: 1, shuffle: false, breakSeconds: 0)
+        #expect(rig.controller.drillReach(feet: 5, downswingMs: 317) == 23)
+        #expect(abs(rig.runner.estimatedDuration(of: one) - (played + rig.runner.restSeconds)) < 1e-12)
     }
 
     @Test func drillsUseTheSuggestedLengthLikeTheWebPage() async {

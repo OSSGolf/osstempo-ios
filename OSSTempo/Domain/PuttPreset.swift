@@ -57,6 +57,7 @@ nonisolated struct GreenConditions: Equatable, Codable, Sendable {
     static let stimpRange: ClosedRange<Double> = 6...14
     static let slopeRange: ClosedRange<Double> = -4...4
     static let pastChoices: [Double] = [0, 6, 12, 18]
+    static let pastRange: ClosedRange<Double> = 0...18
     static let calRange: ClosedRange<Double> = 0.75...1.35
 
     init(stimp: Double, slopePct: Double, pastIn: Double, cal: Double) {
@@ -88,17 +89,25 @@ nonisolated struct GreenConditions: Equatable, Codable, Sendable {
         return g
     }
 
-    /// Inside the ranges and on the steps above (half-way between two past choices goes to the
-    /// shorter). A value that is not finite takes the default's.
+    /// Inside the ranges and on the steps above, as the web page's `cleanGreen` and `clampSlope`
+    /// round them: to the nearest step, half-way upward (`Math.round`), so a roll past of 3, 9 or
+    /// 15 in goes to 6, 12 or 18 and a slope of −2.5 % to −2 %. A value that is not finite takes the
+    /// default's.
     func clamped() -> GreenConditions {
         let d = Self.default
         func finite(_ x: Double, _ fallback: Double) -> Double { x.isFinite ? x : fallback }
-        let stimp = ((finite(stimp, d.stimp) * 2).rounded() / 2).clamped(to: Self.stimpRange)
-        let slope = finite(slopePct, d.slopePct).rounded().clamped(to: Self.slopeRange)
-        let past = finite(pastIn, d.pastIn)
-        let nearest = Self.pastChoices.min { abs($0 - past) < abs($1 - past) } ?? d.pastIn
-        return GreenConditions(stimp: stimp, slopePct: slope, pastIn: nearest,
+        let stimp = (Self.roundHalfUp(finite(stimp, d.stimp) * 2) / 2).clamped(to: Self.stimpRange)
+        let slope = Self.roundHalfUp(finite(slopePct, d.slopePct)).clamped(to: Self.slopeRange)
+        let past = (Self.roundHalfUp(finite(pastIn, d.pastIn) / 6) * 6).clamped(to: Self.pastRange)
+        return GreenConditions(stimp: stimp, slopePct: slope, pastIn: past,
                                cal: finite(cal, d.cal).clamped(to: Self.calRange))
+    }
+
+    /// JavaScript's `Math.round` for a finite value: the nearest integer, half-way toward +∞, and
+    /// +0 rather than −0 (`floor(x + 0.5)` is wrong just below a half). For the web page's roundings.
+    static func roundHalfUp(_ x: Double) -> Double {
+        let f = x.rounded(.down)
+        return x - f >= 0.5 ? f + 1 : f + 0                    // + 0 turns −0 into +0
     }
 }
 
@@ -139,10 +148,12 @@ nonisolated enum PuttDistance {
 
     /// The suggested backswing for a putt of `feet` (callers keep it in `feetRange`; 0 is accepted)
     /// with a `downswingMs` downswing at `release` (0…100) on `green` (clamped by the caller).
+    /// Every expression is the web page's `suggest`, operation for operation and in its order, so the
+    /// two agree bit for bit (PuttDistanceVectorTests compares `ideal` exactly).
     static func suggest(feet: Double, downswingMs: Int, release: Int, green: GreenConditions) -> Suggestion {
-        let (a, alongSlope, aEff) = deceleration(green)
+        let (a, aEff) = deceleration(green)
         let d = (feet.isFinite ? max(feet, 0) : 0) * metresPerFoot
-        let vRoll = (2 * aEff * d + 2 * a * green.pastIn * metresPerInch).squareRoot()
+        let vRoll = (2 * aEff * d + 2 * a * (green.pastIn * metresPerInch)).squareRoot()
         let vHead = vRoll * skidFactor / ballPerHeadSpeed
         let k = 1 / StrokeKinematics.puttSigma(release01: Double(release) / 100)
         let ideal = green.cal * k * (Double(downswingMs) / 1000) * vHead / (0.01 * StrokeKinematics.cmPerLed)
@@ -152,16 +163,15 @@ nonisolated enum PuttDistance {
             : Int(min(max(rounded, Double(range.lowerBound)), Double(range.upperBound)))
         return Suggestion(ideal: ideal, reach: reach,
                           exceedsStrip: rounded > Double(range.upperBound),
-                          steep: -alongSlope > a / 2,
+                          steep: rollingFraction * gravity * (-green.slopePct / 100) > a / 2,
                           steepLimitPct: 100 * a / (2 * rollingFraction * gravity))
     }
 
-    /// The green's rolling deceleration on the level (`a`), gravity's share along the slope, and
-    /// the deceleration along the line of the putt (`aEff`, floored at a quarter of `a`), in m/s².
-    private static func deceleration(_ green: GreenConditions) -> (a: Double, alongSlope: Double, aEff: Double) {
+    /// The green's rolling deceleration on the level (`a`) and along the line of the putt (`aEff`,
+    /// floored at a quarter of `a`), in m/s². The web page's `greenDecel`.
+    private static func deceleration(_ green: GreenConditions) -> (a: Double, aEff: Double) {
         let a = stimpReleaseSpeed * stimpReleaseSpeed / (2 * green.stimp * metresPerFoot)
-        let alongSlope = rollingFraction * gravity * green.slopePct / 100
-        return (a, alongSlope, max(a + alongSlope, a / 4))
+        return (a, max(a + rollingFraction * gravity * (green.slopePct / 100), a / 4))
     }
 
     // MARK: Personal calibration (plan 3.3)
@@ -192,7 +202,7 @@ nonisolated enum PuttDistance {
     static func calibrate(feet: Double, downswingMs: Int, release: Int, green: GreenConditions,
                           rollFt: Double) -> Calibration? {
         guard rollFt.isFinite, calibrationRollRange.contains(rollFt) else { return nil }
-        let (a, _, aEff) = deceleration(green)
+        let (a, aEff) = deceleration(green)
         let s = suggest(feet: feet, downswingMs: downswingMs, release: release, green: green)
         let target = feet + (green.pastIn / 12) * a / aEff
         let raw = green.cal * (Double(s.reach) / s.ideal) * (target / rollFt).squareRoot()

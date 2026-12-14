@@ -54,7 +54,14 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
     static func pickerCaption(_ s: TempoSettings) -> String {
         let style = shown(throughMode: s.global.throughMode, mode: s.mode)
         let shortened = finishShortened(s) ? " At this backswing the finish is shortened to stay on the strip." : ""
-        return style.caption + shortened + " Same stroke up to impact in every style."
+        return style.caption(in: s.mode) + shortened + " Same stroke up to impact in every style."
+    }
+
+    /// The picker's VoiceOver hint: what the styles on offer in `mode` do.
+    @MainActor static func pickerHint(mode: Mode) -> String {
+        guard mode == .full else { return Param.through.caption }
+        return "After the ball: a pendulum finish that slows to a stop at the far end, or constant speed. "
+            + "The stroke is the same up to impact."
     }
 
     var label: String {
@@ -72,6 +79,13 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
         case .pendulum: return "The downswing mirrored through the ball, slowing to a stop at the finish in the same time as the downswing."
         case .constant: return "Holds impact speed all the way to the finish, so it finishes sooner."
         }
+    }
+
+    /// The caption in `mode`: the full swing's pendulum mirrors only the downswing's last leg (far
+    /// end → ball), so its time is that leg's (the web page's THROUGH_CAP_FULL_PENDULUM).
+    func caption(in mode: Mode) -> String {
+        guard mode == .full, self == .pendulum else { return caption }
+        return "The downswing's last leg mirrored through the ball, slowing to a stop at the far end in the same time as that leg."
     }
 }
 
@@ -210,7 +224,7 @@ struct TempoCard: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier(A11yID.throughPicker)
-            .accessibilityHint(Param.through.caption)
+            .accessibilityHint(ThroughStyle.pickerHint(mode: mode))
             Text(throughSupported ? ThroughStyle.pickerCaption(settings)
                                   : "This stick's firmware is older than this setting. Reflash it to choose.")
                 .font(.caption2).foregroundStyle(Theme.textSecondary)

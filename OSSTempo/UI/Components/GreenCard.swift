@@ -79,7 +79,7 @@ nonisolated enum GreenCopy {
     /// "Your stroke: matches the model", "Your stroke: +8% backswing", "Your stroke: −8% backswing".
     /// Rounded half up, as the web page's `Math.round`.
     static func calibrationText(_ cal: Double) -> String {
-        let pct = Int(((cal - 1) * 100 + 0.5).rounded(.down))
+        let pct = Int(GreenConditions.roundHalfUp((cal - 1) * 100))
         if pct == 0 { return "Your stroke: matches the model" }
         return "Your stroke: \(pct > 0 ? "+" : "\u{2212}")\(abs(pct))% backswing"
     }
