@@ -27,12 +27,14 @@ nonisolated enum VisualizerMode: Equatable, Sendable {
     case staticDotMap(reachLeds: Int)     // preview / Set point (and live during a reach drag)
     case staticDiagram(DiagramLayout)     // loop|single while Reduce Motion is on
     case animate                          // loop|single, motion allowed
+    case dark                             // stick off: nothing lit
 }
 
 nonisolated enum VisualizerModel {
 
     static func mode(control: Control, reduceMotion: Bool, _ s: TempoSettings) -> VisualizerMode {
         switch control {
+        case .off:     return .dark
         case .idle:    return .staticBall
         case .preview: return .staticDotMap(reachLeds: s.active.reachLeds)
         case .loop, .single:
@@ -72,12 +74,14 @@ nonisolated enum VisualizerModel {
         DiagramLayout(dots: referenceDots(s), ratioText: ratioText(s), reachLeds: s.active.reachLeds)
     }
 
-    /// e.g. "2.0 : 1" (700/350) or "3.0 : 1" (900/300).
+    /// e.g. "2.1 : 1" (670/317) or "3.0 : 1" (900/300).
     static func ratioText(_ s: TempoSettings) -> String {
         String(format: "%.1f : 1", s.tempoRatio)
     }
 
-    static func accessibilitySummary(_ s: TempoSettings, _ control: Control) -> String {
+    /// `flipped` is spoken because the mirror is the one piece of state a VoiceOver user cannot
+    /// perceive from the visualizer at all.
+    static func accessibilitySummary(_ s: TempoSettings, _ control: Control, flipped: Bool = false) -> String {
         let modeName = s.mode == .putt ? "Putt" : "Full swing"
         let reach = s.active.reachLeds
         let cm = Int((Double(reach) * StrokeKinematics.cmPerLed).rounded())
@@ -87,7 +91,9 @@ nonisolated enum VisualizerModel {
         case .loop:    stateText = "Running"
         case .single:  stateText = "Single stroke"
         case .preview: stateText = "Aiming"
+        case .off:     stateText = "Stick off"
         }
-        return "\(modeName) mode. Tempo \(ratioText(s)). Reach \(reach) LEDs, \(cm) centimeters. \(stateText)."
+        let orientation = flipped ? " Strip reversed." : ""
+        return "\(modeName) mode. Tempo \(ratioText(s)). Reach \(reach) LEDs, \(cm) centimeters. \(stateText).\(orientation)"
     }
 }

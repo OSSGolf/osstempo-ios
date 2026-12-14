@@ -2,23 +2,33 @@
 //  RootView.swift
 //  OSSTempo
 //
-//  Top-level switch on connection state, the global error banner, and the
-//  scene-phase safety net (background mid-drag must strand nothing).
+//  The app is NOT gated on a live Bluetooth connection: the configuration library is
+//  the local source of truth and is always the home. Connection is a visible,
+//  non-blocking affordance surfaced inside each tab (a tappable status chip
+//  → ConnectionSheet). Two tabs: Practice (the configuration library and its editor) and
+//  Training (drills of putts at set distances, TrainingView). This view is the backdrop, tint,
+//  the tabs, and the scene-phase safety net (background mid-drag must strand nothing).
 //
 
 import SwiftUI
 
 struct RootView: View {
     let controller: TempoController
+    let drills: DrillRunner
     @Environment(\.scenePhase) private var scenePhase
-
-    private var state: AppState { controller.state }
 
     var body: some View {
         ZStack {
             Theme.backdrop.ignoresSafeArea()
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            TabView {
+                Tab("Practice", systemImage: "slider.horizontal.3") {
+                    ConfigurationsView(controller: controller)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                Tab("Training", systemImage: "figure.golf") {
+                    TrainingView(controller: controller, drills: drills)
+                }
+            }
         }
         .tint(Theme.green)
         .preferredColorScheme(.dark)
@@ -27,17 +37,6 @@ struct RootView: View {
                 controller.forceClearPreview()
                 controller.flushPendingConfigSave()   // persist any just-tuned value before suspend
             }
-        }
-    }
-
-    @ViewBuilder private var content: some View {
-        switch state.connection {
-        case .needsPriming:
-            PrimingView(controller: controller)
-        case .syncing, .connected:
-            ConfigurationsView(controller: controller)
-        default:
-            ConnectView(controller: controller)
         }
     }
 }

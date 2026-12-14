@@ -1,0 +1,239 @@
+//
+//  ProTempoTests.swift
+//  OSSTempoTests
+//
+//  The pro tempos for both modes (labels and sections shared with the web page, matching), the putt ratio coupling's
+//  arithmetic, and the tour-finish value (…0016 = 2) surviving every path a setting travels.
+//
+
+import Testing
+import Foundation
+@testable import OSSTempo
+
+@Suite struct ProTempoTests {
+
+    /// A profile holding `back` / `down` with a top pause of `topHold`, the rest at the mode's default.
+    private func profile(_ mode: Mode, _ back: Int, _ down: Int, topHold: Int = 0) -> Profile {
+        var p = Profile.default(for: mode)
+        p.backswingMs = back; p.downswingMs = down; p.topHoldMs = topHold
+        return p
+    }
+
+    // MARK: Putt entries
+
+    @Test func entriesAndLabelsAreExactlyTheSpecsInSections() {
+        #expect(ProTempo.sections(for: .putt).map(\.title) == ["Measured", "Reported (sources not verified)"])
+        #expect(ProTempo.Section.puttMeasured.entries.map(\.label) == [
+            "Tour average · 670 / 317 ms",
+            "Tiger Woods 1 · 660 / 300 ms",
+            "Loren Roberts · 977 / 444 ms",
+            "Greg Norman, short putts · 620 / 300 ms",
+            "Greg Norman, long putts · 630 / 290 ms",
+        ])
+        #expect(ProTempo.Section.puttReported.entries.map(\.label) == [
+            "Rory McIlroy · 460 / 240 ms",
+            "Scottie Scheffler, short putts · 475 / 300 ms",
+            "Tiger Woods 2 · 550 / 240 ms",
+            "Brad Faxon, 12 ft · 565 / 280 ms",
+            "Bryson DeChambeau, arm-lock · 585 / 295 ms",
+            "Cameron Smith · 625 / 313 ms",
+            "Jordan Spieth · 640 / 320 ms",
+            "Scottie Scheffler, long putts · 640 / 320 ms",
+            "Phil Kenyon tour benchmark · 660 / 330 ms",
+        ])
+        #expect(ProTempo.entries(for: .putt) == ProTempo.Section.puttMeasured.entries + ProTempo.Section.puttReported.entries)
+    }
+
+    @Test func eachEntryMatchesItsOwnNumbersOnly() {
+        for tempo in ProTempo.allCases {
+            let m = tempo.mode, pause = tempo.topHoldMs
+            let own = profile(m, tempo.backswingMs, tempo.downswingMs, topHold: pause)
+            // Picked, it selects itself; unpicked, the first entry with those numbers does.
+            #expect(ProTempo.matching(m, own, preferring: tempo) == tempo)
+            #expect(ProTempo.matching(m, own) == ProTempo.entries(for: m).first { $0.matches(own) })
+            #expect(ProTempo.matching(m, profile(m, tempo.backswingMs, tempo.downswingMs + 1, topHold: pause),
+                                      preferring: tempo) == nil)
+            #expect(ProTempo.matching(m, profile(m, tempo.backswingMs + 10, tempo.downswingMs, topHold: pause),
+                                      preferring: tempo) == nil)
+        }
+        // Woods and Norman (short) share a downswing; the backswing tells them apart.
+        #expect(ProTempo.matching(.putt, profile(.putt, 660, 300)) == .woods)
+        #expect(ProTempo.matching(.putt, profile(.putt, 620, 300)) == .normanShort)
+    }
+
+    @Test func anythingElseReadsAsCustomWithTheLiveNumbers() {
+        #expect(ProTempo.matching(.putt, .puttDefault) == .tourAverage)        // the stick's default is the tour average
+        var s = TempoSettings()
+        s.apply(670, for: .backswingMs); s.apply(305, for: .downswingMs)
+        #expect(ProTempo.pickerLabel(s) == "Custom · 670 / 305 ms")
+        s.apply(660, for: .backswingMs); s.apply(300, for: .downswingMs)
+        #expect(ProTempo.pickerLabel(s) == "Tiger Woods 1 · 660 / 300 ms")
+    }
+
+    @Test func everyEntryIsAValidTempo() {
+        for tempo in ProTempo.allCases {
+            #expect(Param.backswingMs.clampRange.contains(tempo.backswingMs))
+            #expect(Param.downswingMs.clampRange.contains(tempo.downswingMs))
+            #expect(Param.topHoldMs.clampRange.contains(tempo.topHoldMs))
+        }
+        // Only reported full-swing entries carry a pause; a putt never has one.
+        #expect(ProTempo.allCases.filter { $0.topHoldMs > 0 } == [.smithFull, .matsuyama, .young, .im])
+    }
+
+    /// Entries may share numbers (every player has their own entry), but never an id.
+    @Test func idsAreUniquePerMode() {
+        for mode in Mode.allCases {
+            let ids = ProTempo.entries(for: mode).map(\.id)
+            #expect(Set(ids).count == ids.count, "\(mode)")
+        }
+    }
+
+    // MARK: Identical numbers: the last pick breaks the tie
+
+    @Test func identicalNumbersSelectTheLastPickElseTheFirst() {
+        let longPutt = profile(.putt, 640, 320)
+        #expect(ProTempo.matching(.putt, longPutt) == .spieth)                              // no pick: first in list order
+        #expect(ProTempo.matching(.putt, longPutt, preferring: .schefflerLong) == .schefflerLong)
+        #expect(ProTempo.matching(.putt, longPutt, preferring: .spieth) == .spieth)
+        #expect(ProTempo.matching(.putt, longPutt, preferring: .kenyon) == .spieth)         // a pick that doesn't match is ignored
+        #expect(ProTempo.matching(.putt, profile(.putt, 650, 320), preferring: .schefflerLong) == nil)   // never overrides a non-match
+        var s = TempoSettings(); s.mode = .full
+        s.apply(700, for: .backswingMs); s.apply(233, for: .downswingMs); s.apply(0, for: .topHoldMs)
+        #expect(ProTempo.pickerLabel(s) == "Jack Nicklaus, Ben Hogan, Gary Player · 700 / 233 ms")
+        #expect(ProTempo.pickerLabel(s, preferring: .woods21) == "Tiger Woods 2 · 700 / 233 ms")
+        #expect(ProTempo.pickerLabel(s, preferring: .tempo21) == "Jack Nicklaus, Ben Hogan, Gary Player · 700 / 233 ms")
+        s.apply(710, for: .backswingMs)
+        #expect(ProTempo.pickerLabel(s, preferring: .woods21) == "Custom · 710 / 233 ms")
+    }
+
+    // MARK: Full-swing entries
+
+    @Test func fullEntriesAndLabelsAreExactlyTheSpecsInSections() {
+        #expect(ProTempo.sections(for: .full).map(\.title)
+                == ["Measured", "Tour Tempo (coaching frame counts)", "Reported (sources not verified)"])
+        #expect(ProTempo.Section.fullMeasured.entries.map(\.label) == [
+            "Elite · wedge · 724 / 266 ms",
+            "Elite · 5-iron · 741 / 256 ms",
+            "Elite · driver · 769 / 253 ms",
+            "Tour average · driver · 847 / 265 ms",
+            "Elite women · driver · 890 / 280 ms",
+            "Corey Conners · 937 / 262 ms",
+        ])
+        #expect(ProTempo.Section.tourTempo.entries.map(\.label) == [
+            "Bryson DeChambeau · 600 / 200 ms",
+            "Jack Nicklaus, Ben Hogan, Gary Player · 700 / 233 ms",
+            "Tiger Woods 2 · 700 / 233 ms",
+            "Tiger Woods 1, Ernie Els, Fred Couples · 800 / 267 ms",
+            "Ben Crenshaw, David Toms, Bobby Jones · 900 / 300 ms",
+        ])
+        #expect(ProTempo.Section.fullReported.entries.map(\.label) == [
+            "Jon Rahm · 630 / 200 ms",
+            "Rory McIlroy · 615 / 230 ms",
+            "Scottie Scheffler · 775 / 240 ms",
+            "Cameron Smith · 925 / 250 ms · 125 ms pause",
+            "Hideki Matsuyama · 1015 / 240 ms · 200 ms pause",
+            "Cameron Young · 1050 / 240 ms · 250 ms pause",
+            "Sungjae Im · 1150 / 260 ms · 200 ms pause",
+        ])
+        #expect(ProTempo.entries(for: .full) == ProTempo.Section.fullMeasured.entries + ProTempo.Section.tourTempo.entries
+                + ProTempo.Section.fullReported.entries)
+        #expect(ProTempo.entries(for: .full).allSatisfy { $0.mode == .full })
+        #expect(ProTempo.entries(for: .putt).allSatisfy { $0.mode == .putt })
+    }
+
+    @Test func eachModeMatchesOnlyItsOwnList() {
+        // Woods' putt numbers in a full swing are Custom, and a full-swing entry's numbers in a putt are too.
+        #expect(ProTempo.matching(.full, profile(.full, 660, 300)) == nil)
+        #expect(ProTempo.matching(.putt, profile(.putt, 937, 262)) == nil)
+        #expect(ProTempo.matching(.full, profile(.full, 937, 262)) == .conners)
+    }
+
+    @Test func aFullEntryMatchesOnlyWithItsOwnTopPause() {
+        #expect(ProTempo.matching(.full, profile(.full, 937, 262, topHold: 0)) == .conners)
+        #expect(ProTempo.matching(.full, profile(.full, 937, 262, topHold: 10)) == nil)
+        #expect(ProTempo.matching(.full, profile(.full, 1015, 240, topHold: 200)) == .matsuyama)
+        #expect(ProTempo.matching(.full, profile(.full, 1015, 240, topHold: 0)) == nil)
+        #expect(ProTempo.matching(.full, profile(.full, 1015, 240, topHold: 150)) == nil)
+        // A putt has no top pause, so a stray one never hides the match.
+        #expect(ProTempo.matching(.putt, profile(.putt, 660, 300, topHold: 150)) == .woods)
+    }
+
+    @Test func fullCustomLabelAddsThePauseOnlyWhenThereIsOne() {
+        var s = TempoSettings(); s.mode = .full
+        s.apply(900, for: .backswingMs); s.apply(300, for: .downswingMs); s.apply(150, for: .topHoldMs)
+        #expect(ProTempo.pickerLabel(s) == "Custom · 900 / 300 ms · 150 ms pause")
+        s.apply(0, for: .topHoldMs)
+        #expect(ProTempo.pickerLabel(s) == "Ben Crenshaw, David Toms, Bobby Jones · 900 / 300 ms")
+        s.apply(910, for: .backswingMs)
+        #expect(ProTempo.pickerLabel(s) == "Custom · 910 / 300 ms")
+    }
+
+    @Test func aReportedEntryReadsAsCustomWithAnyOtherPause() {
+        var s = TempoSettings(); s.mode = .full
+        s.apply(1015, for: .backswingMs); s.apply(240, for: .downswingMs); s.apply(200, for: .topHoldMs)
+        #expect(ProTempo.pickerLabel(s) == "Hideki Matsuyama · 1015 / 240 ms · 200 ms pause")
+        s.apply(0, for: .topHoldMs)
+        #expect(ProTempo.pickerLabel(s) == "Custom · 1015 / 240 ms")
+        s.apply(150, for: .topHoldMs)
+        #expect(ProTempo.pickerLabel(s) == "Custom · 1015 / 240 ms · 150 ms pause")
+    }
+
+    @Test func bothCaptionsExplainTheReportedSection() {
+        let reported = "Reported: figures supplied from unpublished or unverified sources; ranges shown at their midpoints."
+        #expect(ProTempo.sourceCaption(for: .putt).hasSuffix(reported))
+        #expect(ProTempo.sourceCaption(for: .full).hasSuffix(reported))
+        #expect(ProTempo.sourceCaption(for: .full).contains("Measured and Tour Tempo entries set the top pause to 0 "
+            + "(no study measured one); the reported entries carry the pause their source gives."))
+        #expect(!ProTempo.sourceCaption(for: .full).contains("Pros don't pause"))
+        #expect(ProTempo.sourceCaption(for: .full).contains("coaching frame counts from 18/6 to 27/9 at 30 fps"))
+        #expect(ProTempo.allCases.allSatisfy { !$0.label.contains("est.") })
+    }
+
+    @Test func theSectionsAfterMeasuredRunFastestToSlowest() {
+        let total = { (t: ProTempo) in t.backswingMs + t.topHoldMs + t.downswingMs }
+        for section in [ProTempo.Section.puttReported, .tourTempo, .fullReported] {
+            let totals = section.entries.map(total)
+            #expect(totals == totals.sorted(), "\(section)")
+        }
+    }
+
+    @Test func theNewFullDefaultIsTourTempo24() {
+        var s = TempoSettings(); s.mode = .full
+        #expect(ProTempo.matching(s) == .tempo24)
+        #expect(ProTempo.pickerLabel(s) == "Tiger Woods 1, Ernie Els, Fred Couples · 800 / 267 ms")
+    }
+
+    // MARK: Ratio coupling arithmetic
+
+    @Test func ratioIsSnappedToOneDecimal() {
+        #expect(PuttTempo.ratio(backswing: 650, downswing: 325) == 2.0)
+        #expect(PuttTempo.ratio(backswing: 670, downswing: 317) == 2.1)      // 2.11
+        #expect(PuttTempo.ratio(backswing: 660, downswing: 300) == 2.2)
+        #expect(PuttTempo.ratio(backswing: 977, downswing: 444) == 2.2)      // 2.2005
+        #expect(PuttTempo.ratio(backswing: 100, downswing: 5000) == 0.1)     // floored, never a zero divisor
+    }
+
+    @Test func downswingFollowsAtTheRatioRoundedAndClamped() {
+        #expect(PuttTempo.downswingMs(forBackswing: 700, ratio: 2.0) == 350)
+        #expect(PuttTempo.downswingMs(forBackswing: 700, ratio: 2.2) == 318)  // 318.18
+        #expect(PuttTempo.downswingMs(forBackswing: 200, ratio: 2.2) == 100)  // 91 is under the firmware's floor
+        #expect(PuttTempo.downswingMs(forBackswing: 2000, ratio: 0.1) == 5000)
+    }
+
+    // MARK: Tour finish (…0016 = 2) is a storable value
+
+    @Test func throughAcceptsTheTourFinish() {
+        #expect(Param.through.clampRange == 0...2)
+        #expect(GlobalSettings(throughMode: StrokeKinematics.throughTour).clamped().throughMode == 2)
+        #expect(GlobalSettings(throughMode: 7).clamped().throughMode == 2)
+        #expect(GATTCodec.decode(.through, GATTCodec.encode(.through, 2)) == 2)
+    }
+
+    @Test func aConfigurationKeepsTheTourFinish() throws {
+        var c = Configuration.makeDefault(mode: .putt, name: "Tour", sortIndex: 0)
+        c.global.throughMode = StrokeKinematics.throughTour
+        let back = try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(c))
+        #expect(back.global.throughMode == 2)
+        #expect(back.applied(to: TempoSettings()).global.throughMode == 2)
+    }
+}

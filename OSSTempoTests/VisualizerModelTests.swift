@@ -9,11 +9,12 @@ import Testing
 @Suite struct VisualizerModelTests {
 
     @Test func modeBranchTable() {
-        let s = TempoSettings()  // putt, reach 58
+        let s = TempoSettings()  // putt, reach 23
         #expect(VisualizerModel.mode(control: .idle, reduceMotion: false, s) == .staticBall)
-        #expect(VisualizerModel.mode(control: .preview, reduceMotion: false, s) == .staticDotMap(reachLeds: 58))
+        #expect(VisualizerModel.mode(control: .preview, reduceMotion: false, s) == .staticDotMap(reachLeds: 23))
         #expect(VisualizerModel.mode(control: .loop, reduceMotion: false, s) == .animate)
         #expect(VisualizerModel.mode(control: .single, reduceMotion: false, s) == .animate)
+        #expect(VisualizerModel.mode(control: .off, reduceMotion: false, s) == .dark)
         // Reduce Motion swaps the running animation for a static diagram.
         if case .staticDiagram = VisualizerModel.mode(control: .loop, reduceMotion: true, s) {} else {
             Issue.record("expected staticDiagram under Reduce Motion")
@@ -27,7 +28,7 @@ import Testing
         let dots = VisualizerModel.referenceDots(TempoSettings(mode: .putt))
         #expect(dots.count == 2)
         #expect(dots.contains(RefDot(role: .impact, ledFromCenter: 0)))
-        #expect(dots.contains(RefDot(role: .top, ledFromCenter: 58)))
+        #expect(dots.contains(RefDot(role: .top, ledFromCenter: 23)))
         #expect(!dots.contains { $0.role == .extentNear || $0.role == .extentFar })
     }
 
@@ -41,7 +42,7 @@ import Testing
     }
 
     @Test func ratioText() {
-        #expect(VisualizerModel.ratioText(TempoSettings(mode: .putt)) == "2.0 : 1")
+        #expect(VisualizerModel.ratioText(TempoSettings(mode: .putt)) == "2.1 : 1")
         var full = TempoSettings(); full.mode = .full
         #expect(VisualizerModel.ratioText(full) == "3.0 : 1")
     }
@@ -49,16 +50,16 @@ import Testing
     @Test func reduceMotionDiagramCarriesLayout() {
         let s = TempoSettings(mode: .putt)
         let d = VisualizerModel.reduceMotionDiagram(s)
-        #expect(d.reachLeds == 58)
-        #expect(d.ratioText == "2.0 : 1")
+        #expect(d.reachLeds == 23)
+        #expect(d.ratioText == "2.1 : 1")
         #expect(d.dots == VisualizerModel.referenceDots(s))
     }
 
     @Test func accessibilitySummaryContents() {
         let summary = VisualizerModel.accessibilitySummary(TempoSettings(mode: .putt), .loop)
         #expect(summary.contains("Putt mode"))
-        #expect(summary.contains("2.0 : 1"))
-        #expect(summary.contains("58 LEDs"))
+        #expect(summary.contains("2.1 : 1"))
+        #expect(summary.contains("23 LEDs"))
         #expect(summary.contains("Running"))
     }
 

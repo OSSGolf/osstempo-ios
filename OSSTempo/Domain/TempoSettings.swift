@@ -38,23 +38,28 @@ nonisolated struct TempoSettings: Equatable, Sendable {
 
     var reachCm: Double { Double(active.reachLeds) * StrokeKinematics.cmPerLed }
 
-    /// Read any param's current value from the appropriate scope.
-    func value(for param: Param, control: Control) -> Int? {
+    /// Read any param's current value from the appropriate scope. `mode` and `flip` are
+    /// device-global but live OUTSIDE `GlobalSettings` (on `AppState`), so the caller supplies them.
+    /// `flip` has no default on purpose: it silently reported 0 for a reversed stick in the one
+    /// place a bring-up instrument reads this. A new caller should have to say what it means.
+    /// `autoOff` is the other runtime value beside `control`, in minutes, and is supplied the same way.
+    func value(for param: Param, control: Control, flip: Int, autoOff: Int) -> Int? {
         switch param.scope {
         case .perMode: return active.value(for: param)
-        case .runtime: return Int(control.rawValue)
+        case .runtime: return param == .autoOff ? autoOff : Int(control.rawValue)
         case .global:
             if param == .mode { return Int(mode.rawValue) }
+            if param == .flip { return flip }
             return global.value(for: param)
         }
     }
 
-    /// Apply a decoded device value into the right slot. `param == .control`/`.mode`
-    /// are handled by the reducer/controller (they change enums), so ignored here.
+    /// Apply a decoded device value into the right slot. `.control`, `.autoOff`, `.mode` and `.flip`
+    /// are handled by the reducer (they live on `AppState`, not here), so they are ignored.
     mutating func apply(_ value: Int, for param: Param) {
         switch param.scope {
         case .perMode: active.setValue(value, for: param)
-        case .global where param != .mode: global.setValue(value, for: param)
+        case .global where param != .mode && param != .flip: global.setValue(value, for: param)
         default: break
         }
     }

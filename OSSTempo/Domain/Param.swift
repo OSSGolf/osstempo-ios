@@ -4,7 +4,7 @@
 //
 //  The GATT parameter registry — the single source of truth mapping each tunable
 //  to its characteristic UUID, byte width, scope, clamp range, and NOTIFY flag.
-//  Mirrored from the firmware (`tempo_trainer.ino`), verified 16/16.
+//  Mirrored from the firmware (`tempo_trainer.ino`), verified 21/21.
 //
 
 import Foundation
@@ -12,13 +12,25 @@ import Foundation
 nonisolated enum Param: CaseIterable, Sendable {
     case backswingMs, downswingMs, reachLeds, brightness, control,
          getReadyMs, holdMs, restMs, mode, topHoldMs, release, followMs, railsLit,
-         aim2Enabled, aim2Led, aim2When
+         aim2Enabled, aim2Led, aim2When, flip, tail, through, autoOff, rollingStart
 
     enum Width: Sendable { case u8, u16 }
 
-    /// Ownership, not persistence. Only `.runtime` (control) is non-persisted on
-    /// the device; `.perMode` and `.global` are both persisted to NVS.
+    /// Ownership, not persistence. Only `.runtime` (control and the auto-off timer) is
+    /// non-persisted on the device; `.perMode` and `.global` are both persisted to NVS.
     enum Scope: Sendable { case perMode, global, runtime }
+
+    /// Characteristics a device may legitimately not have. Everything else is required: a stick
+    /// missing one is not a tempo trainer. `flip` (0014), `tail` (0015) and `through` (0016) are
+    /// newer than the rest of the table, so an un-reflashed stick must still connect and work — it
+    /// just cannot be reoriented, or have its comet tail or through-swing style changed. `autoOff`
+    /// (0017) is newer again, and doubles as the marker for firmware that has an off state at all
+    /// (`Control.off`). `rollingStart` (0018) is the newest: without it the countdown is always the
+    /// standing one. Keeping the gate at "all required present" rather
+    /// than "all present" is what stops one new tunable from turning every older stick into an
+    /// "incompatible device".
+    static let optionalParams: Set<Param> = [.flip, .tail, .through, .autoOff, .rollingStart]
+    static let requiredParams: [Param] = allCases.filter { !optionalParams.contains($0) }
 
     /// Per-mode characteristics that `refreshModeChars()` rewrites on a mode switch.
     static let perModeParams: [Param] = [.backswingMs, .downswingMs, .reachLeds, .topHoldMs, .release, .followMs,
@@ -43,6 +55,11 @@ nonisolated enum Param: CaseIterable, Sendable {
         case .aim2Enabled: return "000f"
         case .aim2Led:     return "0010"
         case .aim2When:    return "0011"
+        case .flip:        return "0014"      // 0012/0013 are the sync command/status chars, not Params
+        case .tail:        return "0015"
+        case .through:     return "0016"
+        case .autoOff:     return "0017"
+        case .rollingStart: return "0018"
         }
     }
 
@@ -52,8 +69,8 @@ nonisolated enum Param: CaseIterable, Sendable {
     var width: Width {
         switch self {
         case .reachLeds, .brightness, .control, .mode, .release, .railsLit,
-             .aim2Enabled, .aim2Led, .aim2When: return .u8
-        case .backswingMs, .downswingMs, .getReadyMs, .holdMs, .restMs, .topHoldMs, .followMs: return .u16
+             .aim2Enabled, .aim2Led, .aim2When, .flip, .tail, .through, .rollingStart: return .u8
+        case .backswingMs, .downswingMs, .getReadyMs, .holdMs, .restMs, .topHoldMs, .followMs, .autoOff: return .u16
         }
     }
 
@@ -61,8 +78,8 @@ nonisolated enum Param: CaseIterable, Sendable {
         switch self {
         case .backswingMs, .downswingMs, .reachLeds, .topHoldMs, .release, .followMs,
              .aim2Enabled, .aim2Led, .aim2When: return .perMode
-        case .brightness, .getReadyMs, .holdMs, .restMs, .mode, .railsLit: return .global
-        case .control: return .runtime
+        case .brightness, .getReadyMs, .holdMs, .restMs, .mode, .railsLit, .flip, .tail, .through, .rollingStart: return .global
+        case .control, .autoOff: return .runtime
         }
     }
 
@@ -73,7 +90,7 @@ nonisolated enum Param: CaseIterable, Sendable {
         case .getReadyMs: return 1000
         case .backswingMs, .downswingMs, .holdMs, .restMs, .topHoldMs, .followMs: return 10
         case .reachLeds, .brightness, .release, .mode, .control, .railsLit,
-             .aim2Enabled, .aim2Led, .aim2When: return 1
+             .aim2Enabled, .aim2Led, .aim2When, .flip, .tail, .through, .autoOff, .rollingStart: return 1
         }
     }
 
@@ -83,7 +100,7 @@ nonisolated enum Param: CaseIterable, Sendable {
         case .backswingMs, .downswingMs: return 100...5000
         case .reachLeds:   return 1...71            // 1...HALF
         case .brightness:  return 0...255
-        case .control:     return 0...3
+        case .control:     return 0...4             // 4 = off
         case .getReadyMs:  return 0...10000
         case .holdMs:      return 0...10000
         case .restMs:      return 0...20000
@@ -95,6 +112,11 @@ nonisolated enum Param: CaseIterable, Sendable {
         case .aim2Enabled: return 0...1
         case .aim2Led:     return 1...142         // absolute LED index, 1...NUM_LEDS-2
         case .aim2When:    return 0...3           // 0 address / 1 top / 2 downswing / 3 impact
+        case .flip:        return 0...1           // 0 normal / 1 strip mirrored end-for-end
+        case .tail:        return 0...20          // LEDs of fading trail behind the comet; 0 = none
+        case .through:     return 0...2           // through-swing: 0 pendulum (mirrors the downswing) / 1 constant speed / 2 tour finish (putt only; the default)
+        case .rollingStart: return 0...1          // countdown: 0 standing (comet appears on the ball) / 1 rolling start
+        case .autoOff:     return 0...600         // minutes until the stick turns itself off; 0 = not armed
         }
     }
 

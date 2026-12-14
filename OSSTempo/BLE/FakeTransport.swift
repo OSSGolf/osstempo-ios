@@ -12,9 +12,19 @@ import Foundation
 
 nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
 
+    /// A current stick's Firmware Revision: its `kin<N>` word is this app's own stroke model.
+    static let firmwareVersion = "fake000 kin\(StrokeKinematics.kinematicsVersion) Jan  1 2026 00:00:00"
+    static let firmwareModel = "generic-esp32"
+
     enum Scenario: String {
         case normal, writeFail, dropConnect, btOff, missingChar, bootFull
+        case missingFlip   // firmware predating …0014: connects fine, orientation control disabled
+        case missingTail   // firmware predating …0015/…0016: connects fine, tail + through-swing controls disabled
+        case missingAutoOff // firmware predating …0017: connects fine, power + auto-off controls disabled
+        case missingRollingStart // firmware predating …0018: connects fine, rolling-start toggle disabled
         case hangConnect   // yields .connecting then nothing (exercises the connect-timeout)
+        case addFail       // candidate connects but never joins (follower-count never rises → join deadline)
+        case disbandLost   // disband write "lost": no teardown observed (exercises the re-send/reconcile)
     }
 
     let events: AsyncStream<BLEEvent>
@@ -26,24 +36,37 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
     private let scenario: Scenario
     private var device: TempoSettings
     private var deviceControl: Control
+    private var deviceFlip = 0                  // …0014, device-local orientation (lives outside TempoSettings)
+    private var deviceAutoOff = 0               // …0017, minutes left on the auto-off timer (0 = not armed)
     private var centralEmitted = false
     private var firstDataWriteFailed = false
 
+    /// Simulated set: the followers this (leader) stick would report on …0012.
+    private var syncFollowers: [FollowerReport] = []
+
     static let deviceID = PeripheralID(raw: UUID(uuidString: "F1DE0000-0000-4000-8000-000000000001")!)
+    /// A second, distinct stick surfaced during the add-a-stick scan (the primary is the leader,
+    /// which the reducer filters out of the candidate list).
+    static let candidateID = PeripheralID(raw: UUID(uuidString: "F1DE0000-0000-4000-8000-000000000002")!)
     private var discovered: DiscoveredDevice {
         DiscoveredDevice(id: Self.deviceID, name: "PuttTempo", rssi: -50)
     }
+    private var candidateDevice: DiscoveredDevice {
+        DiscoveredDevice(id: Self.candidateID, name: "PuttTempo", rssi: -55)
+    }
 
-    init(scenario: Scenario = .normal) {
+    init(scenario: Scenario = .normal, deviceFlip: Int = 0, deviceControl: Control = .loop, deviceAutoOff: Int = 0) {
         (events, cont) = AsyncStream<BLEEvent>.makeStream(bufferingPolicy: .unbounded)
         self.scenario = scenario
+        self.deviceFlip = deviceFlip        // lets a test model a stick that is ALREADY reversed
+        self.deviceAutoOff = deviceAutoOff  // ... or one whose timer is ALREADY counting down
         var s = TempoSettings.default
         if scenario == .bootFull {
             s.mode = .full
             s.profiles[Int(Mode.full.rawValue)] = Profile(950, 280, 62, 175, 60, 320)  // customized full
         }
         device = s
-        deviceControl = .loop
+        self.deviceControl = deviceControl  // a real stick boots to loop; `.off` models one turned off earlier
     }
 
     /// Maps UI-test launch arguments to a scenario.
@@ -65,7 +88,10 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
             emitCentralOnce()
         case .startScan:
             emitCentralOnce()
-            if scenario != .btOff { cont.yield(.discovered(discovered)) }
+            if scenario != .btOff {
+                cont.yield(.discovered(discovered))
+                cont.yield(.discovered(candidateDevice))   // a second stick for the add-a-stick flow
+            }
         case .stopScan:
             break
         case .connect(let id), .reconnect(let id):
@@ -76,7 +102,20 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
                 cont.yield(.connecting(id)); return   // no servicesReady → connect-timeout fires
             }
             cont.yield(.connecting(id))
-            cont.yield(scenario == .missingChar ? .servicesUnsupported : .servicesReady)
+            if scenario == .missingChar { cont.yield(.servicesUnsupported); return }
+            if scenario == .missingFlip { cont.yield(.paramsUnsupported([.flip])) }
+            if scenario == .missingTail { cont.yield(.paramsUnsupported([.tail, .through])) }   // 0016 is newer still
+            if scenario == .missingAutoOff { cont.yield(.paramsUnsupported([.autoOff])) }
+            if scenario == .missingRollingStart { cont.yield(.paramsUnsupported([.rollingStart])) }
+            // Firmware old enough to lack a characteristic also predates version reporting
+            // (the auto-off timer is newer than version reporting, so that scenario still reports).
+            if scenario != .missingFlip && scenario != .missingTail {
+                cont.yield(.firmware(version: Self.firmwareVersion, model: nil))
+                cont.yield(.firmware(version: nil, model: Self.firmwareModel))
+            } else {
+                cont.yield(.firmwareUnreported)      // no Device Information Service: kinematics 1
+            }
+            cont.yield(.servicesReady)
         case .disconnect:
             cont.yield(.disconnected(reason: nil))
         case .subscribeControl:
@@ -85,17 +124,82 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
             emitInitialSync()
         case .readPerModeChars:
             emitPerModeChars()
+        case .read(let param):
+            if param == .autoOff, scenario != .missingAutoOff { cont.yield(.value(.autoOff, deviceAutoOff)) }
         case .write(let param, let value, let token):
             handleWrite(param, value, token)
+
+        // MARK: Sync (multi-stick)
+        case .becomeLeader:
+            break                                   // session started (WiFi up) — nothing until a follower joins
+        case .subscribeFollowerStatus, .readFollowerStatus:
+            emitFollowerStatus()
+        case .connectCandidate(let id):
+            // Transient 2nd link. `.addFail` still connects (it just never joins below).
+            cont.yield(.candidateConnected(id))
+        case .cancelCandidate:
+            break                                   // mock candidate is synchronous — nothing to tear down
+        case .joinSession(let id, _):
+            if scenario == .addFail { return }      // join never confirmed → leader's count never rises
+            syncFollowers.append(FollowerReport(id: id, reLinking: false, settled: false))
+            emitFollowerStatus()                    // A's …0012 count rises — the real success signal
+        case .disband:
+            if scenario == .disbandLost { return }  // write "lost": no teardown observed → re-send/reconcile
+            syncFollowers.removeAll()
+            emitFollowerStatus()
+        case .identify:
+            break                                   // Blink — no observable event
+        case .reverseFollowers:
+            break                                   // followers are radio-only: nothing comes back over BLE
         }
     }
 
+    private func emitFollowerStatus() {
+        cont.yield(.followerStatus(count: syncFollowers.count, members: syncFollowers))
+    }
+
+    // MARK: Set hooks (mid-session, no wall-clock) — tests drive these directly.
+
+    /// The leader reports a follower's clock has locked (§13-ask-5) — unblocks the "Locked" proof.
+    func settleFollowers() {
+        syncFollowers = syncFollowers.map { FollowerReport(id: $0.id, reLinking: $0.reLinking, settled: true) }
+        emitFollowerStatus()
+    }
+
+    /// The leader's last-heard-age for the first follower goes stale → "Re-linking" (§13-ask-1).
+    func markFirstFollowerReLinking() {
+        guard !syncFollowers.isEmpty else { return }
+        let f = syncFollowers[0]
+        syncFollowers[0] = FollowerReport(id: f.id, reLinking: true, settled: f.settled)
+        emitFollowerStatus()
+    }
+
+    /// The leader reboots / the last follower orphans → F drops to 0 (set dissolves).
+    func dissolveSet() {
+        syncFollowers.removeAll()
+        emitFollowerStatus()
+    }
+
     // MARK: Device behavior hooks (no wall-clock)
+
+    /// Sets a per-mode value the stick holds for `mode` without the app writing it, as another phone
+    /// or the web page would. The app sees it at the next read of that mode.
+    func setStored(_ param: Param, _ value: Int, for mode: Mode) {
+        device.profiles[Int(mode.rawValue)].setValue(value, for: param)
+    }
 
     /// Simulates the firmware NOTIFY when a single stroke auto-resets to idle.
     func completeStroke() {
         deviceControl = .idle
         cont.yield(.value(.control, 0))
+    }
+
+    /// Simulates the auto-off timer running out on the stick: it turns itself off, clears the
+    /// timer and notifies on `control`.
+    func expireAutoOff() {
+        deviceControl = .off
+        deviceAutoOff = 0
+        cont.yield(.value(.control, Int(Control.off.rawValue)))
     }
 
     /// Simulates an unexpected link drop (for reconnect / safety-net tests).
@@ -118,7 +222,14 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         cont.yield(.value(.holdMs, device.global.holdMs))
         cont.yield(.value(.restMs, device.global.restMs))
         cont.yield(.value(.railsLit, device.global.railsLit))
+        if scenario != .missingTail {
+            cont.yield(.value(.tail, device.global.tailLen))
+            cont.yield(.value(.through, device.global.throughMode))
+        }
+        if scenario != .missingRollingStart { cont.yield(.value(.rollingStart, device.global.startMode)) }
+        if scenario != .missingFlip { cont.yield(.value(.flip, deviceFlip)) }
         cont.yield(.value(.control, Int(deviceControl.rawValue)))
+        if scenario != .missingAutoOff { cont.yield(.value(.autoOff, deviceAutoOff)) }
         for p in Param.perModeParams {
             cont.yield(.value(p, device.active.value(for: p) ?? 0))
         }
@@ -141,8 +252,13 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         switch param {
         case .control:
             deviceControl = Control(rawValue: UInt8(v)) ?? deviceControl
+            if deviceControl == .off { deviceAutoOff = 0 }           // off by hand: the timer is done
         case .mode:
             device.mode = Mode(rawValue: UInt8(v)) ?? .putt          // refreshModeChars: active profile changes
+        case .flip:
+            deviceFlip = v                                           // device-local orientation, not in TempoSettings
+        case .autoOff:
+            deviceAutoOff = v                                        // runtime countdown, not in TempoSettings
         default:
             device.apply(v, for: param)
         }

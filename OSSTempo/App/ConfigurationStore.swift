@@ -15,12 +15,14 @@ nonisolated protocol ConfigurationStore: Sendable {
     func save(_ configurations: [Configuration])
 }
 
-/// Versioned on-disk envelope, so future migrations have a hook and the array is
-/// never decoded bare.
+/// Versioned on-disk envelope, so the array is never decoded bare.
 nonisolated struct StoredLibrary: Codable {
     var version: Int
     var configs: [Configuration]
-    static let currentVersion = 1
+    /// Written for the record only: `load()` ignores it, and every field decodes leniently instead.
+    /// 2 = putt model 2. The migration to it is gated by UserDefaults `puttModelVersion`
+    /// (`PuttModelMigration`), not by this number.
+    static let currentVersion = 2
 }
 
 /// Codable-to-JSON file store (Application Support/OSSTempo/configurations.json).

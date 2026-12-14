@@ -7,18 +7,12 @@
 //  glyph showing what the value changes. Sliders were removed because their drag
 //  tracks hijacked scrolls and were fiddly to land on a value. Type for big jumps,
 //  hold a stepper for fine adjust. `displayDivisor` shows/types a ms value in
-//  seconds (get-ready). An optional link makes the row track another value (follow
-//  = downswing) until the chain is opened.
+//  seconds (get-ready).
 //
 
 import SwiftUI
 
 struct ParamRow: View {
-    struct Link {
-        var isLinked: Bool
-        var onToggle: (Bool) -> Void
-    }
-
     let param: Param
     let title: String
     let value: Int
@@ -29,7 +23,6 @@ struct ParamRow: View {
     let caption: String
     let glyph: StripGlyph
     var endLabels: (String, String)? = nil
-    var link: Link? = nil
     let onDrag: (Int) -> Void
     let onCommit: (Int) -> Void
 
@@ -37,7 +30,6 @@ struct ParamRow: View {
     @State private var working: Int? = nil    // in-progress stepper value (re-render safe)
     @FocusState private var focused: Bool
 
-    private var editable: Bool { link?.isLinked != true }
     private var shown: Int { working ?? value }
     private var displayValue: Int { shown / displayDivisor }
 
@@ -51,7 +43,7 @@ struct ParamRow: View {
                 .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            glyph.opacity(editable ? 1 : 0.5).padding(.top, 2)
+            glyph.padding(.top, 2)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
@@ -63,33 +55,9 @@ struct ParamRow: View {
     // MARK: Title
 
     private var titleLine: some View {
-        HStack(spacing: 8) {
-            if let link { chainButton(link) }
-            Text(title)
-                .font(Fonts.label(.subheadline, weight: .medium))
-                .foregroundStyle(Theme.textPrimary)
-            if link?.isLinked == true {
-                Text("linked")
-                    .font(.caption2)
-                    .foregroundStyle(Theme.green)
-                    .padding(.horizontal, 6).padding(.vertical, 1)
-                    .background(Theme.green.opacity(0.14), in: .capsule)
-            }
-        }
-    }
-
-    private func chainButton(_ link: Link) -> some View {
-        Button { link.onToggle(!link.isLinked) } label: {
-            Image(systemName: link.isLinked ? "link" : "link.badge.plus")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(link.isLinked ? Theme.green : Theme.textSecondary)
-                .frame(width: 44, height: 44)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(A11yID.chainLink(param))
-        .accessibilityLabel(link.isLinked ? "\(title) linked to downswing, tap to customize"
-                                          : "\(title) custom, tap to relink to downswing")
+        Text(title)
+            .font(Fonts.label(.subheadline, weight: .medium))
+            .foregroundStyle(Theme.textPrimary)
     }
 
     // MARK: Value + steppers
@@ -98,8 +66,6 @@ struct ParamRow: View {
         HStack(spacing: 18) {
             RepeatButton(systemName: "minus", a11yLabel: "Decrease \(title)",
                          onStep: { nudge(-step) }, onRelease: releaseStep)
-                .disabled(!editable)
-                .opacity(editable ? 1 : 0.4)
 
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 TextField("", text: $text)
@@ -108,9 +74,8 @@ struct ParamRow: View {
                     .multilineTextAlignment(.center)
                     .font(Fonts.readout(30))
                     .monospacedDigit()
-                    .foregroundStyle(editable ? Theme.textPrimary : Theme.textSecondary)
+                    .foregroundStyle(Theme.textPrimary)
                     .fixedSize()
-                    .disabled(!editable)
                     .accessibilityIdentifier(A11yID.sliderReadout(param))
                     .accessibilityLabel(title)
                     .accessibilityValue("\(displayValue)\(unit.isEmpty ? "" : " " + unit)")
@@ -131,8 +96,6 @@ struct ParamRow: View {
 
             RepeatButton(systemName: "plus", a11yLabel: "Increase \(title)",
                          onStep: { nudge(step) }, onRelease: releaseStep)
-                .disabled(!editable)
-                .opacity(editable ? 1 : 0.4)
         }
     }
 
@@ -158,7 +121,6 @@ struct ParamRow: View {
     /// A stepper tap or hold-repeat. Works off a local `working` value so the running
     /// auto-repeat is immune to parent re-renders, then drags (throttled) live.
     private func nudge(_ delta: Int) {
-        guard editable else { return }
         if focused { focused = false }
         let base = working ?? value
         let v = snap(base + delta)
@@ -170,7 +132,6 @@ struct ParamRow: View {
     /// VoiceOver increment/decrement: one atomic step, committed immediately (no
     /// hold state), so adjust is a first-class gesture and not 190 single taps.
     private func a11yAdjust(_ increment: Bool) {
-        guard editable else { return }
         let v = snap((working ?? value) + (increment ? step : -step))
         working = nil
         onCommit(v)

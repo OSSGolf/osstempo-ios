@@ -5,6 +5,7 @@
 //  Custom four-segment transport: Stop · Set point · Run · Once → control.
 //  Selected Set point renders amber (aim); Run/Stop render green. A NOTIFY-driven
 //  change updates the selection with no write (handled by the controller).
+//  With the stick off no segment is selected; choosing one turns it on in that state.
 //
 
 import SwiftUI

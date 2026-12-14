@@ -9,14 +9,15 @@ import Testing
 @Suite struct TempoSettingsTests {
 
     @Test func ratioAndStroke() {
-        let s = TempoSettings()  // putt default 700/350
-        #expect(s.tempoRatio == 2.0)
-        #expect(s.strokeMs == 1050)
+        let s = TempoSettings()  // putt default 670/317
+        #expect(s.tempoRatio == 670.0 / 317.0)
+        #expect(s.strokeMs == 987)
 
         var full = s
-        full.mode = .full        // 900/300
-        #expect(full.tempoRatio == 3.0)
-        #expect(full.strokeMs == 1200)
+        full.mode = .full        // 800/267: Tour Tempo 24/8
+        #expect(full.tempoRatio == 800.0 / 267.0)
+        #expect(VisualizerModel.ratioText(full) == "3.0 : 1")
+        #expect(full.strokeMs == 1067)
     }
 
     @Test func activeFollowsMode() {
@@ -38,15 +39,17 @@ import Testing
 
     @Test func valueForReadsCorrectScope() {
         let s = TempoSettings()
-        #expect(s.value(for: .reachLeds, control: .loop) == 58)
-        #expect(s.value(for: .brightness, control: .loop) == 40)
-        #expect(s.value(for: .control, control: .preview) == 3)
-        #expect(s.value(for: .mode, control: .loop) == 0)
+        #expect(s.value(for: .reachLeds, control: .loop, flip: 0, autoOff: 0) == 23)
+        #expect(s.value(for: .brightness, control: .loop, flip: 0, autoOff: 0) == 40)
+        #expect(s.value(for: .control, control: .preview, flip: 0, autoOff: 0) == 3)
+        #expect(s.value(for: .mode, control: .loop, flip: 0, autoOff: 0) == 0)
+        // `flip` is answered from the caller, not from TempoSettings — see AppState.flip.
+        #expect(s.value(for: .flip, control: .loop, flip: 1, autoOff: 0) == 1)
     }
 
     @Test func railsLitRoutesThroughGlobal() {
         var s = TempoSettings()
-        #expect(s.value(for: .railsLit, control: .loop) == 1)   // default on
+        #expect(s.value(for: .railsLit, control: .loop, flip: 0, autoOff: 0) == 1)   // default on
         s.apply(0, for: .railsLit)
         #expect(s.global.railsLit == 0)
         #expect(Param.railsLit.scope == .global)
@@ -56,7 +59,8 @@ import Testing
     @Test func reachCmConversion() {
         var s = TempoSettings()
         s.apply(72, for: .reachLeds)  // clamp not applied by apply(); use raw to test math
-        #expect(abs(s.reachCm - 72 * 0.6944) < 0.0001)
+        #expect(StrokeKinematics.cmPerLed == 100.0 / 144.0)     // 144 LEDs per metre, as the web page has it
+        #expect(abs(s.reachCm - 50) < 1e-12)
     }
 
     @Test func inactiveModeSeedsToDefault() {

@@ -17,11 +17,10 @@ struct ConfigurationsView: View {
     @State private var renaming: Configuration?
     @State private var renameText = ""
     @State private var showDiagnostics = false
+    @State private var showConnection = false
 
     private var configs: [Configuration] { controller.configurations }
-    private var activeConfig: Configuration? {
-        controller.configurations.first { $0.id == controller.activeConfigID }
-    }
+    private var activeConfig: Configuration? { controller.activeConfiguration }
 
     var body: some View {
         NavigationStack {
@@ -34,6 +33,8 @@ struct ConfigurationsView: View {
             .safeAreaInset(edge: .bottom) { nowPracticingBar }
             .background(Theme.backdrop.ignoresSafeArea())
             .scrollContentBackground(.hidden)
+            .overlay(alignment: .top) { setNoticeToast }
+            .animation(.spring(duration: 0.35), value: controller.state.setNotice?.id)
         }
         .tint(Theme.green)
         .sheet(isPresented: $showEditor) {
@@ -41,6 +42,7 @@ struct ConfigurationsView: View {
                 .presentationDetents([.large])
         }
         .sheet(isPresented: $showDiagnostics) { DiagnosticsView(controller: controller) }
+        .sheet(isPresented: $showConnection) { ConnectionSheet(controller: controller) }
         .alert("Rename configuration", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $renameText)
             Button("Cancel", role: .cancel) { renaming = nil }
@@ -48,6 +50,30 @@ struct ConfigurationsView: View {
                 if let r = renaming { controller.renameConfiguration(r.id, to: renameText) }
                 renaming = nil
             }
+        }
+    }
+
+    // MARK: Transient set notice ("Sync ended" / disband failed) — surfaces async outcomes (UX §5.5/§8)
+
+    @ViewBuilder private var setNoticeToast: some View {
+        if let notice = controller.state.setNotice {
+            Text(notice.text)
+                .font(Fonts.label(.footnote, weight: .medium))
+                .foregroundStyle(Theme.textPrimary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
+                .background(notice.kind == .failed ? Theme.amber.opacity(0.22) : Theme.card, in: .rect(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline, lineWidth: 1))
+                .padding(.horizontal, 16).padding(.top, 6)
+                .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .accessibilityIdentifier(A11yID.setNoticeToast)
+                .accessibilityAddTraits(.isStaticText)
+                .task(id: notice.id) {
+                    try? await Task.sleep(for: .seconds(notice.kind == .failed ? 4.0 : 2.5))
+                    controller.clearSetNotice()
+                }
         }
     }
 
@@ -94,10 +120,19 @@ struct ConfigurationsView: View {
         VStack(spacing: 14) {
             Image(systemName: "flag.checkered").font(.system(size: 44)).foregroundStyle(Theme.textSecondary)
             Text("No configurations yet").font(Fonts.title(24)).foregroundStyle(Theme.textPrimary)
-            Text("Add a putt or full-swing setup to start practicing.")
+            Text("Add a putt or full-swing setup to start practicing — no trainer needed. Connect one any time to try it on the strip.")
                 .font(.subheadline).foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
-            addMenu { Label("Add configuration", systemImage: "plus.circle.fill").font(.headline) }
+                .padding(.horizontal, 8)
+            addMenu(id: A11yID.addConfigEmpty) { Label("Add configuration", systemImage: "plus.circle.fill").font(.headline) }
+            if !controller.state.isConnectedPhase {
+                Button { showConnection = true } label: {
+                    Label("Connect a trainer", systemImage: "dot.radiowaves.left.and.right")
+                        .font(Fonts.label(.subheadline, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .padding(.top, 2)
+            }
         }
         .padding(32)
     }
@@ -106,10 +141,17 @@ struct ConfigurationsView: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
+            ConnectionChip(connection: controller.state.connection,
+                           setDisplay: controller.state.setDisplay) { showConnection = true }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
             Menu {
-                Button("Disconnect", systemImage: "xmark.circle") { controller.disconnect() }
-                Button("Forget device", systemImage: "trash") { controller.forgetDevice() }
-                Divider()
+                if controller.state.isConnectedPhase {
+                    Button("Disconnect", systemImage: "xmark.circle") { controller.disconnect() }
+                }
+                if controller.state.lastConnectedID != nil {
+                    Button("Forget device", systemImage: "trash") { controller.forgetDevice() }
+                }
                 Button("Diagnostics", systemImage: "waveform.path.ecg") { showDiagnostics = true }
                     .accessibilityIdentifier(A11yID.diagnostics)
             } label: {
@@ -124,14 +166,15 @@ struct ConfigurationsView: View {
         }
     }
 
-    private func addMenu<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+    private func addMenu<Label: View>(id: String = A11yID.addConfig,
+                                      @ViewBuilder label: () -> Label) -> some View {
         Menu {
             Button("New putt", systemImage: "circle") { addAndEdit(.putt) }
                 .accessibilityIdentifier(A11yID.newPuttConfig)
             Button("New full swing", systemImage: "figure.golf") { addAndEdit(.full) }
                 .accessibilityIdentifier(A11yID.newFullConfig)
         } label: { label() }
-        .accessibilityIdentifier(A11yID.addConfig)
+        .accessibilityIdentifier(id)
         .accessibilityLabel("Add configuration")
     }
 
@@ -142,6 +185,7 @@ struct ConfigurationsView: View {
             // A stroke is animating during a continuous loop or a single rep; the static
             // set-point preview is not "practicing", so it reads as ready-to-run.
             let running = controller.state.control == .loop || controller.state.control == .single
+            let stickOff = controller.state.control == .off
             HStack(spacing: 14) {
                 Button { controller.setControl(running ? .idle : .loop) } label: {
                     Image(systemName: running ? "stop.fill" : "play.fill")
@@ -151,7 +195,7 @@ struct ConfigurationsView: View {
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(running ? "Stop" : "Run")
+                .accessibilityLabel(running ? "Stop" : (stickOff ? "Turn on and run" : "Run"))
                 .accessibilityIdentifier(A11yID.nowPracticingPlay)
 
                 Button { showEditor = true } label: {
@@ -161,8 +205,23 @@ struct ConfigurationsView: View {
                                 .foregroundStyle(Theme.textPrimary).lineLimit(1)
                             HStack(spacing: 6) {
                                 if running { RunningBars() }
-                                Text("\(active.mode == .putt ? "Putt" : "Full swing") · \(active.ratioText)")
+                                Text("\(active.mode == .putt ? "Putt" : "Full swing") · \(active.ratioText)"
+                                     + (stickOff ? " · Stick off" : ""))
                                     .font(.caption2).foregroundStyle(Theme.textSecondary)
+                                if controller.state.set.hasSet {
+                                    let n = controller.state.set.followerCount + 1
+                                    // The badge opens the ROSTER (set status/controls), not the tempo editor (UX §3.2).
+                                    Button { showConnection = true } label: {
+                                        Label("\(n)", systemImage: "link")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(Theme.green)
+                                            .labelStyle(.titleAndIcon)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier(A11yID.setBadge)
+                                    .accessibilityLabel("Synced set of \(n) sticks")
+                                    .accessibilityHint("Opens the set roster")
+                                }
                             }
                         }
                         Spacer()
