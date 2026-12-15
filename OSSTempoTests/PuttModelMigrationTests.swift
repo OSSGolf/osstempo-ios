@@ -170,11 +170,14 @@ import Foundation
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct PuttModelMigrationLaunchTests {
 
+    /// A throwaway suite on putt model 1 whose full-swing model is already current, so only the putt
+    /// migration runs (the full-swing one has its own tests, and the combined case below sets both).
     private static func freshDefaults() -> (UserDefaults, String) {
         let suite = "test-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
+        defaults.set(FullModelMigration.currentVersion, forKey: TempoController.Keys.fullModelVersion)
         return (defaults, suite)
     }
 
@@ -209,6 +212,33 @@ import Foundation
 
         let second = Self.launch(defaults, store)                           // a relaunch changes nothing
         #expect(second.configurations == first.configurations)
+        #expect(store.saveCount == 1)
+    }
+
+    /// Both migrations pending at one launch: the putt rules and the full-swing rules each move their
+    /// own configuration, in one save, and both versions are recorded. Read by mode, not by position or
+    /// count, so a configuration added to the library at the same launch does not move it.
+    @Test func bothMigrationsAtOneLaunchSaveOnce() throws {
+        let (defaults, suite) = Self.freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.removeObject(forKey: TempoController.Keys.fullModelVersion)            // full model 2 as well
+        Self.storePresets(defaults, active: 10)
+        var full = PuttModelMigrationTests.full(through: 0)                               // 800 / 267
+        full.profile.release = 55
+        let store = FakeConfigurationStore([PuttModelMigrationTests.putt(650, 325, reach: 33), full])
+
+        let c = Self.launch(defaults, store)
+        let putt = try #require(c.configurations.first { $0.mode == .putt })
+        let swing = try #require(c.configurations.first { $0.mode == .full })
+        let puttMoved: [Int] = [putt.profile.backswingMs, putt.profile.downswingMs, putt.profile.reachLeds]
+        let fullMoved: [Int] = [swing.profile.backswingMs, swing.profile.downswingMs, swing.profile.release]
+        #expect(puttMoved == [670, 317, 31])
+        #expect(fullMoved == [842, 253, 100])
+        #expect(putt.global.throughMode == 2 && swing.global.throughMode == 2)
+        #expect(store.saveCount == 1 && store.saved == c.configurations)
+        #expect(defaults.integer(forKey: TempoController.Keys.puttModelVersion) == PuttDistance.modelVersion)
+        #expect(defaults.integer(forKey: TempoController.Keys.fullModelVersion) == FullModelMigration.currentVersion)
+        _ = Self.launch(defaults, store)                                                 // a relaunch changes nothing
         #expect(store.saveCount == 1)
     }
 

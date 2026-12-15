@@ -161,8 +161,8 @@ final class TempoController {
         green = levelGreen
 
         // Locals: reading the @Observable properties here would touch self.
-        let migrated = Self.migratedToPuttModel(storedConfigs, presets: presets, activePresetID: activePresetID,
-                                                store: store, defaults: defaults)
+        let migrated = Self.migratedToCurrentModels(storedConfigs, presets: presets, activePresetID: activePresetID,
+                                                    store: store, defaults: defaults)
         let loaded = Self.leveled(migrated, preset: activePreset, from: storedGreen, store: store, defaults: defaults)
         configurations = loaded
         activeConfigID = defaults.string(forKey: Keys.activeConfigID).flatMap(UUID.init)
@@ -195,20 +195,33 @@ final class TempoController {
         }
     }
 
-    /// Once per install: move the stored configurations to putt model 2 (`PuttModelMigration`), saving
-    /// only if that changed one, so an empty first launch writes no file. A missing version is model 1.
-    private static func migratedToPuttModel(_ loaded: [Configuration], presets: [PuttPreset], activePresetID: UUID?,
-                                            store: ConfigurationStore, defaults: UserDefaults) -> [Configuration] {
-        guard storedPuttModelVersion(defaults) < PuttDistance.modelVersion else { return loaded }
-        let migrated = PuttModelMigration.migrate(configs: loaded, presets: presets, activePresetID: activePresetID)
+    /// Once per install for each: move the stored configurations to putt model 2 (`PuttModelMigration`)
+    /// and to the kinematics 3 full swing (`FullModelMigration`), in that order, as the firmware runs its
+    /// version 2 and 3 rules. One save for both, and only if they changed a configuration, so an empty
+    /// first launch writes no file. Each version is recorded once its rules have run.
+    private static func migratedToCurrentModels(_ loaded: [Configuration], presets: [PuttPreset], activePresetID: UUID?,
+                                                store: ConfigurationStore, defaults: UserDefaults) -> [Configuration] {
+        let puttPending = storedPuttModelVersion(defaults) < PuttDistance.modelVersion
+        let fullPending = storedFullModelVersion(defaults) < FullModelMigration.currentVersion
+        var migrated = loaded
+        if puttPending {
+            migrated = PuttModelMigration.migrate(configs: migrated, presets: presets, activePresetID: activePresetID)
+        }
+        if fullPending { migrated = FullModelMigration.migrate(configs: migrated) }
         if migrated != loaded { store.save(migrated) }
-        defaults.set(PuttDistance.modelVersion, forKey: Keys.puttModelVersion)
+        if puttPending { defaults.set(PuttDistance.modelVersion, forKey: Keys.puttModelVersion) }
+        if fullPending { defaults.set(FullModelMigration.currentVersion, forKey: Keys.fullModelVersion) }
         return migrated
     }
 
     /// The putt model the stored configurations were last migrated to; a missing version is model 1.
     private static func storedPuttModelVersion(_ defaults: UserDefaults) -> Int {
         defaults.object(forKey: Keys.puttModelVersion) as? Int ?? 1
+    }
+
+    /// The full-swing model the stored configurations were last migrated to; a missing version is 2.
+    private static func storedFullModelVersion(_ defaults: UserDefaults) -> Int {
+        defaults.object(forKey: Keys.fullModelVersion) as? Int ?? 2
     }
 
     /// At launch: every putt configuration following the suggestion on the stored green follows the
@@ -255,6 +268,8 @@ final class TempoController {
         static let activePuttPresetID = "activePuttPresetID"
         /// The putt model the stored configurations were last migrated to; absent = 1.
         static let puttModelVersion = "puttModelVersion"
+        /// The full-swing model the stored configurations were last migrated to; absent = 2.
+        static let fullModelVersion = "fullModelVersion"
         /// The green and the personal calibration, `GreenConditions` as JSON `{ stimp, slopePct, pastIn, cal }`.
         static let greenConditions = "greenConditions.v1"
     }
@@ -1089,12 +1104,19 @@ final class TempoController {
     /// First-run only (guarded by the caller): seed Putt + Full swing from the device's
     /// current state so the user never starts empty. The `hasSeeded` flag means an
     /// intentionally-emptied library is NOT repopulated on the next reconnect.
+    /// A stick on a full swing older than kinematics 3 (or one that does not say) has not run the
+    /// firmware's version 3 migration yet and will at its next reflash, so the Full swing
+    /// configuration takes the same rules now; otherwise activating it later would write the old
+    /// default back onto the reflashed stick. A newer stick's values are already its own.
     private func seedConfigurations() {
         let putt = Configuration(name: "Putt", mode: .putt,
                                  profile: state.settings.profiles[Int(Mode.putt.rawValue)],
                                  global: state.settings.global, sortIndex: 0)
-        let full = Configuration(name: "Full swing", mode: .full,
-                                 profile: state.settings.profiles[Int(Mode.full.rawValue)],
+        var fullProfile = state.settings.profiles[Int(Mode.full.rawValue)]
+        if (state.stickKin ?? 1) < StrokeKinematics.fullKinematicsSince {
+            fullProfile = FullModelMigration.migrate(fullProfile)
+        }
+        let full = Configuration(name: "Full swing", mode: .full, profile: fullProfile,
                                  global: state.settings.global, sortIndex: 1)
         configurations = [putt, full]
         setActiveID(state.settings.mode == .putt ? putt.id : full.id)
