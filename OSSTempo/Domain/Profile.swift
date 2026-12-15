@@ -69,7 +69,10 @@ nonisolated struct Profile: Equatable, Sendable, Codable {
     /// for a 5 ft putt (the suggestion at the default green is 23.25 LEDs). Release 0: uniform
     /// acceleration. followMs is only "on". Firmware `PROFILE_DEFAULT_PUTT`.
     static let puttDefault = Profile(670, 317, 23, 0, 0, 350, 0, 70, 1)
-    static let fullDefault = Profile(800, 267, 60, 0, 55, 300, 0, 70, 1)    // Tour Tempo 24/8 (3:1), mid tour range; no top pause, as pros
+    /// Elite · driver, Madrid et al. 2020 (66 men, handicap 3 or better): 769 ms from a 3 cm breakaway,
+    /// 842 ms from rest (a model value, ± about 20 ms) / 253 ms; no top pause; swing 268, release 100,
+    /// fitted to elite full swings. Reach 60 is unused. Firmware `PROFILE_DEFAULT_FULL`.
+    static let fullDefault = Profile(842, 253, 60, 0, 100, 300, 0, 70, 1, 268)
 
     static func `default`(for mode: Mode) -> Profile {
         mode == .putt ? .puttDefault : .fullDefault

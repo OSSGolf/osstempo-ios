@@ -10,7 +10,7 @@ import Testing
 
     @Test func defaultsMatchFirmware() {
         #expect(Profile.puttDefault == Profile(670, 317, 23, 0, 0, 350))       // the tour average, 5 ft
-        #expect(Profile.fullDefault == Profile(800, 267, 60, 0, 55, 300))   // Tour Tempo 24/8, no top pause
+        #expect(Profile.fullDefault == Profile(842, 253, 60, 0, 100, 300, 0, 70, 1, 268))   // Elite · driver, no top pause
         #expect(Profile.default(for: .putt) == .puttDefault)
         #expect(Profile.default(for: .full) == .fullDefault)
     }

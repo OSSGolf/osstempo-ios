@@ -763,7 +763,7 @@ import Foundation
         let trace = writeTrace(fake.receivedCommands[start...])
         #expect(trace == [
             "mode:1",
-            "backswingMs:800", "downswingMs:267", "reachLeds:60", "topHoldMs:0", "release:55", "followMs:300",
+            "backswingMs:842", "downswingMs:253", "reachLeds:60", "topHoldMs:0", "release:100", "followMs:300",
             "swingDeg:268", "aim2Enabled:0", "aim2Led:70", "aim2When:1",
             "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1", "tail:0", "through:2", "rollingStart:0",
             "readActiveState",

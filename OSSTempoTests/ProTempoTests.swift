@@ -245,10 +245,17 @@ import Foundation
         }
     }
 
-    @Test func theNewFullDefaultIsTourTempo24() {
+    /// The full-swing default is the Elite · driver preset, all five values of it, as the firmware's
+    /// reference vectors give them.
+    @Test func theNewFullDefaultIsEliteDriver() throws {
         var s = TempoSettings(); s.mode = .full
-        #expect(ProTempo.matching(s) == .tempo24)
-        #expect(ProTempo.pickerLabel(s) == "Tiger Woods 1, Ernie Els, Fred Couples · 800 / 267 ms")
+        #expect(ProTempo.matching(s) == .eliteDriver)
+        #expect(ProTempo.pickerLabel(s) == "Elite · driver · 842 / 253 ms")
+        let v = try #require(try sharedFullPresets().first { $0.id == ProTempo.eliteDriver.id })
+        let p = Profile.fullDefault
+        let played: [Int] = [p.backswingMs, p.downswingMs, p.topHoldMs, p.swingDeg, p.release]
+        let preset: [Int] = [v.backswingMs, v.downswingMs, v.topHoldMs, v.swingDeg, v.release]
+        #expect(played == preset)
     }
 
     // MARK: Ratio coupling arithmetic
