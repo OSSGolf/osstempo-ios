@@ -773,15 +773,70 @@ import Foundation
     @Test func aim2LedSnapsOffOccupiedLeds() async {
         let (c, _, _) = await connect()
         c.setMode(.full)
-        await TestSync.drain(c) { c.state.settings.active.reachLeds == 60 }
-        // impact (LED 72) and amber (72 + reach 60 = 132) are occupied; asking for them snaps away.
+        await TestSync.drain(c) { c.state.settings.active.swingDeg == 268 }
+        // impact (LED 72) and amber (the 268° top, LED 46) are occupied; asking for them snaps away.
+        #expect(VisualizerModel.amberLed(c.state.settings) == 46)
         c.commit(.aim2Led, 72)
         #expect(c.state.settings.active.aim2Led != 72)
+        c.commit(.aim2Led, 46)
+        #expect(c.state.settings.active.aim2Led != 46)
+        // a free LED is kept exactly, the old reach-based amber (72 + 60) included.
         c.commit(.aim2Led, 132)
-        #expect(c.state.settings.active.aim2Led != 132)
-        // a free LED is kept exactly.
+        #expect(c.state.settings.active.aim2Led == 132)
         c.commit(.aim2Led, 40)
         #expect(c.state.settings.active.aim2Led == 40)
+    }
+
+    /// A swing length whose top lands on the purple dot moves the dot one LED up, written after the
+    /// swing, as the stick moves its own copy; on or off, since the stick does not ask.
+    @Test func aSwingLengthOntoTheAimDotMovesTheDot() async {
+        for enabled in [1, 0] {
+            let (c, fake, _) = await connect(.bootFull)
+            c.commit(.aim2Enabled, enabled)
+            c.commit(.swingDeg, 268)
+            c.commit(.aim2Led, 114)                                   // free under a 268° top (LED 46)
+            #expect(c.state.settings.active.aim2Led == 114)
+            let start = fake.receivedCommands.count
+            c.commit(.swingDeg, 156)                                  // its top is LED 114
+            #expect(writeTrace(fake.receivedCommands[start...]) == ["swingDeg:156", "aim2Led:115"], "enabled \(enabled)")
+            #expect(c.state.settings.active.aim2Led == 115)
+            // A swing that leaves the dot free writes the swing alone.
+            let again = fake.receivedCommands.count
+            c.commit(.swingDeg, 181)                                  // LED 94
+            #expect(writeTrace(fake.receivedCommands[again...]) == ["swingDeg:181"])
+        }
+    }
+
+    /// The reach no longer places a full swing's amber, so it never moves the dot there; and a putt
+    /// has no aiming dot, so its swing length (stored, unused) moves nothing.
+    @Test func neitherTheFullReachNorThePuttSwingMovesTheAimDot() async {
+        let (c, fake, _) = await connect(.bootFull)
+        c.commit(.aim2Enabled, 1)
+        c.commit(.aim2Led, 130)
+        let start = fake.receivedCommands.count
+        c.commit(.reachLeds, 58)                                      // 72 + 58 = 130, the old amber
+        #expect(writeTrace(fake.receivedCommands[start...]) == ["reachLeds:58"])
+        #expect(c.state.settings.active.aim2Led == 130)
+
+        let (p, pFake, _) = await connect()                           // putt, reach 23: amber LED 95
+        p.commit(.aim2Led, 96)
+        p.commit(.reachLeds, 24)                                      // amber onto the putt's dot, LED 96
+        #expect(p.state.settings.active.aim2Led == 96)
+        let pStart = pFake.receivedCommands.count
+        p.commit(.swingDeg, 156)
+        #expect(writeTrace(pFake.receivedCommands[pStart...]) == ["swingDeg:156"])
+        #expect(p.state.settings.active.aim2Led == 96)
+    }
+
+    /// A preset's swing length re-snaps the dot as a hand edit does.
+    @Test func aFullPresetsSwingLengthMovesTheAimDotOffItsTop() async {
+        let (c, fake, _) = await connect(.bootFull)
+        c.commit(.aim2Enabled, 1)
+        c.commit(.aim2Led, 50)                                        // the 247° top
+        let start = fake.receivedCommands.count
+        c.applyProTempo(.eliteWedge)
+        #expect(writeTrace(fake.receivedCommands[start...])
+                == ["backswingMs:777", "downswingMs:266", "topHoldMs:0", "swingDeg:247", "aim2Led:51", "release:100"])
     }
 
     // MARK: Saved configurations

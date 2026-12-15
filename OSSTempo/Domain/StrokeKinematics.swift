@@ -353,6 +353,11 @@ nonisolated enum StrokeKinematics {
         max(1, Int((Float(p.backswingMs) * degPerRadF) / Float(clampSwing(p.swingDeg))))
     }
 
+    /// The LED the top of a full swing of `swingDeg` projects onto, on the ball's LED for S 207-208.
+    static func swingTopLed(_ swingDeg: Int) -> Int {
+        Int((center + swingW * swingProject(Double(clampSwing(swingDeg)))).rounded())
+    }
+
     /// The top of the backswing's LED, where the amber marker goes, firmware `amberIdxFor`. Full
     /// swing: where the swing length lands; a top that rounds onto the ball's LED (S 207-208) moves
     /// one LED away from the target, so the ball stays green. Putt: the reach behind the ball.
@@ -361,8 +366,7 @@ nonisolated enum StrokeKinematics {
         case .putt:
             return Int((center + Double(p.reachLeds)).rounded())
         case .full:
-            let ball = Int(center.rounded())
-            let top = Int((center + swingW * swingProject(Double(clampSwing(p.swingDeg)))).rounded())
+            let ball = Int(center.rounded()), top = swingTopLed(p.swingDeg)
             return top == ball ? ball + 1 : top
         }
     }

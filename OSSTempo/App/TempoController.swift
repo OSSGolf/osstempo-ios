@@ -683,8 +683,9 @@ final class TempoController {
                 if state.settings.active.reachLeds != reach { commit(.reachLeds, reach) }
             }
         }
-        // Reach moved the amber marker: re-snap the purple dot so it never sits under it.
-        if param == .reachLeds, state.settings.mode == .full, state.settings.active.aim2Enabled != 0 {
+        // The swing length moved the amber marker: re-snap the purple dot off it, as the stick does to
+        // its own copy on this write, whether or not the dot is on, so the two stay the same.
+        if param == .swingDeg, state.settings.mode == .full {
             let snapped = snapAim2Led(state.settings.active.aim2Led)
             if snapped != state.settings.active.aim2Led { commit(.aim2Led, snapped) }
         }
