@@ -140,12 +140,12 @@ nonisolated enum AppReducer {
         case .firmware(let version, let model):
             if let version {
                 s.firmwareVersion = version
-                s.kinematics = StickKinematics(revision: version)
+                s.stickKin = StickKinematics.stickVersion(revision: version)
             }
             if let model { s.firmwareModel = model }        // says nothing about the stroke model
 
         case .firmwareUnreported:
-            s.kinematics = StickKinematics(revision: nil)
+            s.stickKin = StickKinematics.stickVersion(revision: nil)
 
         case .writeAck(let token):
             guard case .connected = s.connection else { s.inFlightValue[token] = nil; break }
@@ -180,7 +180,7 @@ nonisolated enum AppReducer {
             s.inFlightValue = [:]
             s.unsupportedParams = []        // a fact about a link we no longer have
             s.firmwareVersion = nil; s.firmwareModel = nil   // likewise
-            s.kinematics = .unknown
+            s.stickKin = nil
             loseSightOfPower(&s, &effects)
             // NOTE: `s.set` is deliberately NOT cleared on a link drop. A formed set outlives
             // the phone (plan §1.0-b); while the app↔leader link is down it is BLIND, and

@@ -366,10 +366,12 @@ import Foundation
     @Test func theNormalFakeIsACurrentStickWithNoNotice() async {
         let (c, _, _) = await connect()
         #expect(c.state.firmwareVersion == FakeTransport.firmwareVersion)
-        #expect(c.state.kinematics == .current)
-        #expect(c.state.kinematics.notice == nil)
+        for mode in Mode.allCases {
+            #expect(c.state.kinematics(in: mode) == .current)
+            #expect(c.state.notice(in: mode) == nil)
+        }
         c.disconnect()
-        await TestSync.drain(c) { c.state.kinematics == .unknown }
+        await TestSync.drain(c) { c.state.stickKin == nil }
     }
 
     @Test func aStickThatReportsNoFirmwareIsOlderAndPreviewedAsItPlays() async {
@@ -377,8 +379,9 @@ import Foundation
         // and, with no through-swing setting, always holds impact speed after the ball.
         let (c, _, _) = await connect(.missingTail)
         #expect(c.state.firmwareVersion == nil)
-        #expect(c.state.kinematics == .older)
-        #expect(c.state.kinematics.notice != nil)
+        #expect(c.state.stickKin == 1)
+        #expect(c.state.kinematics(in: .putt) == .older && c.state.kinematics(in: .full) == .older)
+        #expect(c.state.notice(in: .putt) != nil && c.state.notice(in: .full) != nil)
         #expect(c.state.settings.global.throughMode == StrokeKinematics.throughTour)          // what the app holds
         #expect(c.state.playedSettings.global.throughMode == StrokeKinematics.throughConstant) // what it previews
     }

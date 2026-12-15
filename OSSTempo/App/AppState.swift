@@ -16,20 +16,29 @@ nonisolated enum ConnectionState: Equatable {
     case reconnecting(attempt: Int)     // 1...3
 }
 
-/// The connected stick's stroke model against the one this app previews
-/// (`StrokeKinematics.kinematicsVersion`), from the `kin<N>` word in its Firmware Revision.
+/// The connected stick's stroke model against the one this app previews in one mode, from the
+/// `kin<N>` word in its Firmware Revision.
 nonisolated enum StickKinematics: Equatable, Sendable {
     case unknown        // not answered yet, or no stick
-    case older          // plays an older stroke than the preview: reflash it
+    case older          // plays an older stroke than the preview in this mode: reflash it
     case current
     case newer          // plays a stroke this app does not know: update the app
 
-    /// The stick named by `revision`, its Firmware Revision string. A string without a `kin<N>`
-    /// word, or none at all (no Device Information Service, or no Firmware Revision), is model 1.
-    init(revision: String?) {
-        let stick = revision.flatMap(Self.version(inRevision:)) ?? 1
-        let app = StrokeKinematics.kinematicsVersion
-        self = stick < app ? .older : stick > app ? .newer : .current
+    /// A stick on kinematics `stick` (nil: it has not answered) seen from `mode`. It is older there
+    /// when it predates the mode's current stroke (`StrokeKinematics.puttKinematicsSince` /
+    /// `fullKinematicsSince`), or the app's own version if that is earlier: a kinematics 2 stick
+    /// plays the putt this app previews, and its full swing too while the app is on 2. It is newer
+    /// in every mode once it is past the app.
+    init(stick: Int?, mode: Mode, app: Int = StrokeKinematics.kinematicsVersion) {
+        guard let stick else { self = .unknown; return }
+        let since = mode == .putt ? StrokeKinematics.puttKinematicsSince : StrokeKinematics.fullKinematicsSince
+        self = stick > app ? .newer : stick < min(since, app) ? .older : .current
+    }
+
+    /// The kinematics version a Firmware Revision names. A string without a `kin<N>` word, or none
+    /// at all (no Device Information Service, or no Firmware Revision), is version 1.
+    static func stickVersion(revision: String?) -> Int {
+        revision.flatMap(version(inRevision:)) ?? 1
     }
 
     /// N from the first whitespace-delimited word `kin<N>` (N ASCII digits) in `revision`, or nil.
@@ -46,14 +55,18 @@ nonisolated enum StickKinematics: Equatable, Sendable {
 
     private static let asciiDigits: ClosedRange<Unicode.Scalar> = "0"..."9"
 
-    /// The inline notice for a stick whose stroke differs from the preview, else nil.
-    var notice: String? {
+    /// The inline notice for a stick whose stroke differs from the preview in `mode`, else nil.
+    func notice(in mode: Mode) -> String? {
         switch self {
-        case .older:            return "This stick plays the older putt stroke. Reflash it to match the preview."
-        case .newer:            return "Update the app to match this stick."
-        case .unknown, .current: return nil
+        case .older where mode == .putt: return "This stick plays the older putt stroke. Reflash it to match the preview."
+        case .older:                     return "This stick plays the older full swing. Reflash it to match the preview."
+        case .newer:                     return "Update the app to match this stick."
+        case .unknown, .current:         return nil
         }
     }
+
+    /// `notice(in: .putt)`, for the readers that do not yet say which mode they show.
+    var notice: String? { notice(in: .putt) }
 
     /// Whether the app's derived times (the follow-through) are the stick's. Not for a stick on
     /// another stroke model, whose times this app cannot compute.
@@ -99,9 +112,18 @@ nonisolated struct AppState: Equatable {
     var firmwareVersion: String?
     var firmwareModel: String?
 
-    /// The connected stick's stroke model against the preview's, from `firmwareVersion` (or its
-    /// absence: `.firmwareUnreported`). Unknown until the stick answers; cleared on disconnect.
-    var kinematics: StickKinematics = .unknown
+    /// The connected stick's kinematics version, from `firmwareVersion` (or its absence:
+    /// `.firmwareUnreported`, version 1). Nil until the stick answers; cleared on disconnect.
+    var stickKin: Int?
+
+    /// The connected stick's stroke model against the preview's in `mode`.
+    func kinematics(in mode: Mode) -> StickKinematics { StickKinematics(stick: stickKin, mode: mode) }
+
+    /// `kinematics(in:)` for the mode on screen.
+    var kinematics: StickKinematics { kinematics(in: settings.mode) }
+
+    /// The inline notice for a stick whose stroke in `mode` differs from the preview, else nil.
+    func notice(in mode: Mode) -> String? { kinematics(in: mode).notice(in: mode) }
 
     var discovered: [DiscoveredDevice]
     var previewActive: Bool
