@@ -34,6 +34,13 @@ nonisolated enum StrokeKinematics {
     /// "kin<N>" token in its Firmware Revision and the golden CSV carries on its first line.
     static let kinematicsVersion = 2
 
+    /// The first kinematics version that played each mode's current stroke (firmware
+    /// `KIN_PUTT_SINCE`, `KIN_FULL_SINCE`, `KIN_WEDGE_SINCE`). Each golden CSV's first line is its
+    /// mode's value, so a version bump for one mode leaves the other's file, and its pin, unchanged.
+    static let puttKinematicsSince = 2
+    static let fullKinematicsSince = 3
+    static let wedgeKinematicsSince = 3
+
     /// CENTER as the firmware holds it, a float32 (71.5 exactly), for the putt's reference arithmetic.
     private static let centerF = Float(ledCount - 1) / 2
 
