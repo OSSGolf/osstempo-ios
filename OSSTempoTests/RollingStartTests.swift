@@ -87,11 +87,13 @@ import Foundation
         }
     }
 
-    /// The first leg of the backswing in seconds, as `position(at:)` times it: the whole putt
-    /// backswing, or the full swing's run out to the red end in the stick's whole milliseconds.
-    private func firstLeg(_ s: TempoSettings) -> TimeInterval {
-        guard s.mode == .full else { return Double(s.active.backswingMs) / 1000 }
-        return Double(StrokeKinematics.fullLegs(s.active).bOut) / 1000
+    private func backswing(_ s: TempoSettings) -> TimeInterval { Double(s.active.backswingMs) / 1000 }
+
+    /// The top of the backswing, normalized: the reach behind the ball for a putt, where the swing
+    /// length projects for a full swing.
+    private func topN(_ s: TempoSettings) -> Double {
+        s.mode == .putt ? Double(s.active.reachLeds) / StrokeKinematics.half
+            : 71.5 * (0.68 * sin(Double(s.active.swingDeg) * .pi / 180) + 0.32) / 71    // a top past shaft parallel
     }
 
     /// The approach speed in normalized units per second: D/leg, with the firmware's
@@ -120,20 +122,22 @@ import Foundation
         // Putt: the whole backswing (670 ms) over the reach (23 LEDs).
         #expect(StrokeKinematics.rollLegMs(rolling()) == 670)
         #expect(StrokeKinematics.rollLegLeds(rolling()) == 23)
-        // Full (800 ms back, reach 60): the run out to the red end, 800 × 71.5 / (71.5 + 11.5)
-        // = 689.2, truncated, over 71.5 LEDs.
-        #expect(StrokeKinematics.rollLegMs(rolling(.full)) == 689)
+        // Full (800 ms back, 268°): the shaft leaves the ball at 268 / 800 degrees per ms, and the
+        // comet at W = 71.5 LEDs per radian of it, so the approach from LED 0 takes
+        // 800 × 57.29578 / 268 = 171.03 ms, truncated, over 71.5 LEDs.
+        #expect(StrokeKinematics.rollLegMs(rolling(.full)) == 171)
         #expect(StrokeKinematics.rollLegLeds(rolling(.full)) == 71.5)
     }
 
-    /// The approach lasts exactly as long as the backswing leg it runs into: the whole backswing
-    /// for a putt, the run out to the red end for a full swing.
+    /// The approach lasts exactly as long as the backswing it runs into takes to cover its distance at
+    /// the speed it leaves the ball with: the whole backswing for a putt, `swingRollLegMs` for a full
+    /// swing.
     @Test func leadInLastsTheWholeFirstBackswingLeg() {
         #expect(StrokeKinematics.leadInMs(rolling()) == 670)
         #expect(StrokeKinematics.leadInMs(rolling()) == rolling().active.backswingMs)
-        #expect(StrokeKinematics.leadInMs(rolling(.full)) == 689)
+        #expect(StrokeKinematics.leadInMs(rolling(.full)) == 171)
         #expect(abs(StrokeKinematics.leadInDuration(rolling()) - 0.67) < 1e-12)
-        #expect(abs(StrokeKinematics.leadInDuration(rolling(.full)) - 0.689) < 1e-12)
+        #expect(abs(StrokeKinematics.leadInDuration(rolling(.full)) - 0.171) < 1e-12)
         // It tracks the backswing, whatever that is set to.
         var s = rolling(); s.apply(800, for: .backswingMs)
         #expect(StrokeKinematics.leadInMs(s) == 800)
@@ -194,8 +198,8 @@ import Foundation
         #expect(abs(StrokeKinematics.position(at: 0.8, putt) * StrokeKinematics.half
                     - (-23.0 * (200.0 / 670.0))) < 1e-9)
         let full = rolling(.full)
-        #expect(abs(StrokeKinematics.position(at: 0.8, full) * StrokeKinematics.half
-                    - (-71.5 * (200.0 / 689.0))) < 1e-9)
+        #expect(abs(StrokeKinematics.position(at: 0.9, full) * StrokeKinematics.half
+                    - (-71.5 * (100.0 / 171.0))) < 1e-9)
     }
 
     /// The whole approach is at one speed, D/leg, toward the backswing side.
@@ -246,26 +250,35 @@ import Foundation
         }
     }
 
-    /// The first backswing leg is rollEase (s + s² − s³) with a rolling start, and only that leg: it
-    /// runs ahead of the standing backswing all the way and meets it at the leg's end.
-    @Test func firstBackswingLegUsesRollEase() {
-        for mode in Mode.allCases {
-            let on = rolling(mode), off = standing(mode)
-            let g = getReady(on), leg = firstLeg(on)
-            let dN = StrokeKinematics.rollLegLeds(on) / StrokeKinematics.half
-            var ph = 0.05
-            while ph < 1 {
-                let x = StrokeKinematics.position(at: g + ph * leg, on)
-                #expect(abs(x - dN * (ph + ph * ph - ph * ph * ph)) < 1e-9, "mode \(mode) phase \(ph)")
-                #expect(x > StrokeKinematics.position(at: g + ph * leg, off))
-                ph += 0.05
-            }
+    /// The backswing is rollEase (s + s² − s³) with a rolling start: the putt's distance, the full
+    /// swing's club angle. It runs ahead of the standing backswing all the way and meets it at the top.
+    @Test func theBackswingUsesRollEase() {
+        let putt = rolling(), puttOff = standing()
+        let dN = StrokeKinematics.rollLegLeds(putt) / StrokeKinematics.half
+        var ph = 0.05
+        while ph < 1 {
+            let x = StrokeKinematics.position(at: getReady(putt) + ph * backswing(putt), putt)
+            #expect(abs(x - dN * (ph + ph * ph - ph * ph * ph)) < 1e-9, "putt phase \(ph)")
+            #expect(x > StrokeKinematics.position(at: getReady(putt) + ph * backswing(putt), puttOff))
+            ph += 0.05
+        }
+        let full = rolling(.full), fullOff = standing(.full)
+        let S = Double(full.active.swingDeg), back = Double(full.active.backswingMs), ready = Double(full.global.getReadyMs)
+        let fd = StrokeKinematics.followDurationMs(full)
+        ph = 0.05
+        while ph < 1 {
+            let u = ready + ph * back
+            let on = StrokeKinematics.fullPhase(atMs: u, full.active, full.global, followMs: fd)
+            let off = StrokeKinematics.fullPhase(atMs: u, fullOff.active, fullOff.global, followMs: fd)
+            #expect(on.segment == .backswing && abs(on.beta - S * (ph + ph * ph - ph * ph * ph)) < 1e-9, "full phase \(ph)")
+            #expect(on.beta > off.beta)
+            ph += 0.05
         }
     }
 
     /// The top (position and time), the downswing, the follow-through and the cycle are the
-    /// standing stroke's exactly: only the first backswing leg and the countdown's end differ.
-    @Test func everythingAfterTheFirstLegAndTheCycleAreUnchanged() {
+    /// standing stroke's exactly: only the backswing and the countdown's end differ.
+    @Test func everythingFromTheTopAndTheCycleAreUnchanged() {
         for mode in Mode.allCases {
             let on = rolling(mode), off = standing(mode)
             #expect(StrokeKinematics.cycleDuration(on) == StrokeKinematics.cycleDuration(off))
@@ -273,19 +286,17 @@ import Foundation
             #expect(StrokeKinematics.followDurationMs(on) == StrokeKinematics.followDurationMs(off))
 
             // The top: same place at the same time.
-            let back = Double(on.active.backswingMs) / 1000
-            let reachN = Double(on.active.reachLeds) / StrokeKinematics.half
-            let top = getReady(on) + back
-            #expect(abs(StrokeKinematics.position(at: top, on) - reachN) < 1e-9)
+            let top = getReady(on) + backswing(on)
+            #expect(abs(StrokeKinematics.position(at: top, on) - topN(on)) < 1e-9, "mode \(mode)")
             #expect(abs(StrokeKinematics.position(at: top, on) - StrokeKinematics.position(at: top, off)) < 1e-12)
 
-            var t = getReady(on) + firstLeg(on) + 1e-9
+            var t = top + 1e-9
             while t < StrokeKinematics.cycleDuration(on) {
                 #expect(StrokeKinematics.position(at: t, on) == StrokeKinematics.position(at: t, off),
                         "mode \(mode) at \(t) s")
                 t += 0.01
             }
-            // The clipping bounds do not change anywhere in the stroke, the first leg included.
+            // The clipping bounds do not change anywhere in the stroke, the backswing included.
             t = getReady(on)
             while t < StrokeKinematics.cycleDuration(on) {
                 let a = StrokeKinematics.cometBounds(at: t, on), b = StrokeKinematics.cometBounds(at: t, off)

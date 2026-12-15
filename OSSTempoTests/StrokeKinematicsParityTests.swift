@@ -2,49 +2,73 @@
 //  StrokeKinematicsParityTests.swift
 //  OSSTempoTests
 //
-//  Asserts the Swift easing port against the C-derived golden CSV
-//  (Tools/dump_kinematics.c → golden_easing.csv), plus the shape of position(at:): reach
-//  scaling, segment boundaries, zero velocity at turnarounds, the putt model (kinematics 2) and
-//  the three through-swing styles. The putt's agreement with the stick itself, sample for sample
-//  and millisecond for millisecond, is PuttKinematicsParityTests.
+//  The full swing against the stick's own output, sample for sample (full_kinematics_golden.csv,
+//  the firmware's golden_kinematics.cpp --csv): durations, lead-in, cycle and amber exactly; the
+//  position to `positionTol`; direction and level exactly on every sample, including those the file
+//  marks as within float noise of a turnaround or of shaft parallel. Then the shape of position(at:) in
+//  both modes: segment boundaries, zero velocity at turnarounds, the putt model (kinematics 2) and
+//  the through-swing styles. The putt's agreement with the stick, sample for sample and
+//  millisecond for millisecond, is PuttKinematicsParityTests.
 //
 
 import Testing
 import Foundation
 @testable import OSSTempo
 
-/// Anchors `Bundle(for:)` to the test bundle so the golden CSV resource resolves.
-private final class TestBundleAnchor {}
-
 @Suite struct StrokeKinematicsParityTests {
 
-    private static let tolerance = 1e-5
+    // MARK: The full swing against the firmware's golden output
 
-    private static func goldenRows() throws -> [(fn: String, release: Double, phase: Double, value: Double)] {
-        let bundle = Bundle(for: TestBundleAnchor.self)
-        let url = try #require(bundle.url(forResource: "golden_easing", withExtension: "csv"),
-                               "golden_easing.csv must be bundled in the test target")
-        let text = try String(contentsOf: url, encoding: .utf8)
-        return text.split(separator: "\n").dropFirst().compactMap { line in
-            let f = line.split(separator: ",")
-            guard f.count == 4, let rel = Double(f[1]), let ph = Double(f[2]), let v = Double(f[3]) else { return nil }
-            return (String(f[0]), rel, ph, v)
+    /// The case's settings, as the firmware's golden generator plays them.
+    private func settings(_ c: FullVectors.Case) -> TempoSettings {
+        var s = TempoSettings(mode: .full)
+        s.active = Profile(backswingMs: c.backswingMs, downswingMs: c.downswingMs, reachLeds: 60,
+                           topHoldMs: c.topHoldMs, release: c.release, followMs: c.followMs, swingDeg: c.swingDeg)
+        s.global.throughMode = c.through
+        s.global.startMode = c.start
+        s.global.getReadyMs = c.getReadyMs
+        s.global.holdMs = c.holdMs
+        return s
+    }
+
+    /// The Full swing cases (mode 1). The Wedge shot's (mode 2) wait for the Wedge mode.
+    private func fullSwingCases() throws -> [FullVectors.Case] {
+        let cases = try FullVectors.golden().cases.filter { $0.mode == 1 }
+        #expect(cases.count == 51)
+        return cases
+    }
+
+    @Test func fullSwingDurationsAreTheSticks() throws {
+        for c in try fullSwingCases() {
+            let s = settings(c)
+            #expect(StrokeKinematics.followDurationMs(s) == c.followDurMs, "\(c.id)")
+            #expect(StrokeKinematics.leadInMs(s) == c.leadInMs, "\(c.id)")
+            #expect(StrokeKinematics.cycleMs(s) == c.cycleMs, "\(c.id)")
+            #expect(StrokeKinematics.amberLed(s.active, mode: .full) == c.amberLed, "\(c.id)")
         }
     }
 
-    @Test func easingMatchesGoldenOracle() throws {
-        let rows = try Self.goldenRows()
-        #expect(rows.count >= 40)
-        for row in rows {
-            let actual: Double
-            switch row.fn {
-            case "easeInOut": actual = StrokeKinematics.easeInOut(row.phase)
-            case "dropEase":  actual = StrokeKinematics.dropEase(row.phase, release01: row.release)
-            default: Issue.record("unknown fn \(row.fn)"); continue
+    @Test func fullSwingPositionDirectionAndLevelAreTheSticks() throws {
+        let v = try FullVectors.vectors()
+        var samples = 0, near = 0, worst = 0.0
+        for c in try fullSwingCases() {
+            let s = settings(c)
+            for x in c.samples {
+                let t = Double(x.u) / 1000
+                let led = StrokeKinematics.center + StrokeKinematics.position(at: t, s) * StrokeKinematics.half
+                worst = max(worst, abs(led - x.position))
+                #expect(abs(led - x.position) <= v.positionTol, "\(c.id) at \(x.u) ms: LED \(led), the stick's \(x.position)")
+                samples += 1
+                if x.near { near += 1 }
+                // The web check exempts the `near` samples; this port matches the stick on them too,
+                // and they are where a segment boundary off by one shows.
+                #expect(StrokeKinematics.strokeDir(at: t, s) == x.dir, "\(c.id) at \(x.u) ms: direction")
+                #expect(StrokeKinematics.cometLevel(at: t, s, dim: v.levelDim) == x.level, "\(c.id) at \(x.u) ms: level")
             }
-            #expect(abs(actual - row.value) < Self.tolerance,
-                    "\(row.fn)(\(row.phase), rel=\(row.release)) = \(actual), expected \(row.value)")
         }
+        #expect(samples == 57_807)
+        #expect(near == 715)
+        #expect(worst < 1e-4, "worst position error \(worst) LED")
     }
 
     // MARK: Settings the tests name explicitly (never the defaults' through style)
@@ -59,11 +83,12 @@ private final class TestBundleAnchor {}
         return s
     }
 
-    /// The default full swing with this through style.
-    private func full(through: Int, release: Int? = nil) -> TempoSettings {
+    /// Elite · driver (842 / 253 ms, 268°; firmware `PROFILE_DEFAULT_FULL`) with this through style
+    /// and release; everything else at its default.
+    private func full(through: Int, release: Int = 100) -> TempoSettings {
         var s = TempoSettings(); s.mode = .full
+        s.active = Profile(842, 253, 60, 0, release, 300, 0, 70, 1, 268)
         s.apply(through, for: .through)
-        if let release { s.apply(release, for: .release) }
         return s
     }
 
@@ -108,10 +133,13 @@ private final class TestBundleAnchor {}
 
     // MARK: position(at:) structure
 
-    @Test func positionAtTopEqualsReachOverHalf() {
+    /// The putt's top is the reach behind the ball; the full swing's is where the swing length projects.
+    @Test func positionAtTopIsTheBackswingsEnd() {
         for mode in Mode.allCases {
             let s = settings(mode, through: Self.tour)
-            let expected = Double(s.active.reachLeds) / StrokeKinematics.half
+            // Full: 71.5 (0.68 sin 268° + 0.32) LEDs from the ball, LED 45.79.
+            let expected = mode == .putt ? Double(s.active.reachLeds) / StrokeKinematics.half
+                : 71.5 * (0.68 * sin(268 * Double.pi / 180) + 0.32) / 71
             let pos = StrokeKinematics.position(at: topTime(s), s)
             #expect(abs(pos - expected) < 1e-9, "mode \(mode): pos \(pos) != \(expected)")
         }
@@ -154,6 +182,14 @@ private final class TestBundleAnchor {}
             let stroke = StrokeKinematics.cometBounds(at: impactTime(s) + 0.1, s)
             #expect(abs(stroke.lo - finishN) < 1e-6, "through \(through)")
             #expect(abs(stroke.hi - reachN) < 1e-12)
+        }
+        // The full swing crosses the ball both ways, so it is bounded only by the strip, LED 0...143.
+        let f = full(through: Self.pendulum)
+        var t = 0.0
+        while t < StrokeKinematics.cycleDuration(f) {
+            let b = StrokeKinematics.cometBounds(at: t, f)
+            #expect(abs(led(b.lo)) < 1e-12 && abs(led(b.hi) - 143) < 1e-12)
+            t += 0.05
         }
     }
 
@@ -273,23 +309,18 @@ private final class TestBundleAnchor {}
         }
     }
 
-    // MARK: Pendulum through-swing — the downswing's last leg mirrored through the ball
+    // MARK: Pendulum through-swing — the putt's downswing mirrored through the ball
 
-    /// The downswing leg that arrives at impact, in whole ms as the firmware splits it: the whole
-    /// putt downswing; the full swing's far-end-to-ball leg.
-    private func lastDownLegMs(_ s: TempoSettings) -> Int {
-        s.mode == .full ? StrokeKinematics.fullLegs(s.active).dDown : s.active.downswingMs
-    }
-
-    @Test func pendulumThroughSwingTakesAsLongAsTheDownswingLeg() {
+    @Test func pendulumThroughSwingTakesAsLongAsTheDownswing() {
         for release in [0, 55, 100] {                            // release shapes it but never retimes it
             let p = putt(release: release, through: Self.pendulum)
             #expect(StrokeKinematics.followDurationMs(p) == 325)
             #expect(StrokeKinematics.followDurationMs(p) == p.active.downswingMs)
-            let f = full(through: Self.pendulum, release: release)
-            // 267 ms down, reach 60: 267 − ⌊267 × 11.5 / 83⌋ = 267 − 36 = 231
-            #expect(StrokeKinematics.followDurationMs(f) == 231)
-            #expect(StrokeKinematics.followDurationMs(f) == lastDownLegMs(f))
+        }
+        // The full swing plays its measured finish instead, kk B T_d / (rho (1 − c) sigma S), which the
+        // release retimes through sigma: 84.5 ms at release 100 is Healy's contact-to-P8 for the driver.
+        for (release, ms) in [(0, 95), (55, 88), (100, 84)] {
+            #expect(StrokeKinematics.followDurationMs(full(through: Self.pendulum, release: release)) == ms, "release \(release)")
         }
         var s = putt(through: Self.pendulum)
         s.apply(500, for: .downswingMs)
@@ -298,15 +329,15 @@ private final class TestBundleAnchor {}
         #expect(StrokeKinematics.followDurationMs(s) == 0)        // off is still off
     }
 
-    /// Constant speed holds impact speed: downswing / sigma for the putt, the last leg / slope for
-    /// the full swing, truncated. The putt values are the firmware's spot values.
+    /// Constant speed holds impact speed: downswing / sigma for the putt, B T_d / ((1 − c) sigma S) for
+    /// the full swing, truncated. These are the firmware's spot values.
     @Test func constantThroughSwingTakesTheDownswingOverItsImpactSlope() {
         #expect(StrokeKinematics.followDurationMs(putt(670, 317, through: Self.constant)) == 158)
         #expect(StrokeKinematics.followDurationMs(putt(670, 317, release: 30, through: Self.constant)) == 121)
         #expect(StrokeKinematics.followDurationMs(putt(670, 100, release: 100, through: Self.constant)) == 25)
         #expect(StrokeKinematics.followDurationMs(putt(through: Self.constant)) == 162)         // ⌊325 / 2⌋
-        #expect(StrokeKinematics.followDurationMs(full(through: Self.constant, release: 0)) == 147)    // ⌊231 / (π/2)⌋
-        #expect(StrokeKinematics.followDurationMs(full(through: Self.constant, release: 100)) == 57)   // ⌊231 / 4⌋
+        #expect(StrokeKinematics.followDurationMs(full(through: Self.constant, release: 0)) == 52)     // ⌊22770 / 433.1⌋
+        #expect(StrokeKinematics.followDurationMs(full(through: Self.constant, release: 100)) == 46)   // ⌊22770 / 487.2⌋
     }
 
     /// The putt's through-swing is its downswing reflected through impact, in place and in time:
@@ -327,23 +358,9 @@ private final class TestBundleAnchor {}
         }
     }
 
-    /// The full swing mirrors its last downswing leg the same way (to the far strip end): the
-    /// follow-through takes exactly that leg's whole milliseconds, so it mirrors in time too.
-    @Test func pendulumFullSwingMirrorsItsLastDownswingLeg() {
-        let s = full(through: Self.pendulum)
-        let impact = impactTime(s)
-        let leg = Double(lastDownLegMs(s)) / 1000.0
-        #expect(followSeconds(s) == leg)
-        var ph = 0.05
-        while ph < 1 {
-            let after = StrokeKinematics.position(at: impact + ph * leg, s)
-            let before = StrokeKinematics.position(at: impact - ph * leg, s)
-            #expect(abs(after + before) < 1e-9, "phase \(ph)")
-            ph += 0.05
-        }
-    }
-
-    /// It comes to rest exactly at the finish point and stays there through the hold.
+    /// It comes to rest exactly at the finish point and stays there through the hold: the reach past
+    /// the ball for the putt, LED 0 for a full swing that reached shaft parallel (the shaft is still
+    /// turning there, but across the strip, so the comet is at rest).
     @Test func pendulumThroughSwingEndsAtRestAtTheFinish() {
         for mode in Mode.allCases {
             let s = settings(mode, through: Self.pendulum)
@@ -378,11 +395,13 @@ private final class TestBundleAnchor {}
                 #expect(c == StrokeKinematics.position(at: t, tour))
                 t += 0.01
             }
-            // Pendulum leaves at the same speed, then slows to rest at the same finish point.
+            // Pendulum leaves at the same speed (the full swing's measured finish at rho times it, the
+            // collision), then slows to rest at the same finish point.
             let h = 0.0005, fd = followSeconds(pendulum)
             let vOutC = velocity(constant, from: impact, to: impact + h)
             let vOutP = velocity(pendulum, from: impact, to: impact + h)
-            #expect(abs(vOutP - vOutC) < abs(vOutC) * 0.01)
+            let rho = mode == .putt ? 1 : 0.68                    // the driver's retention, at 268°
+            #expect(abs(vOutP - rho * vOutC) < abs(vOutC) * 0.01, "mode \(mode)")
             #expect(abs(velocity(pendulum, from: impact + fd - h, to: impact + fd)) < abs(vOutC) * 0.02)
             let cEnd = impact + followSeconds(constant)
             #expect(abs(StrokeKinematics.position(at: impact + fd, pendulum) - StrokeKinematics.position(at: cEnd, constant)) < 1e-9)
@@ -391,6 +410,8 @@ private final class TestBundleAnchor {}
 
     // MARK: Follow-through leaves at impact speed (firmware followDurMs)
 
+    /// It leaves at the arrival speed and holds it: the comet's speed for the putt, the shaft's
+    /// turning rate for the full swing (whose comet then slows as the shaft turns across the strip).
     @Test func constantFollowThroughLeavesImpactAtArrivalSpeedAndHoldsIt() {
         for mode in Mode.allCases {
             for release in [0, 60, 100] {
@@ -400,10 +421,18 @@ private final class TestBundleAnchor {}
                 let follow = followSeconds(s)
                 let vIn = velocity(s, from: t - h - 1e-5, to: t - 1e-5)
                 let vOut = velocity(s, from: t, to: t + h)
-                let vLate = velocity(s, from: t + follow - h - 1e-5, to: t + follow - 1e-5)
                 // 3%: the duration is truncated to whole ms and vIn is a finite difference on a curve.
                 #expect(abs(vOut - vIn) < abs(vIn) * 0.03, "mode \(mode) rel \(release): out \(vOut) vs in \(vIn)")
-                #expect(abs(vLate - vOut) < abs(vOut) * 1e-6, "mode \(mode) rel \(release): slowed to \(vLate) from \(vOut)")
+                if mode == .putt {
+                    let vLate = velocity(s, from: t + follow - h - 1e-5, to: t + follow - 1e-5)
+                    #expect(abs(vLate - vOut) < abs(vOut) * 1e-6, "rel \(release): slowed to \(vLate) from \(vOut)")
+                } else {
+                    let fd = StrokeKinematics.followDurationMs(s), impactMs = t * 1000
+                    for f in [0.25, 0.5, 0.75] {
+                        let beta = StrokeKinematics.fullPhase(atMs: impactMs + f * Double(fd), s.active, s.global, followMs: fd).beta
+                        #expect(abs(beta - 90 * f) < 1e-9, "rel \(release): the shaft at \(f) of the follow-through")
+                    }
+                }
             }
         }
     }
@@ -503,7 +532,7 @@ private final class TestBundleAnchor {}
         }
     }
 
-    /// A full swing already finishes at the far strip end, so the tour finish plays as the pendulum.
+    /// The tour finish is the putt's: a full swing plays it as the pendulum (its measured finish).
     @Test func fullSwingTourFinishIsThePendulum() {
         let tour = full(through: Self.tour, release: 55), pendulum = full(through: Self.pendulum, release: 55)
         #expect(StrokeKinematics.followDurationMs(tour) == StrokeKinematics.followDurationMs(pendulum))
