@@ -35,9 +35,10 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
     }
 
     /// The value a pick writes. A full-swing Pendulum writes 2, which the full swing plays as the
-    /// pendulum, so the putt, which shares this one setting, keeps its tour finish. An older stick
-    /// may be firmware that predates value 2 and clamps it to constant speed, so there it writes 0,
-    /// which every firmware with …0016 plays as the pendulum.
+    /// pendulum, so the putt, which shares this one setting, keeps its tour finish. `stick` is the
+    /// stick's putt stroke against the preview's: a stick older there may be firmware that predates
+    /// value 2 and clamps it to constant speed, so there it writes 0, which every firmware with …0016
+    /// plays as the pendulum.
     static func value(picking style: ThroughStyle, mode: Mode, stick: StickKinematics) -> Int {
         guard mode == .full, style == .pendulum else { return style.rawValue }
         return stick == .older ? ThroughStyle.pendulum.rawValue : ThroughStyle.tour.rawValue
@@ -94,7 +95,8 @@ struct TempoCard: View {
     let selectedProTempo: ProTempo?    // the entry the profile holds, ties broken by the last pick; nil = Custom
     let flipped: Bool                  // mirror the mini strip glyphs with the hero strip
     let throughSupported: Bool         // false on firmware older than the through-swing setting (…0016)
-    let kinematics: StickKinematics    // the connected stick's stroke model against the preview's
+    let puttKinematics: StickKinematics // the connected stick's putt stroke against the preview's
+    let kinematics: StickKinematics    // the same in the mode shown
     let onDrag: (Param, Int) -> Void
     let onCommit: (Param, Int) -> Void
     let onSetFollowThrough: (Bool) -> Void
@@ -129,7 +131,7 @@ struct TempoCard: View {
             rowDivider
             followThroughRow
             if settings.active.followMs > 0 { throughStyleRow }
-            if let notice = kinematics.notice { KinematicsNotice(text: notice) }   // in both modes, follow-through or not
+            if let notice = kinematics.notice(in: settings.mode) { KinematicsNotice(text: notice) }   // follow-through or not
         }
     }
 
@@ -218,7 +220,7 @@ struct TempoCard: View {
         return VStack(alignment: .leading, spacing: 6) {
             Picker("Through-swing", selection: Binding(
                 get: { style },
-                set: { onCommit(.through, ThroughStyle.value(picking: $0, mode: mode, stick: kinematics)) }
+                set: { onCommit(.through, ThroughStyle.value(picking: $0, mode: mode, stick: puttKinematics)) }
             )) {
                 ForEach(ThroughStyle.choices(for: mode)) { Text($0.label).tag($0) }
             }
@@ -277,7 +279,7 @@ struct TempoCard: View {
     }
 }
 
-/// The inline notice for a stick whose stroke model differs from the preview (`StickKinematics.notice`):
+/// The inline notice for a stick whose stroke model differs from the preview (`StickKinematics.notice(in:)`):
 /// under the through-swing picker and on the Training setup card. Plain text, never a toast, so it
 /// stays for as long as it is true and VoiceOver reads it in place.
 struct KinematicsNotice: View {

@@ -65,12 +65,9 @@ nonisolated enum StickKinematics: Equatable, Sendable {
         }
     }
 
-    /// `notice(in: .putt)`, for the readers that do not yet say which mode they show.
-    var notice: String? { notice(in: .putt) }
-
     /// Whether the app's derived times (the follow-through) are the stick's. Not for a stick on
     /// another stroke model, whose times this app cannot compute.
-    var timesMatchPreview: Bool { notice == nil }
+    var timesMatchPreview: Bool { self == .unknown || self == .current }
 }
 
 nonisolated struct AppState: Equatable {

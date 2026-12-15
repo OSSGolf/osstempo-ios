@@ -91,10 +91,13 @@ import Testing
     }
 
     @Test func onlyAStickOnAnotherModelGetsANoticeAndLosesItsDerivedTimes() {
-        #expect(StickKinematics.unknown.notice == nil)
-        #expect(StickKinematics.current.notice == nil)
-        #expect(StickKinematics.older.notice == "This stick plays the older putt stroke. Reflash it to match the preview.")
-        #expect(StickKinematics.newer.notice == "Update the app to match this stick.")
+        for mode in Mode.allCases {
+            #expect(StickKinematics.unknown.notice(in: mode) == nil)
+            #expect(StickKinematics.current.notice(in: mode) == nil)
+            #expect(StickKinematics.newer.notice(in: mode) == "Update the app to match this stick.")
+        }
+        #expect(StickKinematics.older.notice(in: .putt) == "This stick plays the older putt stroke. Reflash it to match the preview.")
+        #expect(StickKinematics.older.notice(in: .full) == "This stick plays the older full swing. Reflash it to match the preview.")
         #expect(StickKinematics.unknown.timesMatchPreview)
         #expect(StickKinematics.current.timesMatchPreview)
         #expect(!StickKinematics.older.timesMatchPreview)
