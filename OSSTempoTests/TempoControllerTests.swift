@@ -222,7 +222,7 @@ import Foundation
         #expect(trace == [
             "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1", "tail:0", "through:2", "rollingStart:0",
             "backswingMs:670", "downswingMs:317", "reachLeds:23", "topHoldMs:0", "release:0", "followMs:350",
-            "aim2Enabled:0", "aim2Led:70", "aim2When:1",
+            "swingDeg:268", "aim2Enabled:0", "aim2Led:70", "aim2When:1",
             "readActiveState",
         ])
     }
@@ -761,7 +761,7 @@ import Foundation
         #expect(trace == [
             "mode:1",
             "backswingMs:800", "downswingMs:267", "reachLeds:60", "topHoldMs:0", "release:55", "followMs:300",
-            "aim2Enabled:0", "aim2Led:70", "aim2When:1",
+            "swingDeg:268", "aim2Enabled:0", "aim2Led:70", "aim2When:1",
             "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1", "tail:0", "through:2", "rollingStart:0",
             "readActiveState",
         ])

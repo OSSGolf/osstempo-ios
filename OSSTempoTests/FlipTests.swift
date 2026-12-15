@@ -23,9 +23,9 @@ import Foundation
     }
 
     @Test func onlyThePostLaunchCharacteristicsAreOptional() {
-        // Optional so a stick flashed before 0014 - 0018 existed still connects and works, with only
+        // Optional so a stick flashed before 0014 - 001a existed still connects and works, with only
         // those controls disabled. Everything else missing means it is not a tempo trainer.
-        #expect(Param.optionalParams == [.flip, .tail, .through, .autoOff, .rollingStart])
+        #expect(Param.optionalParams == [.flip, .tail, .through, .autoOff, .rollingStart, .swingDeg, .shot])
         #expect(!Param.requiredParams.contains(.flip))
         #expect(!Param.requiredParams.contains(.tail))
         #expect(Param.requiredParams.count == Param.allCases.count - Param.optionalParams.count)
@@ -35,10 +35,12 @@ import Foundation
     /// `GlobalSettings` — it lives on `AppState`, so a `Configuration` cannot carry it. If anyone
     /// later derives the config-write list as `allCases.filter { $0.scope == .global }`, activating
     /// a configuration would start writing flip and silently un-reverse the user's stick. This
-    /// pins the exception so that refactor fails here instead of in the field.
-    @Test func globalParamsLiveInGlobalSettingsExceptModeAndFlip() {
+    /// pins the exception so that refactor fails here instead of in the field. `mode`, `flip` and
+    /// `shot` are the device-global values that do not live in `GlobalSettings`: `mode` and `shot`
+    /// are two views of the stick's one mode (`TempoSettings.mode`), `flip` is device-local.
+    @Test func globalParamsLiveInGlobalSettingsExceptModeFlipAndShot() {
         for p in Param.allCases where p.scope == .global {
-            if p == .mode || p == .flip {
+            if p == .mode || p == .flip || p == .shot {
                 #expect(GlobalSettings.default.value(for: p) == nil,
                         "\(p) must NOT be answerable from GlobalSettings")
             } else {

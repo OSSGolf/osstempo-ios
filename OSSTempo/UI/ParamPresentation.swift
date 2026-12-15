@@ -34,7 +34,9 @@ extension Param {
         case .flip:        return "Runs the stroke the other way down the stick. For left-handers, or when the stick is lying the other way round."
         case .rollingStart: return "The light rolls in from the target side and straight through the green dot without stopping, so you can see it coming and pick it up on the way back."
         case .autoOff:     return "Turns the stick off after a set time. The countdown runs on the stick, so it still happens with the app closed."
-        case .control, .mode: return ""
+        case .swingDeg:    return "How far the club turns back: 90 is the shaft parallel to the ground, 180 the shaft pointing up. "
+                                + "The default, 268, fits measured elite driver timing (a model, not a measurement)."
+        case .control, .mode, .shot: return ""
         }
     }
 
@@ -54,7 +56,8 @@ extension Param {
         case .aim2Enabled, .aim2Led, .aim2When: return .aimDot
         // The backswing glyph is the right picture for orientation: it draws the ball and an arrow
         // out to the amber, and it mirrors with the toggle — so it shows the new direction directly.
-        case .flip, .reachLeds, .control, .mode, .autoOff: return .backswing
+        // The swing length sets where the top of the backswing lands, which is what that glyph shows.
+        case .flip, .reachLeds, .swingDeg, .control, .mode, .shot, .autoOff: return .backswing
         }
     }
 
