@@ -90,8 +90,11 @@ private final class PuttGoldenBundleAnchor {}
         #expect(digest == Self.goldenSHA256)
     }
 
+    /// The CSV's first line is the first kinematics version that played today's putt (firmware
+    /// `KIN_PUTT_SINCE`), so a version bump for the swing leaves this file and its pin alone.
     @Test func itIsTheKinematicsThisAppPlays() throws {
-        #expect(try Self.golden().kinematics == StrokeKinematics.kinematicsVersion)
+        #expect(try Self.golden().kinematics == StrokeKinematics.puttKinematicsSince)
+        #expect(StrokeKinematics.puttKinematicsSince <= StrokeKinematics.kinematicsVersion)
     }
 
     @Test func everyCaseHasTheSticksDurations() throws {

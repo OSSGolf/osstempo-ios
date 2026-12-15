@@ -32,8 +32,9 @@ nonisolated enum StrokeKinematics {
     static let cmPerLed = 100.0 / Double(ledCount)
 
     /// The stroke this file plays: firmware `KINEMATICS_VERSION`, which the stick reports as the
-    /// "kin<N>" token in its Firmware Revision and the golden CSV carries on its first line.
-    static let kinematicsVersion = 2
+    /// "kin<N>" token in its Firmware Revision. A stick on an earlier version still plays the modes
+    /// whose stroke has not changed since (below).
+    static let kinematicsVersion = 3
 
     /// The first kinematics version that played each mode's current stroke (firmware
     /// `KIN_PUTT_SINCE`, `KIN_FULL_SINCE`, `KIN_WEDGE_SINCE`). Each golden CSV's first line is its

@@ -14,8 +14,9 @@ import Testing
 
     private static let app = StrokeKinematics.kinematicsVersion
 
-    @Test func theAppPreviewsKinematicsTwo() {
-        #expect(Self.app == 2)        // the golden CSV's "kinematics=2"; the cases below assume it
+    @Test func theAppPreviewsKinematicsThree() {
+        #expect(Self.app == 3)        // the full swing's golden file's "kinematics=3"; the cases below assume it
+        #expect(StrokeKinematics.puttKinematicsSince == 2 && StrokeKinematics.fullKinematicsSince == 3)
     }
 
     @Test(arguments: [
@@ -64,29 +65,30 @@ import Testing
         #expect(StickKinematics.stickVersion(revision: "abc1234 kin99999999999999999999999 x") == Int.max)
     }
 
-    /// While the app previews kinematics 2, every mode compares with 2, as before the per-mode state.
-    @Test func theStateComparesWithTheAppsOwnModelInEveryMode() {
-        for mode in Mode.allCases {
-            #expect(StickKinematics(stick: nil, mode: mode) == .unknown)
-            #expect(StickKinematics(stick: Self.app, mode: mode) == .current, "\(mode)")
-            #expect(StickKinematics(stick: Self.app - 1, mode: mode) == .older, "\(mode)")
-            #expect(StickKinematics(stick: Self.app + 1, mode: mode) == .newer, "\(mode)")
-            #expect(StickKinematics(stick: Int.max, mode: mode) == .newer, "\(mode)")
-        }
-    }
-
-    /// Once the app previews kinematics 3, a kinematics 2 stick plays the putt the preview shows and
-    /// an older full swing: older is per mode, from the first version that played the mode's stroke.
-    @Test func anAppOnKinematicsThreeJudgesEachModeByItsOwnStroke() {
-        let cases: [(stick: Int, putt: StickKinematics, full: StickKinematics)] = [
+    /// A kinematics 2 stick plays the putt the preview shows and an older full swing: older is per
+    /// mode, from the first version that played the mode's stroke. Newer is past the app in every mode.
+    @Test func eachModeIsJudgedByItsOwnStroke() {
+        let cases: [(stick: Int?, putt: StickKinematics, full: StickKinematics)] = [
+            (nil, .unknown, .unknown),
             (1, .older, .older),
             (2, .current, .older),
             (3, .current, .current),
             (4, .newer, .newer),
+            (Int.max, .newer, .newer),
         ]
         for c in cases {
-            #expect(StickKinematics(stick: c.stick, mode: .putt, app: 3) == c.putt, "kin\(c.stick) putt")
-            #expect(StickKinematics(stick: c.stick, mode: .full, app: 3) == c.full, "kin\(c.stick) full")
+            #expect(StickKinematics(stick: c.stick, mode: .putt) == c.putt, "kin\(String(describing: c.stick)) putt")
+            #expect(StickKinematics(stick: c.stick, mode: .full) == c.full, "kin\(String(describing: c.stick)) full")
+        }
+    }
+
+    /// An app still on kinematics 2 compared every mode with 2: a full swing older than the app's
+    /// own version is never asked of a stick.
+    @Test func anAppOnKinematicsTwoComparedEveryModeWithTwo() {
+        for mode in Mode.allCases {
+            #expect(StickKinematics(stick: 2, mode: mode, app: 2) == .current, "\(mode)")
+            #expect(StickKinematics(stick: 1, mode: mode, app: 2) == .older, "\(mode)")
+            #expect(StickKinematics(stick: 3, mode: mode, app: 2) == .newer, "\(mode)")
         }
     }
 
@@ -115,6 +117,9 @@ import Testing
         #expect(state.notice(in: .putt) == nil && state.notice(in: .full) == nil)    // no stick
         state.stickKin = 1
         #expect(state.notice(in: .putt) == "This stick plays the older putt stroke. Reflash it to match the preview.")
+        #expect(state.notice(in: .full) == "This stick plays the older full swing. Reflash it to match the preview.")
+        state.stickKin = 2                           // today's released firmware
+        #expect(state.notice(in: .putt) == nil)
         #expect(state.notice(in: .full) == "This stick plays the older full swing. Reflash it to match the preview.")
         state.stickKin = Self.app
         #expect(state.notice(in: .putt) == nil && state.notice(in: .full) == nil)

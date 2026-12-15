@@ -70,6 +70,16 @@ import Foundation
         }
     }
 
+    /// The pick reads the stick's putt stroke: a kinematics 2 stick plays the current putt, so it
+    /// knows value 2 and keeps the putt's tour finish, although its full swing is the older one.
+    @Test func aKinematicsTwoStickKeepsThePuttsTourFinish() {
+        let putt = StickKinematics(stick: 2, mode: .putt), full = StickKinematics(stick: 2, mode: .full)
+        #expect(putt == .current && full == .older)
+        #expect(ThroughStyle.value(picking: .pendulum, mode: .full, stick: putt) == Self.tour)
+        // A stick with no version token predates value 2, in the putt as well.
+        #expect(ThroughStyle.value(picking: .pendulum, mode: .full, stick: StickKinematics(stick: 1, mode: .putt)) == Self.pendulum)
+    }
+
     @Test func onAnOlderStickAFullSwingPendulumWritesThePendulum() {
         // Firmware that predates value 2 clamps it to constant speed, so a 2 would not play the pendulum.
         #expect(ThroughStyle.value(picking: .pendulum, mode: .full, stick: .older) == Self.pendulum)
