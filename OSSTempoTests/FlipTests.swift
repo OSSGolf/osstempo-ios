@@ -264,11 +264,26 @@ import Foundation
     @Test func setFlipIsInertWhenTheDeviceLacksTheCharacteristic() async {
         let (c, fake, _, _) = await connect(.missingFlip)
         #expect(c.state.connection == .connected, "an older stick must not be rejected as incompatible")
-        #expect(c.state.unsupportedParams == [.flip])
+        #expect(c.state.unsupportedParams == [.flip, .swingDeg, .shot])
         let start = fake.receivedCommands.count
         c.setFlip(true)
         #expect(c.state.flip == 0, "no optimistic change for a control the device cannot honour")
         #expect(writeTrace(fake.receivedCommands[start...]).isEmpty)
+    }
+
+    /// The two sticks without the swing length (…0019) and the Wedge shot (…001a) connect, and say
+    /// which stroke model they play: kinematics 2 firmware, and a current stick whose characteristic
+    /// list the phone still holds from before a reflash (its version is current, its list is not).
+    @Test func sticksWithoutTheSwingLengthStillConnect() async {
+        let cases: [(FakeTransport.Scenario, String)] = [(.kin2NoSwing, FakeTransport.kin2FirmwareVersion),
+                                                         (.staleGattCache, FakeTransport.firmwareVersion)]
+        for (scenario, revision) in cases {
+            let (c, _, _, _) = await connect(scenario)
+            #expect(c.state.connection == .connected, "\(scenario)")
+            #expect(c.state.unsupportedParams == [.swingDeg, .shot], "\(scenario)")
+            #expect(c.state.firmwareVersion == revision, "\(scenario)")
+            #expect(c.state.lastConfirmed[.swingDeg] == nil, "\(scenario): a characteristic it lacks is never read")
+        }
     }
 
     @Test func connectReadsOrientationBackFromTheDevice() async {

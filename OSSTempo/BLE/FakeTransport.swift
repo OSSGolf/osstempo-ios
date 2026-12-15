@@ -14,14 +14,20 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
 
     /// A current stick's Firmware Revision: its `kin<N>` word is this app's own stroke model.
     static let firmwareVersion = "fake000 kin\(StrokeKinematics.kinematicsVersion) Jan  1 2026 00:00:00"
+    /// The Firmware Revision of a stick on kinematics 2, the stroke model before the swing length.
+    static let kin2FirmwareVersion = "fake000 kin2 Jan  1 2026 00:00:00"
     static let firmwareModel = "generic-esp32"
 
     enum Scenario: String {
         case normal, writeFail, dropConnect, btOff, missingChar, bootFull
-        case missingFlip   // firmware predating …0014: connects fine, orientation control disabled
-        case missingTail   // firmware predating …0015/…0016: connects fine, tail + through-swing controls disabled
-        case missingAutoOff // firmware predating …0017: connects fine, power + auto-off controls disabled
-        case missingRollingStart // firmware predating …0018: connects fine, rolling-start toggle disabled
+        // Older firmware: each connects fine with the controls it lacks disabled. They all predate
+        // …0019 swing and …001a shot as well.
+        case missingFlip   // firmware predating …0014: orientation control disabled; no version reporting (kinematics 1)
+        case missingTail   // firmware predating …0015/…0016: tail + through-swing controls disabled; kinematics 1
+        case missingAutoOff // firmware predating …0017: power + auto-off controls disabled; reports kinematics 2
+        case missingRollingStart // firmware predating …0018: rolling-start toggle disabled; reports kinematics 2
+        case kin2NoSwing   // kinematics 2 firmware with everything up to …0018: no swing length, no Wedge shot
+        case staleGattCache // a current stick seen through the phone's old copy of its characteristic list: …0019 and …001a not discovered
         case hangConnect   // yields .connecting then nothing (exercises the connect-timeout)
         case addFail       // candidate connects but never joins (follower-count never rises → join deadline)
         case disbandLost   // disband write "lost": no teardown observed (exercises the re-send/reconcile)
@@ -103,14 +109,9 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
             }
             cont.yield(.connecting(id))
             if scenario == .missingChar { cont.yield(.servicesUnsupported); return }
-            if scenario == .missingFlip { cont.yield(.paramsUnsupported([.flip])) }
-            if scenario == .missingTail { cont.yield(.paramsUnsupported([.tail, .through])) }   // 0016 is newer still
-            if scenario == .missingAutoOff { cont.yield(.paramsUnsupported([.autoOff])) }
-            if scenario == .missingRollingStart { cont.yield(.paramsUnsupported([.rollingStart])) }
-            // Firmware old enough to lack a characteristic also predates version reporting
-            // (the auto-off timer is newer than version reporting, so that scenario still reports).
-            if scenario != .missingFlip && scenario != .missingTail {
-                cont.yield(.firmware(version: Self.firmwareVersion, model: nil))
+            if !missingParams.isEmpty { cont.yield(.paramsUnsupported(missingParams)) }
+            if let revision = firmwareRevision {
+                cont.yield(.firmware(version: revision, model: nil))
                 cont.yield(.firmware(version: nil, model: Self.firmwareModel))
             } else {
                 cont.yield(.firmwareUnreported)      // no Device Information Service: kinematics 1
@@ -125,7 +126,7 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         case .readPerModeChars:
             emitPerModeChars()
         case .read(let param):
-            if param == .autoOff, scenario != .missingAutoOff { cont.yield(.value(.autoOff, deviceAutoOff)) }
+            if param == .autoOff, !missingParams.contains(.autoOff) { cont.yield(.value(.autoOff, deviceAutoOff)) }
         case .write(let param, let value, let token):
             handleWrite(param, value, token)
 
@@ -209,6 +210,32 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
 
     // MARK: Internals
 
+    /// The optional characteristics (`Param.optionalParams`) this scenario's stick does not have.
+    private var missingParams: Set<Param> {
+        let noSwing: Set<Param> = [.swingDeg, .shot]          // …0019 and …001a, kinematics 3
+        switch scenario {
+        case .missingFlip:         return noSwing.union([.flip])
+        case .missingTail:         return noSwing.union([.tail, .through])   // 0016 is newer still
+        case .missingAutoOff:      return noSwing.union([.autoOff])
+        case .missingRollingStart: return noSwing.union([.rollingStart])
+        case .kin2NoSwing, .staleGattCache: return noSwing
+        default:                   return []
+        }
+    }
+
+    /// The Firmware Revision this scenario's stick reports, or nil for one without the Device
+    /// Information Service. Firmware old enough to lack …0014 or …0015 also predates version
+    /// reporting (kinematics 1); the auto-off timer and the rolling start are newer than version
+    /// reporting and older than the swing length, so those sticks report kinematics 2. A stale
+    /// GATT cache hides characteristics, not the version: that stick reports this app's own.
+    private var firmwareRevision: String? {
+        switch scenario {
+        case .missingFlip, .missingTail: return nil
+        case .missingAutoOff, .missingRollingStart, .kin2NoSwing: return Self.kin2FirmwareVersion
+        default: return Self.firmwareVersion
+        }
+    }
+
     private func emitCentralOnce() {
         guard !centralEmitted else { return }
         centralEmitted = true
@@ -216,28 +243,27 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
     }
 
     private func emitInitialSync() {
-        cont.yield(.value(.mode, Int(device.mode.rawValue)))        // mode first
-        cont.yield(.value(.brightness, device.global.brightness))
-        cont.yield(.value(.getReadyMs, device.global.getReadyMs))
-        cont.yield(.value(.holdMs, device.global.holdMs))
-        cont.yield(.value(.restMs, device.global.restMs))
-        cont.yield(.value(.railsLit, device.global.railsLit))
-        if scenario != .missingTail {
-            cont.yield(.value(.tail, device.global.tailLen))
-            cont.yield(.value(.through, device.global.throughMode))
-        }
-        if scenario != .missingRollingStart { cont.yield(.value(.rollingStart, device.global.startMode)) }
-        if scenario != .missingFlip { cont.yield(.value(.flip, deviceFlip)) }
-        cont.yield(.value(.control, Int(deviceControl.rawValue)))
-        if scenario != .missingAutoOff { cont.yield(.value(.autoOff, deviceAutoOff)) }
-        for p in Param.perModeParams {
-            cont.yield(.value(p, device.active.value(for: p) ?? 0))
-        }
+        let globals: [(Param, Int)] = [
+            (.mode, Int(device.mode.rawValue)),                     // mode first
+            (.brightness, device.global.brightness),
+            (.getReadyMs, device.global.getReadyMs),
+            (.holdMs, device.global.holdMs),
+            (.restMs, device.global.restMs),
+            (.railsLit, device.global.railsLit),
+            (.tail, device.global.tailLen),
+            (.through, device.global.throughMode),
+            (.rollingStart, device.global.startMode),
+            (.flip, deviceFlip),
+            (.control, Int(deviceControl.rawValue)),
+            (.autoOff, deviceAutoOff),
+        ]
+        for (p, v) in globals where !missingParams.contains(p) { cont.yield(.value(p, v)) }
+        emitPerModeChars()
         cont.yield(.syncComplete)
     }
 
     private func emitPerModeChars() {
-        for p in Param.perModeParams {
+        for p in Param.perModeParams where !missingParams.contains(p) {
             cont.yield(.value(p, device.active.value(for: p) ?? 0))
         }
     }

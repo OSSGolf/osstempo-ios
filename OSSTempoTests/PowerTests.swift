@@ -564,7 +564,8 @@ import Foundation
     @Test func olderFirmwareConnectsWithPowerAndTimerInert() async {
         let r = await connect(.missingAutoOff)
         #expect(r.c.state.connection == .connected, "an older stick must not be rejected as incompatible")
-        #expect(r.c.state.unsupportedParams == [.autoOff])
+        #expect(r.c.state.unsupportedParams == [.autoOff, .swingDeg, .shot])
+        #expect(r.c.state.firmwareVersion == FakeTransport.kin2FirmwareVersion)   // newer than version reporting
         #expect(!r.c.state.canPower)
         let start = r.fake.receivedCommands.count
         // It reads control 4 as Set point, so "off" must never be sent to it.

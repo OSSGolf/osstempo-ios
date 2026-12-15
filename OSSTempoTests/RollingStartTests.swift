@@ -461,7 +461,8 @@ import Foundation
     @Test func stickWithoutTheSettingIsNeverWrittenIt() async {
         let (c, fake) = await connect(.missingRollingStart)
         #expect(c.state.connection == .connected, "an older stick must not be rejected as incompatible")
-        #expect(c.state.unsupportedParams == [.rollingStart])
+        #expect(c.state.unsupportedParams == [.rollingStart, .swingDeg, .shot])
+        #expect(c.state.firmwareVersion == FakeTransport.kin2FirmwareVersion)    // newer than version reporting
         let start = fake.receivedCommands.count
         c.commit(.rollingStart, 1)
         c.resetToDefaults()

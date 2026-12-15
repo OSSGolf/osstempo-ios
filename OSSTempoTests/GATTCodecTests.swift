@@ -67,6 +67,32 @@ import Foundation
         #expect(GATTCodec.decode(.restMs, GATTCodec.encode(.restMs, 20001)) == 20000)
     }
 
+    // MARK: Swing length (…0019, uint16 LE) and shot (…001a, uint8)
+
+    @Test func swingLengthIsTwoBytesLittleEndianClampedTo1Through300() {
+        #expect(Param.swingDeg.width == .u16)
+        #expect([UInt8](GATTCodec.encode(.swingDeg, 268)) == [0x0C, 0x01])
+        #expect([UInt8](GATTCodec.encode(.swingDeg, 300)) == [0x2C, 0x01])
+        #expect([UInt8](GATTCodec.encode(.swingDeg, 156)) == [0x9C, 0x00])
+        #expect([UInt8](GATTCodec.encode(.swingDeg, 0)) == [0x01, 0x00])         // a zero plays as 1
+        #expect([UInt8](GATTCodec.encode(.swingDeg, 301)) == [0x2C, 0x01])
+        for v in [1, 90, 255, 256, 268, 300] {
+            #expect(GATTCodec.decode(.swingDeg, GATTCodec.encode(.swingDeg, v)) == v)
+        }
+        #expect(GATTCodec.decode(.swingDeg, Data([0x0C, 0x01])) == 268)
+        #expect(GATTCodec.decode(.swingDeg, Data([0x5A])) == 90)                 // short buffer, as firmware u16()
+    }
+
+    @Test func shotIsOneByteClampedTo0Through2() {
+        #expect(Param.shot.width == .u8)
+        for v in 0...2 {
+            #expect([UInt8](GATTCodec.encode(.shot, v)) == [UInt8(v)])
+            #expect(GATTCodec.decode(.shot, Data([UInt8(v)])) == v)
+        }
+        #expect([UInt8](GATTCodec.encode(.shot, 3)) == [0x02])                   // the stick reads 3...255 back as 2
+        #expect([UInt8](GATTCodec.encode(.shot, -1)) == [0x00])
+    }
+
     // MARK: Enum byte validation (out-of-range → nil, dropped)
 
     @Test func invalidModeAndControlBytesAreNil() {
