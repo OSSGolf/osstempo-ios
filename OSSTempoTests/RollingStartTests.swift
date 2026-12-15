@@ -67,6 +67,15 @@ import Foundation
         return s
     }
 
+    /// A rolling full swing at 800 / 267 ms, swing 268 and release 100, set here so the numbers pinned
+    /// against it do not follow the full-swing default.
+    private func rollingFull800() -> TempoSettings {
+        var s = rolling(.full)
+        s.apply(800, for: .backswingMs); s.apply(267, for: .downswingMs); s.apply(0, for: .topHoldMs)
+        s.apply(268, for: .swingDeg); s.apply(100, for: .release)
+        return s
+    }
+
     private func standing(_ mode: Mode = .putt) -> TempoSettings {
         var s = TempoSettings(); s.mode = mode
         return s
@@ -125,8 +134,8 @@ import Foundation
         // Full (800 ms back, 268°): the shaft leaves the ball at 268 / 800 degrees per ms, and the
         // comet at W = 71.5 LEDs per radian of it, so the approach from LED 0 takes
         // 800 × 57.29578 / 268 = 171.03 ms, truncated, over 71.5 LEDs.
-        #expect(StrokeKinematics.rollLegMs(rolling(.full)) == 171)
-        #expect(StrokeKinematics.rollLegLeds(rolling(.full)) == 71.5)
+        #expect(StrokeKinematics.rollLegMs(rollingFull800()) == 171)
+        #expect(StrokeKinematics.rollLegLeds(rollingFull800()) == 71.5)
     }
 
     /// The approach lasts exactly as long as the backswing it runs into takes to cover its distance at
@@ -135,9 +144,9 @@ import Foundation
     @Test func leadInLastsTheWholeFirstBackswingLeg() {
         #expect(StrokeKinematics.leadInMs(rolling()) == 670)
         #expect(StrokeKinematics.leadInMs(rolling()) == rolling().active.backswingMs)
-        #expect(StrokeKinematics.leadInMs(rolling(.full)) == 171)
+        #expect(StrokeKinematics.leadInMs(rollingFull800()) == 171)
         #expect(abs(StrokeKinematics.leadInDuration(rolling()) - 0.67) < 1e-12)
-        #expect(abs(StrokeKinematics.leadInDuration(rolling(.full)) - 0.171) < 1e-12)
+        #expect(abs(StrokeKinematics.leadInDuration(rollingFull800()) - 0.171) < 1e-12)
         // It tracks the backswing, whatever that is set to.
         var s = rolling(); s.apply(800, for: .backswingMs)
         #expect(StrokeKinematics.leadInMs(s) == 800)
@@ -197,7 +206,7 @@ import Foundation
         let putt = rolling()
         #expect(abs(StrokeKinematics.position(at: 0.8, putt) * StrokeKinematics.half
                     - (-23.0 * (200.0 / 670.0))) < 1e-9)
-        let full = rolling(.full)
+        let full = rollingFull800()
         #expect(abs(StrokeKinematics.position(at: 0.9, full) * StrokeKinematics.half
                     - (-71.5 * (100.0 / 171.0))) < 1e-9)
     }

@@ -19,6 +19,19 @@ import Foundation
         return p
     }
 
+    /// Full-swing settings at swing 268 and release 100, whatever the default holds, so a label
+    /// pinned here names only what the test sets.
+    private func fullSettings() -> TempoSettings {
+        var s = TempoSettings(); s.mode = .full
+        s.apply(Profile.defaultSwingDeg, for: .swingDeg); s.apply(100, for: .release)
+        return s
+    }
+
+    /// The full-swing presets in the firmware's reference vectors, in their order.
+    private func sharedFullPresets() throws -> [FullVectors.Preset] {
+        try FullVectors.vectors().presets.filter { $0.mode == 1 }     // the Wedge shot's are mode 2
+    }
+
     // MARK: Putt entries
 
     @Test func entriesAndLabelsAreExactlyTheSpecsInSections() {
@@ -97,48 +110,61 @@ import Foundation
         #expect(ProTempo.matching(.putt, longPutt, preferring: .spieth) == .spieth)
         #expect(ProTempo.matching(.putt, longPutt, preferring: .kenyon) == .spieth)         // a pick that doesn't match is ignored
         #expect(ProTempo.matching(.putt, profile(.putt, 650, 320), preferring: .schefflerLong) == nil)   // never overrides a non-match
-        var s = TempoSettings(); s.mode = .full
+        var s = fullSettings()
         s.apply(700, for: .backswingMs); s.apply(233, for: .downswingMs); s.apply(0, for: .topHoldMs)
         #expect(ProTempo.pickerLabel(s) == "Jack Nicklaus, Ben Hogan, Gary Player · 700 / 233 ms")
         #expect(ProTempo.pickerLabel(s, preferring: .woods21) == "Tiger Woods 2 · 700 / 233 ms")
         #expect(ProTempo.pickerLabel(s, preferring: .tempo21) == "Jack Nicklaus, Ben Hogan, Gary Player · 700 / 233 ms")
         s.apply(710, for: .backswingMs)
-        #expect(ProTempo.pickerLabel(s, preferring: .woods21) == "Custom · 710 / 233 ms")
+        #expect(ProTempo.pickerLabel(s, preferring: .woods21) == "Custom · 710 / 233 ms · 268° swing")
     }
 
     // MARK: Full-swing entries
 
-    @Test func fullEntriesAndLabelsAreExactlyTheSpecsInSections() {
+    /// The names and their order are the web page's; the numbers in each label are the firmware's
+    /// reference vectors', so a preset can only change in both places at once.
+    @Test func fullEntriesAndLabelsAreExactlyTheSpecsInSections() throws {
         #expect(ProTempo.sections(for: .full).map(\.title)
-                == ["Measured", "Tour Tempo (coaching frame counts)", "Reported (sources not verified)"])
-        #expect(ProTempo.Section.fullMeasured.entries.map(\.label) == [
-            "Elite · wedge · 724 / 266 ms",
-            "Elite · 5-iron · 741 / 256 ms",
-            "Elite · driver · 769 / 253 ms",
-            "Tour average · driver · 847 / 265 ms",
-            "Elite women · driver · 890 / 280 ms",
-            "Corey Conners · 937 / 262 ms",
-        ])
-        #expect(ProTempo.Section.tourTempo.entries.map(\.label) == [
-            "Bryson DeChambeau · 600 / 200 ms",
-            "Jack Nicklaus, Ben Hogan, Gary Player · 700 / 233 ms",
-            "Tiger Woods 2 · 700 / 233 ms",
-            "Tiger Woods 1, Ernie Els, Fred Couples · 800 / 267 ms",
-            "Ben Crenshaw, David Toms, Bobby Jones · 900 / 300 ms",
-        ])
-        #expect(ProTempo.Section.fullReported.entries.map(\.label) == [
-            "Jon Rahm · 630 / 200 ms",
-            "Rory McIlroy · 615 / 230 ms",
-            "Scottie Scheffler · 775 / 240 ms",
-            "Cameron Smith · 925 / 250 ms · 125 ms pause",
-            "Hideki Matsuyama · 1015 / 240 ms · 200 ms pause",
-            "Cameron Young · 1050 / 240 ms · 250 ms pause",
-            "Sungjae Im · 1150 / 260 ms · 200 ms pause",
-        ])
+                == ["Elite full swings (times measured, swing lengths modelled)", "Tour Tempo (coaching frame counts)",
+                    "Reported (sources not verified)"])
+        let shared = try sharedFullPresets()
+        let names = [
+            "Elite · pitching wedge", "Elite · 5-iron", "Elite · driver", "Tour average · driver",
+            "Elite women · driver", "Corey Conners",
+            "Bryson DeChambeau", "Jack Nicklaus, Ben Hogan, Gary Player", "Tiger Woods 2",
+            "Tiger Woods 1, Ernie Els, Fred Couples", "Ben Crenshaw, David Toms, Bobby Jones",
+            "Jon Rahm", "Rory McIlroy", "Scottie Scheffler", "Cameron Smith", "Hideki Matsuyama", "Cameron Young",
+            "Sungjae Im",
+        ]
+        try #require(shared.count == names.count)
+        let labels = zip(names, shared).map { name, v in
+            name + " · \(v.backswingMs) / \(v.downswingMs) ms" + (v.topHoldMs > 0 ? " · \(v.topHoldMs) ms pause" : "")
+        }
+        #expect(ProTempo.Section.fullMeasured.entries.map(\.label) == Array(labels[0..<6]))
+        #expect(ProTempo.Section.tourTempo.entries.map(\.label) == Array(labels[6..<11]))
+        #expect(ProTempo.Section.fullReported.entries.map(\.label) == Array(labels[11...]))
+        #expect(ProTempo.Section.fullMeasured.entries.first?.label == "Elite · pitching wedge · 777 / 266 ms")
         #expect(ProTempo.entries(for: .full) == ProTempo.Section.fullMeasured.entries + ProTempo.Section.tourTempo.entries
                 + ProTempo.Section.fullReported.entries)
         #expect(ProTempo.entries(for: .full).allSatisfy { $0.mode == .full })
         #expect(ProTempo.entries(for: .putt).allSatisfy { $0.mode == .putt })
+    }
+
+    /// Every full-swing entry holds the firmware's preset exactly: the same id in the same place, and the
+    /// backswing, downswing, top pause, swing length and release it plays.
+    @Test func fullEntriesAreTheFirmwaresPresets() throws {
+        let shared = try sharedFullPresets()
+        let entries = ProTempo.entries(for: .full)
+        #expect(entries.map(\.id) == shared.map(\.id))
+        for (t, v) in zip(entries, shared) {
+            #expect(t.backswingMs == v.backswingMs, "\(v.id)")
+            #expect(t.downswingMs == v.downswingMs, "\(v.id)")
+            #expect(t.topHoldMs == v.topHoldMs, "\(v.id)")
+            #expect(t.swingDeg == v.swingDeg, "\(v.id)")
+            #expect(t.release == v.release, "\(v.id)")
+        }
+        // A putt entry carries the putt's own values for the two it neither writes nor compares.
+        #expect(ProTempo.entries(for: .putt).allSatisfy { $0.swingDeg == Profile.defaultSwingDeg && $0.release == 0 })
     }
 
     @Test func eachModeMatchesOnlyItsOwnList() {
@@ -159,23 +185,37 @@ import Foundation
     }
 
     @Test func fullCustomLabelAddsThePauseOnlyWhenThereIsOne() {
-        var s = TempoSettings(); s.mode = .full
+        var s = fullSettings()
         s.apply(900, for: .backswingMs); s.apply(300, for: .downswingMs); s.apply(150, for: .topHoldMs)
-        #expect(ProTempo.pickerLabel(s) == "Custom · 900 / 300 ms · 150 ms pause")
+        #expect(ProTempo.pickerLabel(s) == "Custom · 900 / 300 ms · 150 ms pause · 268° swing")
         s.apply(0, for: .topHoldMs)
         #expect(ProTempo.pickerLabel(s) == "Ben Crenshaw, David Toms, Bobby Jones · 900 / 300 ms")
         s.apply(910, for: .backswingMs)
-        #expect(ProTempo.pickerLabel(s) == "Custom · 910 / 300 ms")
+        #expect(ProTempo.pickerLabel(s) == "Custom · 910 / 300 ms · 268° swing")
+    }
+
+    /// A full swing's Custom label always names the swing length, and the release only when it is not
+    /// the presets' 100. A putt's names neither, whatever its profile holds.
+    @Test func fullCustomLabelNamesTheSwingAndAnyOtherRelease() {
+        var s = fullSettings()
+        s.apply(842, for: .backswingMs); s.apply(253, for: .downswingMs); s.apply(0, for: .topHoldMs)
+        s.apply(240, for: .swingDeg)
+        #expect(ProTempo.customLabel(.full, s.active) == "Custom · 842 / 253 ms · 240° swing")
+        s.apply(55, for: .release)
+        #expect(ProTempo.customLabel(.full, s.active) == "Custom · 842 / 253 ms · 240° swing · release 55")
+        s.apply(0, for: .release); s.apply(150, for: .topHoldMs)
+        #expect(ProTempo.customLabel(.full, s.active) == "Custom · 842 / 253 ms · 150 ms pause · 240° swing · release 0")
+        #expect(ProTempo.customLabel(.putt, s.active) == "Custom · 842 / 253 ms")
     }
 
     @Test func aReportedEntryReadsAsCustomWithAnyOtherPause() {
-        var s = TempoSettings(); s.mode = .full
+        var s = fullSettings()
         s.apply(1015, for: .backswingMs); s.apply(240, for: .downswingMs); s.apply(200, for: .topHoldMs)
         #expect(ProTempo.pickerLabel(s) == "Hideki Matsuyama · 1015 / 240 ms · 200 ms pause")
         s.apply(0, for: .topHoldMs)
-        #expect(ProTempo.pickerLabel(s) == "Custom · 1015 / 240 ms")
+        #expect(ProTempo.pickerLabel(s) == "Custom · 1015 / 240 ms · 268° swing")
         s.apply(150, for: .topHoldMs)
-        #expect(ProTempo.pickerLabel(s) == "Custom · 1015 / 240 ms · 150 ms pause")
+        #expect(ProTempo.pickerLabel(s) == "Custom · 1015 / 240 ms · 150 ms pause · 268° swing")
     }
 
     @Test func bothCaptionsExplainTheReportedSection() {
@@ -186,6 +226,14 @@ import Foundation
             + "(no study measured one); the reported entries carry the pause their source gives."))
         #expect(!ProTempo.sourceCaption(for: .full).contains("Pros don't pause"))
         #expect(ProTempo.sourceCaption(for: .full).contains("coaching frame counts from 18/6 to 27/9 at 30 fps"))
+        #expect(ProTempo.sourceCaption(for: .full).contains("Elite driver, 5-iron and pitching wedge from 66 players"))
+        #expect(ProTempo.sourceCaption(for: .full).contains("Every entry also sets the swing length and release. Swing "
+            + "lengths are modelled, not measured. Madrid's backswings start once the clubhead has moved about an inch; "
+            + "they are shown converted to start from rest, about 50-75 ms longer (a model value, ± about 20 ms), which "
+            + "is why the driver reads 3.3 : 1 rather than Madrid's 3.0, in line with TPI's 3.2. Tour Tempo counts from "
+            + "the first visible motion; the reported entries do not say."))
+        #expect(!ProTempo.sourceCaption(for: .full).contains("chip"))      // the chips and pitches are the Wedge shot's
+        #expect(!ProTempo.sourceCaption(for: .putt).contains("swing length"))
         #expect(ProTempo.allCases.allSatisfy { !$0.label.contains("est.") })
     }
 

@@ -5,7 +5,8 @@
 //  Pro tempos for each mode, and the backswing → downswing coupling a putt uses.
 //
 //  `ProTempo` is a quick-set: picking one writes its backswing and downswing exactly (not snapped to
-//  the 10 ms step), and a full-swing one also writes its own top pause (0 unless its source gives one).
+//  the 10 ms step), and a full-swing one also carries its own top pause (0 unless its source gives one),
+//  swing length and release.
 //  Each entry belongs to one mode and one section of that mode's picker. Every player has their own
 //  entry, so two entries may hold identical numbers. Which one is "selected" is derived from the
 //  active profile's current values, so a nudge afterwards reads as Custom and loading a configuration
@@ -29,8 +30,9 @@ nonisolated enum ProTempo: String, CaseIterable, Identifiable, Sendable {
     // Putt, reported: user-supplied figures without published sources (range midpoints), fastest to
     // slowest total. Spieth and Scheffler's long putts hold identical numbers; each keeps its own entry.
     case mcilroy, schefflerShort, woods300, faxon, dechambeauPutt, smithPutt, spieth, schefflerLong, kenyon
-    // Full swing, measured. Listed through the bag, wedge to driver, the way a golfer reads it (the
-    // case order is the menu order); Conners last, since his club is not stated.
+    // Full swing, elite swings with measured times. Listed through the bag, pitching wedge to driver,
+    // the way a golfer reads it (the case order is the menu order); Conners last, since his club is not
+    // stated. Madrid's backswings are converted to start from rest (docs/swing-model.md, section 5).
     case eliteWedge, elite5Iron, eliteDriver, tourDriver, eliteWomenDriver, conners
     // Full swing, Tour Tempo coaching frame counts (18/6, 21/7, 24/8, 27/9 frames at 30 fps), fastest
     // to slowest. Tiger Woods 2 (21/7 by one source) has its own entry beside the 21/7 group.
@@ -54,7 +56,8 @@ nonisolated enum ProTempo: String, CaseIterable, Identifiable, Sendable {
         /// for the measured data.
         var title: String {
             switch self {
-            case .puttMeasured, .fullMeasured: return "Measured"
+            case .puttMeasured:                return "Measured"
+            case .fullMeasured:                return "Elite full swings (times measured, swing lengths modelled)"
             case .tourTempo:                   return "Tour Tempo (coaching frame counts)"
             case .puttReported, .fullReported: return "Reported (sources not verified)"
             }
@@ -90,7 +93,7 @@ nonisolated enum ProTempo: String, CaseIterable, Identifiable, Sendable {
         case .tourDriver:       return "Tour average · driver"
         case .eliteDriver:      return "Elite · driver"
         case .elite5Iron:       return "Elite · 5-iron"
-        case .eliteWedge:       return "Elite · wedge"          // doubles as the chip/pitch option
+        case .eliteWedge:       return "Elite · pitching wedge"
         case .eliteWomenDriver: return "Elite women · driver"
         case .conners:          return "Corey Conners"
         case .tempo18:          return "Bryson DeChambeau"
@@ -126,9 +129,9 @@ nonisolated enum ProTempo: String, CaseIterable, Identifiable, Sendable {
         case .normanShort:      return 620
         case .normanLong:       return 630
         case .tourDriver:       return 847
-        case .eliteDriver:      return 769
-        case .elite5Iron:       return 741
-        case .eliteWedge:       return 724
+        case .eliteDriver:      return 842
+        case .elite5Iron:       return 802
+        case .eliteWedge:       return 777
         case .eliteWomenDriver: return 890
         case .conners:          return 937
         case .tempo18:          return 600
@@ -201,6 +204,22 @@ nonisolated enum ProTempo: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// The swing length a full-swing entry plays, in degrees (docs/swing-model.md, section 5). Modelled,
+    /// not measured: 268 is the elite driver's fit, and every Tour Tempo and reported entry is a driver
+    /// swing; the 5-iron's and pitching wedge's own fits reach the bound of the measured lever angles,
+    /// so they are set at 257 and 247. A putt entry carries the putt's unused 268.
+    var swingDeg: Int {
+        switch self {
+        case .eliteWedge: return 247
+        case .elite5Iron: return 257
+        default:          return Profile.defaultSwingDeg
+        }
+    }
+
+    /// The release a full-swing entry plays: 100, the shape fitted to elite full swings. A putt entry
+    /// carries 0, the putt's uniform acceleration.
+    var release: Int { mode == .putt ? 0 : 100 }
+
     /// "Tiger Woods 1 · 660 / 300 ms", and with a top pause "Hideki Matsuyama · 1015 / 240 ms · 200 ms
     /// pause". Shared with the web page, so keep it exact.
     var label: String { name + " · " + Self.numbers(backswingMs, downswingMs, pause: topHoldMs) }
@@ -242,10 +261,13 @@ nonisolated enum ProTempo: String, CaseIterable, Identifiable, Sendable {
         matching(settings.mode, settings.active, preferring: preferring)
     }
 
-    /// What the picker shows when the profile matches no entry: "Custom · 670 / 305 ms", and in full
-    /// swing with a pause "Custom · 900 / 300 ms · 150 ms pause".
+    /// What the picker shows when the profile matches no entry: "Custom · 670 / 305 ms" in a putt. A full
+    /// swing names its swing length too, and its release when that is not 100:
+    /// "Custom · 900 / 300 ms · 150 ms pause · 240° swing · release 55". Shared with the web page.
     static func customLabel(_ mode: Mode, _ profile: Profile) -> String {
-        "Custom · " + numbers(profile.backswingMs, profile.downswingMs, pause: mode == .full ? profile.topHoldMs : 0)
+        guard mode == .full else { return "Custom · " + numbers(profile.backswingMs, profile.downswingMs) }
+        return "Custom · " + numbers(profile.backswingMs, profile.downswingMs, pause: profile.topHoldMs)
+            + " · \(profile.swingDeg)° swing" + (profile.release != 100 ? " · release \(profile.release)" : "")
     }
 
     /// The picker's label: the matching entry (ties broken by `preferring`), else Custom with the live numbers.
@@ -271,11 +293,16 @@ nonisolated enum ProTempo: String, CaseIterable, Identifiable, Sendable {
         + "their 2.2 ratio). Norman: measured by Dr Ralph Mann at 4 ft and 32 ft. " + reportedCaption
 
     private static let fullSourceCaption = "Measured: Tour average from the TPI 3D database (PGA Tour, driver; downswing from its "
-        + "3.2 ratio); Elite driver, 5-iron and wedge from 66 players with handicaps of 3 or better (Madrid et al. 2020); "
+        + "3.2 ratio); Elite driver, 5-iron and pitching wedge from 66 players with handicaps of 3 or better (Madrid et al. 2020); "
         + "Elite women from Parker et al.; Corey Conners on PING's ENSO sensor (downswing from his 3.58 ratio). "
         + "Tour Tempo: coaching frame counts from 18/6 to 27/9 at 30 fps (Novosel), names as published, not lab-measured. "
         + "Measured and Tour Tempo entries set the top pause to 0 (no study measured one); the reported entries "
-        + "carry the pause their source gives. " + reportedCaption
+        + "carry the pause their source gives. "
+        + "Every entry also sets the swing length and release. Swing lengths are modelled, not measured. Madrid's "
+        + "backswings start once the clubhead has moved about an inch; they are shown converted to start from rest, "
+        + "about 50-75 ms longer (a model value, ± about 20 ms), which is why the driver reads 3.3 : 1 rather than "
+        + "Madrid's 3.0, in line with TPI's 3.2. Tour Tempo counts from the first visible motion; the reported "
+        + "entries do not say. " + reportedCaption
 }
 
 nonisolated enum PuttTempo {

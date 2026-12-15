@@ -44,6 +44,7 @@ import Testing
     @Test func ratioText() {
         #expect(VisualizerModel.ratioText(TempoSettings(mode: .putt)) == "2.1 : 1")
         var full = TempoSettings(); full.mode = .full
+        full.apply(800, for: .backswingMs); full.apply(267, for: .downswingMs)     // set here, not the default's
         #expect(VisualizerModel.ratioText(full) == "3.0 : 1")
     }
 
