@@ -534,18 +534,21 @@ import Foundation
 
     // MARK: Full-swing pro tempos
 
-    @Test func applyingAFullProTempoWritesBackDownAndNoPause() async throws {
+    @Test func applyingAFullProTempoWritesItsFiveValuesAndNoPause() async throws {
         let (c, fake, _, _) = await connectWithStore()
         let id = c.addConfiguration(mode: .full)                  // a fresh full-swing configuration, active
         c.commit(.topHoldMs, 150)                                 // a pause to clear
         c.commit(.release, 70)
+        c.commit(.swingDeg, 200)
         let before = c.state.settings.active
         let start = fake.receivedCommands.count
         c.applyProTempo(.conners)                                 // 937 / 262: off the 10 ms step
-        #expect(writeTrace(fake.receivedCommands[start...]) == ["backswingMs:937", "downswingMs:262", "topHoldMs:0"])
+        #expect(writeTrace(fake.receivedCommands[start...])
+                == ["backswingMs:937", "downswingMs:262", "topHoldMs:0", "swingDeg:268", "release:100"])
         var expected = before
         expected.backswingMs = 937; expected.downswingMs = 262; expected.topHoldMs = 0
-        #expect(c.state.settings.active == expected)              // release, reach, follow-through untouched
+        expected.swingDeg = 268; expected.release = 100
+        #expect(c.state.settings.active == expected)              // reach, follow-through and aim dot untouched
         #expect(c.selectedProTempo == .conners)
         // The active saved configuration follows, as it does for a slider edit.
         let active = try #require(c.configurations.first { $0.id == id })
@@ -558,7 +561,48 @@ import Foundation
         c.applyProTempo(.tempo24)
         let start = fake.receivedCommands.count
         c.applyProTempo(.tempo24)                                 // picking it again re-sends it
-        #expect(writeTrace(fake.receivedCommands[start...]) == ["backswingMs:800", "downswingMs:267", "topHoldMs:0"])
+        #expect(writeTrace(fake.receivedCommands[start...])
+                == ["backswingMs:800", "downswingMs:267", "topHoldMs:0", "swingDeg:268", "release:100"])
+    }
+
+    /// Every full-swing entry writes the firmware's preset, five values in this order, and then reads
+    /// as itself in the picker.
+    @Test func everyFullProTempoWritesTheFirmwaresPreset() async throws {
+        let (c, fake, _) = await connect(.bootFull)
+        let shared = try FullVectors.vectors().presets.filter { $0.mode == 1 }     // the Wedge shot's are mode 2
+        try #require(shared.count == ProTempo.entries(for: .full).count)
+        for v in shared {
+            let tempo = try #require(ProTempo(rawValue: v.id), "\(v.id)")
+            let start = fake.receivedCommands.count
+            c.applyProTempo(tempo)
+            #expect(writeTrace(fake.receivedCommands[start...])
+                    == ["backswingMs:\(v.backswingMs)", "downswingMs:\(v.downswingMs)", "topHoldMs:\(v.topHoldMs)",
+                        "swingDeg:\(v.swingDeg)", "release:\(v.release)"], "\(v.id)")
+            #expect(c.selectedProTempo == tempo, "\(v.id)")
+        }
+    }
+
+    /// A putt entry still writes only the tempo: the putt's swing length and release are left alone.
+    @Test func aPuttProTempoWritesNoSwingOrRelease() async {
+        let (c, fake, _) = await connect()
+        let start = fake.receivedCommands.count
+        c.applyProTempo(.roberts)
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(!trace.contains { $0.hasPrefix("swingDeg:") || $0.hasPrefix("release:") || $0.hasPrefix("topHoldMs:") })
+        #expect(trace.starts(with: ["backswingMs:977", "downswingMs:444"]))
+    }
+
+    /// After a pick, a nudge to the swing length or the release reads as Custom, as a tempo nudge does.
+    @Test func aSwingOrReleaseEditAfterAFullPickReadsAsCustom() async {
+        let (c, _, _) = await connect(.bootFull)
+        c.applyProTempo(.eliteDriver)
+        #expect(c.selectedProTempo == .eliteDriver)
+        c.commit(.swingDeg, 260)
+        #expect(c.selectedProTempo == nil)
+        c.commit(.swingDeg, 268)
+        #expect(c.selectedProTempo == .eliteDriver)
+        c.commit(.release, 55)
+        #expect(c.selectedProTempo == nil)
     }
 
     @Test func aReportedFullProTempoWritesItsOwnTopPause() async throws {
@@ -566,7 +610,8 @@ import Foundation
         let id = c.addConfiguration(mode: .full)
         let start = fake.receivedCommands.count
         c.applyProTempo(.matsuyama)                               // 1015 / 240 with a 200 ms pause
-        #expect(writeTrace(fake.receivedCommands[start...]) == ["backswingMs:1015", "downswingMs:240", "topHoldMs:200"])
+        #expect(writeTrace(fake.receivedCommands[start...])
+                == ["backswingMs:1015", "downswingMs:240", "topHoldMs:200", "swingDeg:268", "release:100"])
         #expect(c.state.settings.active.topHoldMs == 200)
         #expect(c.selectedProTempo == .matsuyama)
         let active = try #require(c.configurations.first { $0.id == id })
@@ -577,7 +622,7 @@ import Foundation
 
     @Test func fullSwingDownswingLeavesTheBackswingAlone() async {
         let (c, fake, _) = await connect(.bootFull)               // 950 / 280
-        c.applyProTempo(.eliteDriver)                             // 769 / 253
+        c.applyProTempo(.eliteDriver)                             // 842 / 253
         let start = fake.receivedCommands.count
         c.commit(.backswingMs, 900)
         c.drag(.backswingMs, 910)

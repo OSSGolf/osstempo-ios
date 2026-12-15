@@ -12,10 +12,20 @@ import Foundation
 
 @Suite struct ProTempoTests {
 
-    /// A profile holding `back` / `down` with a top pause of `topHold`, the rest at the mode's default.
+    /// A profile holding `back` / `down` with a top pause of `topHold`, swing 268 and release 100 in a
+    /// full swing (what every entry but two holds), the rest at the mode's default.
     private func profile(_ mode: Mode, _ back: Int, _ down: Int, topHold: Int = 0) -> Profile {
         var p = Profile.default(for: mode)
         p.backswingMs = back; p.downswingMs = down; p.topHoldMs = topHold
+        if mode == .full { p.swingDeg = Profile.defaultSwingDeg; p.release = 100 }
+        return p
+    }
+
+    /// The profile an entry writes: its own five values over the mode's default.
+    private func profile(of tempo: ProTempo) -> Profile {
+        var p = Profile.default(for: tempo.mode)
+        p.backswingMs = tempo.backswingMs; p.downswingMs = tempo.downswingMs; p.topHoldMs = tempo.topHoldMs
+        if tempo.mode == .full { p.swingDeg = tempo.swingDeg; p.release = tempo.release }
         return p
     }
 
@@ -59,15 +69,15 @@ import Foundation
 
     @Test func eachEntryMatchesItsOwnNumbersOnly() {
         for tempo in ProTempo.allCases {
-            let m = tempo.mode, pause = tempo.topHoldMs
-            let own = profile(m, tempo.backswingMs, tempo.downswingMs, topHold: pause)
+            let m = tempo.mode
+            let own = profile(of: tempo)
             // Picked, it selects itself; unpicked, the first entry with those numbers does.
             #expect(ProTempo.matching(m, own, preferring: tempo) == tempo)
             #expect(ProTempo.matching(m, own) == ProTempo.entries(for: m).first { $0.matches(own) })
-            #expect(ProTempo.matching(m, profile(m, tempo.backswingMs, tempo.downswingMs + 1, topHold: pause),
-                                      preferring: tempo) == nil)
-            #expect(ProTempo.matching(m, profile(m, tempo.backswingMs + 10, tempo.downswingMs, topHold: pause),
-                                      preferring: tempo) == nil)
+            var slower = own; slower.downswingMs += 1
+            #expect(ProTempo.matching(m, slower, preferring: tempo) == nil)
+            var longer = own; longer.backswingMs += 10
+            #expect(ProTempo.matching(m, longer, preferring: tempo) == nil)
         }
         // Woods and Norman (short) share a downswing; the backswing tells them apart.
         #expect(ProTempo.matching(.putt, profile(.putt, 660, 300)) == .woods)
@@ -182,6 +192,31 @@ import Foundation
         #expect(ProTempo.matching(.full, profile(.full, 1015, 240, topHold: 150)) == nil)
         // A putt has no top pause, so a stray one never hides the match.
         #expect(ProTempo.matching(.putt, profile(.putt, 660, 300, topHold: 150)) == .woods)
+    }
+
+    /// A full-swing entry is matched on all five values it writes: another swing length or release
+    /// is Custom. A putt entry compares only back and down, whatever the profile's other fields hold.
+    @Test func aFullEntryMatchesOnlyWithItsOwnSwingAndRelease() {
+        for tempo in ProTempo.entries(for: .full) {
+            let own = profile(of: tempo)
+            #expect(tempo.matches(own), "\(tempo)")
+            var swing = own; swing.swingDeg += 1
+            #expect(!tempo.matches(swing), "\(tempo) at swing \(swing.swingDeg)")
+            var release = own; release.release = 55
+            #expect(!tempo.matches(release), "\(tempo) at release 55")
+        }
+        // The pitching wedge and the 5-iron are told from a driver swing by their swing length alone.
+        var wedge = profile(.full, 777, 266); wedge.swingDeg = 247
+        #expect(ProTempo.matching(.full, wedge) == .eliteWedge)
+        wedge.swingDeg = 268
+        #expect(ProTempo.matching(.full, wedge) == nil)
+        // The old full-swing default, 800 / 267 at release 55, is Custom now.
+        var old = profile(.full, 800, 267); old.release = 55
+        #expect(ProTempo.matching(.full, old) == nil)
+        #expect(ProTempo.pickerLabel(TempoSettings(mode: .full, profiles: [.puttDefault, old]))
+                == "Custom · 800 / 267 ms · 268° swing · release 55")
+        var putt = profile(.putt, 660, 300); putt.swingDeg = 90; putt.release = 70
+        #expect(ProTempo.matching(.putt, putt) == .woods)
     }
 
     @Test func fullCustomLabelAddsThePauseOnlyWhenThereIsOne() {

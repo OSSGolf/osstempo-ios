@@ -748,10 +748,12 @@ final class TempoController {
         case .putt:
             puttCoupling = nil
             commit(.backswingMs, tempo.backswingMs, puttDownswing: tempo.downswingMs)
-        case .full:
+        case .full:                              // all five values an entry is matched on
             commit(.backswingMs, tempo.backswingMs, puttDownswing: nil)
             commit(.downswingMs, tempo.downswingMs, puttDownswing: nil)
             commit(.topHoldMs, tempo.topHoldMs, puttDownswing: nil)
+            commit(.swingDeg, tempo.swingDeg, puttDownswing: nil)
+            commit(.release, tempo.release, puttDownswing: nil)
         }
     }
 

@@ -5,7 +5,7 @@
 //  Pro tempos for each mode, and the backswing → downswing coupling a putt uses.
 //
 //  `ProTempo` is a quick-set: picking one writes its backswing and downswing exactly (not snapped to
-//  the 10 ms step), and a full-swing one also carries its own top pause (0 unless its source gives one),
+//  the 10 ms step), and a full-swing one also writes its own top pause (0 unless its source gives one),
 //  swing length and release.
 //  Each entry belongs to one mode and one section of that mode's picker. Every player has their own
 //  entry, so two entries may hold identical numbers. Which one is "selected" is derived from the
@@ -204,7 +204,7 @@ nonisolated enum ProTempo: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The swing length a full-swing entry plays, in degrees (docs/swing-model.md, section 5). Modelled,
+    /// The swing length a full-swing entry writes and matches on, in degrees (docs/swing-model.md, section 5). Modelled,
     /// not measured: 268 is the elite driver's fit, and every Tour Tempo and reported entry is a driver
     /// swing; the 5-iron's and pitching wedge's own fits reach the bound of the measured lever angles,
     /// so they are set at 257 and 247. A putt entry carries the putt's unused 268.
@@ -216,8 +216,8 @@ nonisolated enum ProTempo: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The release a full-swing entry plays: 100, the shape fitted to elite full swings. A putt entry
-    /// carries 0, the putt's uniform acceleration.
+    /// The release a full-swing entry writes and matches on: 100, the shape fitted to elite full swings.
+    /// A putt entry carries 0, the putt's uniform acceleration.
     var release: Int { mode == .putt ? 0 : 100 }
 
     /// "Tiger Woods 1 · 660 / 300 ms", and with a top pause "Hideki Matsuyama · 1015 / 240 ms · 200 ms
@@ -240,11 +240,12 @@ nonisolated enum ProTempo: String, CaseIterable, Identifiable, Sendable {
         allCases.filter { $0.mode == mode }
     }
 
-    /// Whether `profile` holds exactly this entry's numbers. In full swing the top pause counts too, so
-    /// a pro's back / down with any other pause is Custom.
+    /// Whether `profile` holds exactly this entry's numbers. In full swing the top pause, the swing
+    /// length and the release count too, so a pro's back / down with any other of those is Custom.
     func matches(_ profile: Profile) -> Bool {
         profile.backswingMs == backswingMs && profile.downswingMs == downswingMs
-            && (mode == .putt || profile.topHoldMs == topHoldMs)
+            && (mode == .putt
+                || (profile.topHoldMs == topHoldMs && profile.swingDeg == swingDeg && profile.release == release))
     }
 
     /// The `mode` entry whose numbers `profile` holds exactly, if any. When several entries hold the same
