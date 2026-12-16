@@ -114,6 +114,9 @@ final class TempoController {
     /// independent of the sync, so it may land after it. Set afresh by each connect, and only acted on
     /// while connected, so a connect that drops before the answer seeds nothing.
     @ObservationIgnored private var seedAwaitsStrokeModel = false
+    /// The app's own per-mode profiles as the last sync found them, before it took the stick's values
+    /// (`seedConfigurations` puts one back for a stick seen through an old characteristic list).
+    @ObservationIgnored private var profilesBeforeSync: [Profile]?
 
     private static let connectTimeout: Double = 10
     private static let reconnectBackoff: [Double] = [1, 2, 4]
@@ -321,6 +324,7 @@ final class TempoController {
         let priorFlip = state.flip
         let wasOff = state.control == .off
         let wasSingle = state.control == .single
+        if case .ble(.syncComplete) = event, state.connection == .syncing { profilesBeforeSync = state.settings.profiles }
         let (newState, effects) = AppReducer.reduce(state, event)
         state = newState
         for effect in effects { run(effect) }
@@ -1282,6 +1286,14 @@ final class TempoController {
     /// the stick, the preview, the picker and the stored configuration agree from the start (a stick
     /// ahead of its reflash then plays the new values on its old model).
     private func seedConfigurations(stick: Int) {
+        // A stick seen through the phone's old copy of its characteristic list may be in a shot the
+        // list cannot name: a Wedge shot reads as the full swing, with the Wedge's values. Seed nothing
+        // until a connect sees the whole list, and keep the app's own copy of the mode it read.
+        if state.seesStaleCharacteristicList {
+            let m = Int(state.settings.mode.rawValue)
+            if let before = profilesBeforeSync { state.settings.profiles[m] = before[m] }
+            return
+        }
         var global = state.settings.global
         var puttProfile = state.settings.profiles[Int(Mode.putt.rawValue)]
         if stick < StrokeKinematics.puttKinematicsSince {

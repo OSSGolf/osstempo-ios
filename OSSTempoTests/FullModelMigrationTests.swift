@@ -262,6 +262,45 @@ import Foundation
         #expect(c.configurations.map(\.mode) == [.putt, .wedge, .full])
     }
 
+    /// A stick left in the Wedge shot, seen through the phone's old copy of its characteristic list,
+    /// reads as the full swing with the Wedge's values. Nothing is seeded from it, in either order of
+    /// version and sync, and the app keeps its own full swing. The next connect that sees the whole
+    /// list seeds once: Putt, Wedge (the stick's) and Full swing (the app's), in that order.
+    @Test func aStaleListSeedsNothingAndTheWholeListSeedsOnce() async throws {
+        for late in [false, true] {
+            let label: Comment = "version \(late ? "after" : "before") the sync"
+            let defaults = Self.freshDefaults()
+            let store = FakeConfigurationStore()
+            let fake = FakeTransport(scenario: .staleGattCache, revisionAfterSync: late)
+            fake.setStoredMode(.wedge)
+            for (p, v) in [(Param.backswingMs, 700), (.downswingMs, 280), (.swingDeg, 181), (.release, 0)] {
+                fake.setStored(p, v, for: .wedge)
+            }
+            let c = Self.launch(defaults, store, fake)
+            let ownFull = c.state.settings.profiles[Int(Mode.full.rawValue)]
+            c.beginScan()
+            await TestSync.drain(c) { !c.state.discovered.isEmpty }
+            c.connect(FakeTransport.deviceID)
+            await TestSync.drain(c) { c.state.connection == .connected && c.state.stickKin != nil }
+            #expect(c.state.settings.mode == .full, label)
+            #expect(c.configurations.isEmpty && store.saveCount == 0, label)
+            #expect(!defaults.bool(forKey: TempoController.Keys.hasSeeded), label)
+            #expect(c.state.settings.profiles[Int(Mode.full.rawValue)] == ownFull, label)
+
+            c.disconnect()
+            fake.refreshCharacteristicList()
+            c.connect(FakeTransport.deviceID)
+            await TestSync.drain(c) { !c.configurations.isEmpty }
+            #expect(c.configurations.map(\.name) == ["Putt", "Wedge", "Full swing"], label)
+            #expect(c.configurations.map(\.mode) == [.putt, .wedge, .full], label)
+            let wedge = try #require(c.configurations.first { $0.mode == .wedge })
+            let p = wedge.profile
+            #expect([p.backswingMs, p.downswingMs, p.swingDeg, p.release] == [700, 280, 181, 0], label)
+            #expect(c.configurations.first { $0.mode == .full }?.profile == ownFull, label)
+            #expect(c.activeConfigID == wedge.id && store.saveCount == 1, label)
+        }
+    }
+
     /// The sequence that once undid the seed: an old stick in full swing on the old default, a first
     /// connect, then an unrelated edit. The active configuration keeps the new values through the edit
     /// and the save, and the same library connected to the reflashed (current) stick writes the new

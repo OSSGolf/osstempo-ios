@@ -54,6 +54,7 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
     /// `.syncComplete` instead of before `.servicesReady`, as a slow Device Information read would.
     private let revisionAfterSync: Bool
     private var revisionOwed = false
+    private var listRefreshed = false            // `.staleGattCache`: the phone has dropped its old copy
     private var firstDataWriteFailed = false
 
     /// Simulated set: the followers this (leader) stick would report on …0012.
@@ -201,6 +202,17 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         device.profiles[Int(mode.rawValue)].setValue(value, for: param)
     }
 
+    /// Puts the stick in `mode` without the app writing it, as another phone or the web page would.
+    func setStoredMode(_ mode: Mode) {
+        device.mode = mode
+    }
+
+    /// The phone drops its old copy of the characteristic list (Bluetooth turned off and on): a
+    /// `.staleGattCache` stick shows its whole list from the next connect.
+    func refreshCharacteristicList() {
+        listRefreshed = true
+    }
+
     /// The per-mode value the stick holds for `mode`.
     func stored(_ param: Param, for mode: Mode) -> Int? {
         device.profiles[Int(mode.rawValue)].value(for: param)
@@ -236,7 +248,8 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         case .missingAutoOff:      return noSwing.union([.autoOff])
         case .missingRollingStart: return noSwing.union([.rollingStart])
         case .kin1Through:         return noSwing.union([.autoOff, .rollingStart])
-        case .kin2NoSwing, .staleGattCache: return noSwing
+        case .kin2NoSwing:         return noSwing
+        case .staleGattCache:      return listRefreshed ? [] : noSwing
         default:                   return []
         }
     }

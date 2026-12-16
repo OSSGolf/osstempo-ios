@@ -156,7 +156,7 @@ nonisolated struct AppState: Equatable {
     }
 
     /// A stick new enough to have the swing length that the phone has not seen it on.
-    private var seesStaleCharacteristicList: Bool {
+    var seesStaleCharacteristicList: Bool {
         guard let stickKin else { return false }
         return stickKin >= StrokeKinematics.fullKinematicsSince && unsupportedParams.contains(.swingDeg)
     }
