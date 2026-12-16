@@ -33,7 +33,7 @@
 #   Tools/test.sh                      # unit: OSSTempoTests only (the inner loop, ~20 s)
 #   Tools/test.sh ui                   # the three UI journeys
 #   Tools/test.sh all                  # both, one build and one boot (before a commit or upload),
-#                                      # with the full swing's two cross sweeps (about 40 s more)
+#                                      # with the full swing's two cross sweeps (about 36 s more)
 #   Tools/test.sh -only-testing:OSSTempoTests/DrillRunnerTests   # any -only-testing: as given
 #   REPEAT=50 Tools/test.sh -only-testing:OSSTempoTests/DrillRunnerTests
 #                                      # flake check: run it 50 times, stop at the first failure
@@ -55,9 +55,9 @@ case " $* " in
 esac
 # `all` turns on FullSwingCrossSweepTests, which reads OSSTEMPO_FULL_SWEEPS in the test process.
 # xcodebuild passes a TEST_RUNNER_-prefixed variable of its own environment on to the tests with the
-# prefix removed. To confirm it took effect: an `all` run reports two more tests than one without it
-# (the suite's two sweeps run instead of being skipped), and its log names
-# measuredFinishOverEverySwingReleaseAndDownswing as passed, not skipped.
+# prefix removed. The test count is the same either way (Swift Testing counts a skipped test), so to
+# confirm it took effect look at the log: measuredFinishOverEverySwingReleaseAndDownswing and
+# constantSpeedOverEverySwingReleaseAndDownswing are "passed after" about 18 s each, not skipped.
 if [ "$mode" = all ]; then
   export TEST_RUNNER_OSSTEMPO_FULL_SWEEPS=1
 fi

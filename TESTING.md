@@ -9,7 +9,7 @@ reason in the code, never because of the machine, the clock or the order it ran 
 |---|---|---|---|
 | `Tools/test.sh` | unit tests (`OSSTempoTests`, Swift Testing) | ~20 s (tests: ~0.5 s) | the inner loop, after every change |
 | `Tools/test.sh ui` | the three UI journeys (`OSSTempoUITests`) | ~70 s | after a change to a screen's wiring |
-| `Tools/test.sh all` | both, one build and one simulator boot, plus the full swing's two cross sweeps (`OSSTEMPO_FULL_SWEEPS`) | ~135 s | before every commit and every TestFlight upload |
+| `Tools/test.sh all` | both, one build and one simulator boot, plus the full swing's two cross sweeps (`OSSTEMPO_FULL_SWEEPS`) | ~150 s of testing (unit ~40 s with the sweeps' ~36 s, UI ~75 s), plus the build | before every commit and every TestFlight upload |
 | `REPEAT=50 Tools/test.sh -only-testing:OSSTempoTests/<Suite>` | one suite 50 times, stops at the first failure | seconds | before committing a new or changed async test |
 
 Almost all of the wall time is the build and the simulator boot, not the tests. Always go through
