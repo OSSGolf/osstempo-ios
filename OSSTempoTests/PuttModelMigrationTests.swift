@@ -279,7 +279,7 @@ import Foundation
             #expect(c.activeConfigID == putt.id, "\(scenario)")
             let seeded: [Int] = [putt.profile.backswingMs, putt.profile.downswingMs, putt.global.throughMode]
             let played: [Int] = [c.state.settings.active.backswingMs, c.state.settings.active.downswingMs,
-                                 c.state.settings.global.throughMode]
+                                 c.state.playedSettings.global.throughMode]
             #expect(seeded == want, "\(scenario)")
             #expect(played == [want[0], want[1], plays], "\(scenario): the stick and the preview")
             #expect(c.configurations.first { $0.mode == .full }?.global.throughMode == want[2], "\(scenario)")
@@ -296,6 +296,48 @@ import Foundation
                 #expect(writes.isEmpty, "\(scenario): \(writes)")
             }
         }
+    }
+
+    /// A stick before kinematics 2 is sent the pendulum for the tour finish and reads it back. That 0
+    /// agrees with the 2 held: the preview shows the pendulum the stick plays, an unrelated edit saves
+    /// the configuration still on 2, and the same library sends 2 to the reflashed stick. A Pendulum
+    /// the golfer picks is theirs, and is saved as 0.
+    @Test func aTourFinishHeldForAStickBeforeKinematicsTwoSurvivesItsReadBack() async throws {
+        let defaults = Self.freshDefaults()
+        defaults.set(2, forKey: TempoController.Keys.puttModelVersion)
+        let putt = Configuration.makeDefault(mode: .putt, name: "Putt", sortIndex: 0)
+        #expect(putt.global.throughMode == StrokeKinematics.throughTour)
+        defaults.set(putt.id.uuidString, forKey: TempoController.Keys.activeConfigID)
+        let store = FakeConfigurationStore([putt])
+        let connected = { (fake: FakeTransport) async -> TempoController in
+            let c = Self.launch(defaults, store, transport: fake)
+            c.beginScan()
+            await TestSync.drain(c) { !c.state.discovered.isEmpty }
+            c.connect(FakeTransport.deviceID)
+            await TestSync.drain(c) { c.state.connection == .connected }
+            await TestSync.drainReadBack(c)
+            return c
+        }
+        let old = FakeTransport(scenario: .kin1Through)
+        let c = await connected(old)
+        #expect(old.receivedCommands.contains { if case .write(.through, 0, _) = $0 { return true }; return false })
+        #expect(c.state.settings.global.throughMode == StrokeKinematics.throughTour)
+        #expect(c.state.playedSettings.global.throughMode == StrokeKinematics.throughPendulum, "what the stick plays")
+        c.commit(.brightness, 100)
+        c.flushPendingConfigSave()
+        #expect(store.saved.first?.global.throughMode == StrokeKinematics.throughTour)
+
+        let reflashed = FakeTransport(scenario: .normal)
+        _ = await connected(reflashed)
+        let through = reflashed.receivedCommands.compactMap { cmd -> Int? in
+            if case .write(.through, let v, _) = cmd { return v }; return nil
+        }
+        #expect(through == [StrokeKinematics.throughTour])
+
+        let picked = await connected(FakeTransport(scenario: .kin1Through))
+        picked.commit(.through, ThroughStyle.value(picking: .pendulum, for: picked.state))
+        picked.flushPendingConfigSave()
+        #expect(store.saved.first?.global.throughMode == StrokeKinematics.throughPendulum)
     }
 
     @Test func nothingToMoveSavesNothing() {

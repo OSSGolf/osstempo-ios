@@ -282,6 +282,13 @@ nonisolated enum AppReducer {
             return
         }
 
+        // A stick before kinematics 2 is sent the pendulum for a tour finish (`ThroughStyle.written`): its
+        // 0 agrees with the 2 held, which the configuration keeps for the reflashed stick.
+        let held = s.settings.global.throughMode
+        if param == .through, held != v, ThroughStyle.written(held, stickKin: s.stickKin) == v {
+            if s.pending[param] == nil { s.lastConfirmed[param] = held }
+            return
+        }
         if case .syncing = s.connection {
             if param.scope == .perMode {
                 s.syncBuffer[param] = v             // hold until mode lands (flushed at syncComplete)

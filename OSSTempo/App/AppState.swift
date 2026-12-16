@@ -220,12 +220,14 @@ nonisolated struct AppState: Equatable {
     /// `settings` as the connected stick plays them, for everything that describes the stroke (the
     /// strips, the glyphs, the derived follow-through time, the aiming dot's free LEDs, the strip
     /// handle, the pro-tempo match). Firmware without …0016 always holds impact speed after the ball,
-    /// whatever the app holds, so it is previewed as constant speed; firmware without …0019 plays
+    /// whatever the app holds, so it is previewed as constant speed; firmware before kinematics 2 plays
+    /// a tour finish held as the pendulum it is sent (`ThroughStyle.written`); firmware without …0019 plays
     /// one swing length, the full-swing default, whatever a configuration holds. Edits still read and
     /// write `settings`, so a configuration keeps its own values for a stick that has them.
     var playedSettings: TempoSettings {
         var s = settings
         if unsupportedParams.contains(.through) { s.global.throughMode = StrokeKinematics.throughConstant }
+        else { s.global.throughMode = ThroughStyle.written(s.global.throughMode, stickKin: stickKin) }
         if !swingSettable {
             for mode in Mode.allCases where mode.isSwing {
                 s.profiles[Int(mode.rawValue)].swingDeg = Profile.fullDefault.swingDeg
