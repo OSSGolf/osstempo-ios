@@ -128,6 +128,17 @@ nonisolated enum Param: CaseIterable, Sendable {
         }
     }
 
+    /// Whether the app sends this value to a stick in `mode`. The swing length moves nothing in a putt
+    /// and the reach nothing in a swing mode: the stick stores either and ignores it, so neither is
+    /// sent there. Every write path (an edit, a drag, a reset, an activation) goes through this.
+    func isWritten(in mode: Mode) -> Bool {
+        switch self {
+        case .swingDeg:  return mode.isSwing
+        case .reachLeds: return !mode.isSwing
+        default:         return true
+        }
+    }
+
     /// Only `control` (0006) carries the NOTIFY property / CCCD.
     var notifies: Bool { self == .control }
 }

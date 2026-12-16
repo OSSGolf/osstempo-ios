@@ -44,9 +44,9 @@ import Foundation
     }
 
     @Test func pastTwoSeventyTheStripSaysToUseTheSlider() {
-        #expect(StripFrame.dragHint(Self.full { $0.apply(270, for: .swingDeg) }) == nil)
-        #expect(StripFrame.dragHint(Self.full { $0.apply(271, for: .swingDeg) }) == "Use the slider for swings past 270°")
-        #expect(StripFrame.dragHint(TempoSettings()) == nil)
+        #expect(StripFrame.dragHint(Self.full { $0.apply(270, for: .swingDeg) }, swingReason: nil) == nil)
+        #expect(StripFrame.dragHint(Self.full { $0.apply(271, for: .swingDeg) }, swingReason: nil) == "Use the slider for swings past 270°")
+        #expect(StripFrame.dragHint(TempoSettings(), swingReason: nil) == nil)
     }
 
     @Test func theScaleLineIsTheFullSwings() {

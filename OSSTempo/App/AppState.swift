@@ -123,8 +123,45 @@ nonisolated struct AppState: Equatable {
     /// `kinematics(in:)` for the mode on screen.
     var kinematics: StickKinematics { kinematics(in: settings.mode) }
 
-    /// The inline notice for a stick whose stroke in `mode` differs from the preview, else nil.
-    func notice(in mode: Mode) -> String? { kinematics(in: mode).notice(in: mode) }
+    /// The inline notice for a stick whose stroke in `mode` differs from the preview, else nil. A stick
+    /// on kinematics 3 or later without the swing length is seen through the phone's old copy of its
+    /// characteristic list (it has one since kinematics 3), which says so in every mode.
+    func notice(in mode: Mode) -> String? {
+        let k = kinematics(in: mode)
+        if k == .newer { return k.notice(in: mode) }
+        if seesStaleCharacteristicList { return Self.staleCacheNotice }
+        return k.notice(in: mode)
+    }
+
+    static let staleCacheNotice = "This phone has an old copy of the stick's settings list. Turn Bluetooth off and on, then reconnect."
+    static let swingUnsupportedReason = "This stick's firmware predates the swing-length setting. Reflash it to change the swing length."
+
+    /// A stick new enough to have the swing length that the phone has not seen it on.
+    private var seesStaleCharacteristicList: Bool {
+        guard let stickKin else { return false }
+        return stickKin >= StrokeKinematics.fullKinematicsSince && unsupportedParams.contains(.swingDeg)
+    }
+
+    /// Whether the swing length can be set: always with no stick (an edit changes the preview and the
+    /// saved configuration), and on a stick only if it has …0019.
+    var swingSettable: Bool { !unsupportedParams.contains(.swingDeg) }
+
+    /// Whether an edit of `param` may change anything, here or on the stick. Only the swing length is
+    /// held back: a stick without it plays one length, and the app keeps the one it holds.
+    func editable(_ param: Param) -> Bool { param != .swingDeg || swingSettable }
+
+    /// Why the swing length cannot be set on the connected stick, or nil when it can.
+    var swingReason: String? {
+        guard !swingSettable else { return nil }
+        return seesStaleCharacteristicList ? Self.staleCacheNotice : Self.swingUnsupportedReason
+    }
+
+    /// Whether the follow-through time the app computes is the one the stick plays in `mode`: not on a
+    /// stick on another stroke model, nor in a swing mode on one without the swing length (its swing
+    /// is not the one the app holds).
+    func followTimeKnown(in mode: Mode) -> Bool {
+        kinematics(in: mode).timesMatchPreview && !(mode.isSwing && !swingSettable)
+    }
 
     var discovered: [DiscoveredDevice]
     var previewActive: Bool
@@ -160,14 +197,20 @@ nonisolated struct AppState: Equatable {
         )
     }
 
-    /// `settings` as the connected stick plays them, for everything that previews the stroke (the
-    /// strips, the glyphs, the derived follow-through time). Firmware without …0016 always holds
-    /// impact speed after the ball, whatever the app holds, so it is previewed as constant speed.
-    /// Edits still read and write `settings`.
+    /// `settings` as the connected stick plays them, for everything that describes the stroke (the
+    /// strips, the glyphs, the derived follow-through time, the aiming dot's free LEDs, the strip
+    /// handle, the pro-tempo match). Firmware without …0016 always holds impact speed after the ball,
+    /// whatever the app holds, so it is previewed as constant speed; firmware without …0019 plays
+    /// one swing length, the full-swing default, whatever a configuration holds. Edits still read and
+    /// write `settings`, so a configuration keeps its own values for a stick that has them.
     var playedSettings: TempoSettings {
-        guard unsupportedParams.contains(.through) else { return settings }
         var s = settings
-        s.global.throughMode = StrokeKinematics.throughConstant
+        if unsupportedParams.contains(.through) { s.global.throughMode = StrokeKinematics.throughConstant }
+        if !swingSettable {
+            for mode in Mode.allCases where mode.isSwing {
+                s.profiles[Int(mode.rawValue)].swingDeg = Profile.fullDefault.swingDeg
+            }
+        }
         return s
     }
 

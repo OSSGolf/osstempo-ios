@@ -123,7 +123,9 @@ struct TempoCard: View {
     let selectedProTempo: ProTempo?    // the entry the profile holds, ties broken by the last pick; nil = Custom
     let flipped: Bool                  // mirror the mini strip glyphs with the hero strip
     let throughSupported: Bool         // false on firmware older than the through-swing setting (…0016)
-    let kinematics: StickKinematics    // the connected stick's stroke against the preview's, in the mode shown
+    let notice: String?                // AppState.notice(in:) for the mode shown: the stick plays another stroke
+    let followTimeKnown: Bool          // AppState.followTimeKnown(in:): the derived follow time is the stick's
+    let swingSettable: Bool            // AppState.swingSettable: presets and Custom name the swing length
     let onDrag: (Param, Int) -> Void
     let onCommit: (Param, Int) -> Void
     let onPickThrough: (ThroughStyle) -> Void
@@ -159,7 +161,7 @@ struct TempoCard: View {
             rowDivider
             followThroughRow
             if settings.active.followMs > 0 { throughStyleRow }
-            if let notice = kinematics.notice(in: settings.mode) { KinematicsNotice(text: notice) }   // follow-through or not
+            if let notice { KinematicsNotice(text: notice) }   // follow-through or not
         }
     }
 
@@ -167,7 +169,9 @@ struct TempoCard: View {
 
     /// The picker's selection is derived from the active profile: an exact match (in full swing, with the
     /// entry's own top pause) shows that pro, anything else shows Custom with the live numbers.
-    private var proTempoLabel: String { ProTempo.pickerLabel(settings, preferring: selectedProTempo) }
+    private var proTempoLabel: String {
+        ProTempo.pickerLabel(settings, preferring: selectedProTempo, withSwing: swingSettable)
+    }
 
     /// A quick-set of pro tempos for the current mode. Choosing one applies it straight away.
     private var proTempoRow: some View {
@@ -270,7 +274,7 @@ struct TempoCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Follow-through").font(Fonts.label(.subheadline, weight: .medium))
-                    if on, kinematics.timesMatchPreview {   // another stroke model's time is not this one
+                    if on, followTimeKnown {   // another stroke model's time, or another swing's, is not this one
                         Text("\(StrokeKinematics.followDurationMs(settings)) ms")
                             .font(Fonts.readoutRegular(13))
                             .foregroundStyle(Theme.textSecondary)

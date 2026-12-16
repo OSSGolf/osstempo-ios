@@ -242,38 +242,44 @@ nonisolated enum ProTempo: String, CaseIterable, Identifiable, Sendable {
 
     /// Whether `profile` holds exactly this entry's numbers. In full swing the top pause, the swing
     /// length and the release count too, so a pro's back / down with any other of those is Custom.
-    func matches(_ profile: Profile) -> Bool {
+    /// `withSwing` false (a stick that cannot set the swing length) leaves the swing length out, as
+    /// the stick plays one length whichever entry was picked.
+    func matches(_ profile: Profile, withSwing: Bool = true) -> Bool {
         profile.backswingMs == backswingMs && profile.downswingMs == downswingMs
             && (mode == .putt
-                || (profile.topHoldMs == topHoldMs && profile.swingDeg == swingDeg && profile.release == release))
+                || (profile.topHoldMs == topHoldMs && (!withSwing || profile.swingDeg == swingDeg)
+                    && profile.release == release))
     }
 
     /// The `mode` entry whose numbers `profile` holds exactly, if any. When several entries hold the same
     /// numbers, `preferring` (the entry last picked) wins if it is one of them, else the first in list
     /// order. `preferring` never selects an entry the profile does not match.
-    static func matching(_ mode: Mode, _ profile: Profile, preferring: ProTempo? = nil) -> ProTempo? {
-        let matches = entries(for: mode).filter { $0.matches(profile) }
+    static func matching(_ mode: Mode, _ profile: Profile, preferring: ProTempo? = nil,
+                         withSwing: Bool = true) -> ProTempo? {
+        let matches = entries(for: mode).filter { $0.matches(profile, withSwing: withSwing) }
         if let preferring, matches.contains(preferring) { return preferring }
         return matches.first
     }
 
     /// The entry the active profile holds exactly, if any, with the same tie-break.
-    static func matching(_ settings: TempoSettings, preferring: ProTempo? = nil) -> ProTempo? {
-        matching(settings.mode, settings.active, preferring: preferring)
+    static func matching(_ settings: TempoSettings, preferring: ProTempo? = nil, withSwing: Bool = true) -> ProTempo? {
+        matching(settings.mode, settings.active, preferring: preferring, withSwing: withSwing)
     }
 
     /// What the picker shows when the profile matches no entry: "Custom · 670 / 305 ms" in a putt. A full
-    /// swing names its swing length too, and its release when that is not 100:
-    /// "Custom · 900 / 300 ms · 150 ms pause · 240° swing · release 55". Shared with the web page.
-    static func customLabel(_ mode: Mode, _ profile: Profile) -> String {
+    /// swing names its swing length too (unless `withSwing` is false), and its release when that is
+    /// not 100: "Custom · 900 / 300 ms · 150 ms pause · 240° swing · release 55". Shared with the web page.
+    static func customLabel(_ mode: Mode, _ profile: Profile, withSwing: Bool = true) -> String {
         guard mode == .full else { return "Custom · " + numbers(profile.backswingMs, profile.downswingMs) }
         return "Custom · " + numbers(profile.backswingMs, profile.downswingMs, pause: profile.topHoldMs)
-            + " · \(profile.swingDeg)° swing" + (profile.release != 100 ? " · release \(profile.release)" : "")
+            + (withSwing ? " · \(profile.swingDeg)° swing" : "")
+            + (profile.release != 100 ? " · release \(profile.release)" : "")
     }
 
     /// The picker's label: the matching entry (ties broken by `preferring`), else Custom with the live numbers.
-    static func pickerLabel(_ settings: TempoSettings, preferring: ProTempo? = nil) -> String {
-        matching(settings, preferring: preferring)?.label ?? customLabel(settings.mode, settings.active)
+    static func pickerLabel(_ settings: TempoSettings, preferring: ProTempo? = nil, withSwing: Bool = true) -> String {
+        matching(settings, preferring: preferring, withSwing: withSwing)?.label
+            ?? customLabel(settings.mode, settings.active, withSwing: withSwing)
     }
 
     /// Attribution shown under the picker.

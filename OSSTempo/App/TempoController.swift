@@ -53,9 +53,11 @@ final class TempoController {
     /// selects an entry the profile does not match. Observed, so the picker's label follows a pick.
     private(set) var lastPickedProTempo: [Mode: ProTempo] = [:]
 
-    /// The pro tempo the active profile holds, ties broken by the last pick in this mode; nil = Custom.
+    /// The pro tempo the stick plays, ties broken by the last pick in this mode; nil = Custom. On a
+    /// stick without the swing length the swing is left out of the match: it plays one length.
     var selectedProTempo: ProTempo? {
-        ProTempo.matching(state.settings, preferring: lastPickedProTempo[state.settings.mode])
+        ProTempo.matching(state.playedSettings, preferring: lastPickedProTempo[state.settings.mode],
+                          withSwing: state.swingSettable)
     }
 
     /// How a running training drill hears about the stick (see `DrillRunner`). Set by the runner.
@@ -696,6 +698,7 @@ final class TempoController {
     /// Commit a tunable. `puttDownswing` is what a putt backswing edit sets the downswing to: the
     /// ratio coupling for an ordinary edit, a pro's exact downswing for `applyProTempo`.
     private func commit(_ param: Param, _ value: Int, puttDownswing: Int?) {
+        guard state.editable(param) else { return }     // the stick plays one swing length: keep the app's
         let v = param == .aim2Led ? snapAim2Led(value) : value.clamped(to: param.clampRange)
         state.settings.apply(v, for: param)
         if canWrite(param) {
@@ -716,7 +719,7 @@ final class TempoController {
         }
         // The swing length moved the amber marker: re-snap the purple dot off it, as the stick does to
         // its own copy on this write, whether or not the dot is on, so the two stay the same.
-        if param == .swingDeg, state.settings.mode == .full {
+        if param == .swingDeg, state.settings.mode.isSwing {
             let snapped = snapAim2Led(state.settings.active.aim2Led)
             if snapped != state.settings.active.aim2Led { commit(.aim2Led, snapped) }
         }
@@ -725,6 +728,7 @@ final class TempoController {
 
     /// Live drag of a tunable (throttled trailing-edge).
     func drag(_ param: Param, _ value: Int) {
+        guard state.editable(param) else { return }
         let derived = coupledPuttDownswing(param, value)        // from the values BEFORE this tick
         let v = param == .aim2Led ? snapAim2Led(value) : value.clamped(to: param.clampRange)
         state.settings.apply(v, for: param)
@@ -738,9 +742,11 @@ final class TempoController {
 
     /// Whether a write for `param` can go to the connected stick. A stick whose firmware lacks an
     /// optional characteristic still takes every other write: loading a configuration or resetting
-    /// to defaults must skip the one it does not have, not fail and raise a write error for it.
+    /// to defaults must skip the one it does not have, not fail and raise a write error for it. And
+    /// a value that moves nothing in the mode the stick is in is not sent (`Param.isWritten(in:)`):
+    /// every write, single or bulk, comes through here, after the mode it is for is set.
     private func canWrite(_ param: Param) -> Bool {
-        isDeviceConnected && !state.unsupportedParams.contains(param)
+        isDeviceConnected && !state.unsupportedParams.contains(param) && param.isWritten(in: state.settings.mode)
     }
 
     // MARK: Tempo (putt ratio coupling, pro presets)
@@ -1102,7 +1108,7 @@ final class TempoController {
     func snapAim2Led(_ requested: Int) -> Int {
         let range = Param.aim2Led.clampRange
         let v = requested.clamped(to: range)
-        let occupied = VisualizerModel.occupiedLeds(state.settings)
+        let occupied = VisualizerModel.occupiedLeds(state.playedSettings)    // the stick's own amber
         if !occupied.contains(v) { return v }
         let dir = requested >= state.settings.active.aim2Led ? 1 : -1
         let span = range.upperBound - range.lowerBound
@@ -1313,20 +1319,22 @@ final class TempoController {
     /// (`StripGeometry.handleParam`), with the stick in preview so it shows the new amber. A swing
     /// past 270° does not drag (the slider sets it).
     func beginStripDrag() {
-        guard StripGeometry.handleDraggable(state.settings) else { return }
-        dragAboveShaftParallel = StripGeometry.dragsAboveShaftParallel(swingDeg: state.settings.active.swingDeg)
-        beginReachPreview(for: StripGeometry.handleParam(state.settings))
+        let s = state.playedSettings
+        guard StripGeometry.handleDraggable(s), state.editable(StripGeometry.handleParam(s)) else { return }
+        dragAboveShaftParallel = StripGeometry.dragsAboveShaftParallel(swingDeg: s.active.swingDeg)
+        beginReachPreview(for: StripGeometry.handleParam(s))
     }
 
     /// The strip's drag moved to `x`, a fraction of the strip's width as drawn (mirrored with the stick).
     func moveStripDrag(toXFrac x: Double) {
         let geometry = StripGeometry(flipped: state.flip != 0)
-        updateReach(geometry.handleValue(fromX: x, width: 1, state.settings, aboveShaftParallel: dragAboveShaftParallel))
+        updateReach(geometry.handleValue(fromX: x, width: 1, state.playedSettings, aboveShaftParallel: dragAboveShaftParallel))
     }
 
     /// VoiceOver's step on the strip (`StripGeometry.handleStep`), as one ordinary commit: no preview.
     func stepStripHandle(up: Bool) {
-        commit(StripGeometry.handleParam(state.settings), StripGeometry.handleStep(state.settings, up: up))
+        let s = state.playedSettings
+        commit(StripGeometry.handleParam(s), StripGeometry.handleStep(s, up: up))
     }
 
     // MARK: Intents — reach preview (hero strip drag)
@@ -1358,12 +1366,12 @@ final class TempoController {
     /// The drag moved: the dragged param (`beginReachPreview(for:)`) takes `value`, clamped, at once
     /// on screen and throttled to the stick. Committed when the drag ends.
     func updateReach(_ value: Int) {
-        guard state.reachDragActive else { return }
+        guard state.reachDragActive, state.editable(dragParam) else { return }
         let p = dragParam
         let v = value.clamped(to: p.clampRange)
         lastReachDrag = v
         state.settings.active.setValue(v, for: p)
-        if isDeviceConnected {
+        if canWrite(p) {
             let token = mintAndTrack(p, v)
             writeScheduler.throttle(p, v, token)
         }

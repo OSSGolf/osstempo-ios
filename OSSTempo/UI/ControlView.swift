@@ -39,6 +39,8 @@ struct ControlView: View {
 
     private var state: AppState { controller.state }
     private var s: TempoSettings { state.settings }
+    /// What the stick plays (`AppState.playedSettings`): what every picture and readout of the stroke shows.
+    private var played: TempoSettings { state.playedSettings }
     private var activeConfig: Configuration? { controller.activeConfiguration }
     private var syncing: Bool { if case .syncing = state.connection { return true } else { return false } }
     private var controlsEnabled: Bool { !state.reachDragActive && !syncing }
@@ -67,13 +69,14 @@ struct ControlView: View {
 
                     SectionCard {
                         StripView(
-                            settings: state.playedSettings,
+                            settings: played,
                             control: state.control,
                             reachDragActive: state.reachDragActive,
                             onReachBegin: { controller.beginStripDrag() },
                             onReachChange: { controller.moveStripDrag(toXFrac: $0) },
                             onReachEnd: { controller.endReachPreview() },
                             onReachAdjust: { controller.stepStripHandle(up: $0) },
+                            swingReason: state.swingReason,
                             railsLit: s.global.railsLit != 0,
                             tailLeds: shownTailLeds,
                             flipped: state.flip != 0,
@@ -115,11 +118,13 @@ struct ControlView: View {
                         GreenCard(controller: controller)
                     }
 
-                    TempoCard(settings: state.playedSettings,
+                    TempoCard(settings: played,
                               selectedProTempo: controller.selectedProTempo,
                               flipped: state.flip != 0,
                               throughSupported: !state.unsupportedParams.contains(.through),
-                              kinematics: state.kinematics(in: s.mode),
+                              notice: state.notice(in: s.mode),
+                              followTimeKnown: state.followTimeKnown(in: s.mode),
+                              swingSettable: state.swingSettable,
                               onDrag: { controller.drag($0, $1) },
                               onCommit: { controller.commit($0, $1) },
                               onPickThrough: { controller.commit(.through, ThroughStyle.value(picking: $0, for: state)) },
@@ -223,7 +228,7 @@ struct ControlView: View {
 
     private var shapeSection: some View {
         SectionCard("Shape") {
-            paramRow(.swingDeg, "Swing length", s.active.swingDeg, Param.swingDeg.clampRange, unit: "°")
+            swingRow
             Button(FullSwingIntro.link) { swingIntroReopened = true; swingIntroAsks += 1 }
                 .font(Fonts.label(.footnote, weight: .medium))
                 .foregroundStyle(Theme.green)
@@ -232,6 +237,21 @@ struct ControlView: View {
             paramRow(.release, "Release", s.active.release, 0...100)
             rowDivider
             paramRow(.topHoldMs, "Top hold", s.active.topHoldMs, 0...2000, unit: "ms")
+        }
+    }
+
+    /// The swing length, held at what the stick plays, with the reason, on a stick that cannot set it.
+    @ViewBuilder private var swingRow: some View {
+        let reason = state.swingReason
+        VStack(spacing: 6) {
+            paramRow(.swingDeg, "Swing length", played.active.swingDeg, Param.swingDeg.clampRange, unit: "°")
+                .disabled(reason != nil)
+                .opacity(reason != nil ? 0.55 : 1)
+            if let reason {
+                Text(reason)
+                    .font(.caption2).foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
         }
     }
 
@@ -410,9 +430,9 @@ struct ControlView: View {
 
     private func glyph(_ p: Param) -> StripGlyph {
         StripGlyph(aspect: p.glyphAspect,
-                   amberFrac: StripGlyph.amberFrac(amberLed: VisualizerModel.amberLed(s)),
+                   amberFrac: StripGlyph.amberFrac(amberLed: VisualizerModel.amberLed(played)),
                    // The finish hold rests where the stroke ends: on the ball with no follow-through.
-                   finishFrac: s.active.followMs > 0 ? StripGlyph.finishFrac(state.playedSettings) : 0.5,
+                   finishFrac: s.active.followMs > 0 ? StripGlyph.finishFrac(played) : 0.5,
                    flipped: state.flip != 0,
                    showExtent: s.mode == .full,
                    brightnessFrac: Double(s.global.brightness) / 255.0)

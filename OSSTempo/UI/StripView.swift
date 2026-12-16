@@ -36,9 +36,17 @@ nonisolated enum StripFrame {
         return ("\(swing)°", VisualizerModel.swingTopWords(swing))
     }
 
-    /// Why the handle does not move, when it does not: a swing past 270 degrees.
-    static func dragHint(_ s: TempoSettings) -> String? {
-        StripGeometry.handleDraggable(s) ? nil : "Use the slider for swings past 270°"
+    /// Whether the handle can be dragged: not past 270 degrees, nor in a swing mode on a stick that
+    /// cannot set the swing length (`swingReason`, AppState.swingReason).
+    static func handleEnabled(_ s: TempoSettings, swingReason: String?) -> Bool {
+        StripGeometry.handleDraggable(s) && !(s.mode.isSwing && swingReason != nil)
+    }
+
+    /// Why the handle does not move, when it does not: the stick cannot set the swing length, or a
+    /// swing past 270 degrees.
+    static func dragHint(_ s: TempoSettings, swingReason: String?) -> String? {
+        if s.mode.isSwing, let swingReason { return swingReason }
+        return StripGeometry.handleDraggable(s) ? nil : "Use the slider for swings past 270°"
     }
 
     /// The line under a swing mode's strip: how big the drawing is. Nil in a putt.
@@ -77,6 +85,7 @@ struct StripView: View {
     let onReachChange: (Double) -> Void   // the drag's position, as a fraction of the strip's width
     let onReachEnd: () -> Void
     let onReachAdjust: (Bool) -> Void  // VoiceOver: one atomic step up (true) or down (no drag state)
+    var swingReason: String? = nil     // AppState.swingReason: why a swing mode's handle is held
     var railsLit: Bool = true
     var tailLeds: Int                  // comet tail the stick is drawing (no default, same reason as `flipped`)
     /// Mirror the drawn strip end-for-end, matching a stick running in the reversed orientation.
@@ -117,6 +126,7 @@ struct StripView: View {
         .accessibilityLabel(StripFrame.accessibilityLabel(rows: stickRows, settings))
         .accessibilityValue(VisualizerModel.accessibilitySummary(settings, control, flipped: flipped))
         .accessibilityIdentifier(A11yID.reachHandle)
+        .accessibilityHint(StripFrame.dragHint(settings, swingReason: swingReason) ?? "")
         .accessibilityAdjustableAction { direction in
             // One atomic step (StripGeometry.handleStep: the reach by 1, the swing by 5, clamped) —
             // never enters the drag-disable/preview state, so a VoiceOver adjust can't strand
@@ -283,7 +293,7 @@ struct StripView: View {
             .onChanged { g in
                 if !dragging && !dragRejected {
                     let handleX = width * geo.handleXFrac(settings)
-                    if abs(g.startLocation.x - handleX) <= Self.grabRadius, StripGeometry.handleDraggable(settings) {
+                    if abs(g.startLocation.x - handleX) <= Self.grabRadius, StripFrame.handleEnabled(settings, swingReason: swingReason) {
                         dragging = true
                         onReachBegin()
                     } else {
@@ -338,7 +348,7 @@ struct StripView: View {
                         .accessibilityIdentifier(A11yID.offIndicator)
                 }
             }
-            if let hint = StripFrame.dragHint(settings) {
+            if let hint = StripFrame.dragHint(settings, swingReason: swingReason) {
                 Text(hint).font(.caption2).foregroundStyle(Theme.textSecondary)
             }
         }
