@@ -295,7 +295,7 @@ import Foundation
                          deviceControl: Control = .loop, deviceAutoOff: Int = 0) async -> Rig {
         let fake = FakeTransport(scenario: scenario, deviceControl: deviceControl, deviceAutoOff: deviceAutoOff)
         let scheduler = ManualScheduler()
-        let defaults = ThrowawayDefaults()
+        let defaults = ThrowawayDefaults.make()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         let c = TempoController(transport: fake, scheduler: scheduler, defaults: defaults,
                                 store: FakeConfigurationStore(), testMode: true, now: { scheduler.date })

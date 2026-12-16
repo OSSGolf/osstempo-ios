@@ -173,7 +173,7 @@ import Foundation
     /// A throwaway suite on putt model 1 whose full-swing model is already current, so only the putt
     /// migration runs (the full-swing one has its own tests, and the combined case below sets both).
     private static func freshDefaults() -> UserDefaults {
-        let defaults = ThrowawayDefaults()
+        let defaults = ThrowawayDefaults.make()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         defaults.set(FullModelMigration.currentVersion, forKey: TempoController.Keys.fullModelVersion)
         return defaults

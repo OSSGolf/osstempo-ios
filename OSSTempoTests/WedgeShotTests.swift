@@ -219,7 +219,7 @@ import Foundation
                       activeID: UUID? = nil) -> (TempoController, FakeTransport, FakeConfigurationStore) {
         let fake = FakeTransport(scenario: scenario)
         let scheduler = ManualScheduler()
-        let defaults = ThrowawayDefaults()
+        let defaults = ThrowawayDefaults.make()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         if let activeID { defaults.set(activeID.uuidString, forKey: TempoController.Keys.activeConfigID) }
         let c = TempoController(transport: fake, scheduler: scheduler, defaults: defaults,

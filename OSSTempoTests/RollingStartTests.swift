@@ -414,7 +414,7 @@ import Foundation
 
     private func connect(_ scenario: FakeTransport.Scenario = .normal) async -> (TempoController, FakeTransport) {
         let fake = FakeTransport(scenario: scenario)
-        let defaults = ThrowawayDefaults()
+        let defaults = ThrowawayDefaults.make()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         let c = TempoController(transport: fake, scheduler: ManualScheduler(), defaults: defaults,
                                 store: FakeConfigurationStore(), testMode: true)

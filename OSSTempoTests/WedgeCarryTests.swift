@@ -221,7 +221,7 @@ private enum CarryVectors {
     private func rig(_ scenario: FakeTransport.Scenario = .normal, defaults existing: UserDefaults? = nil) -> Rig {
         let fake = FakeTransport(scenario: scenario)
         let scheduler = ManualScheduler()
-        let defaults = existing ?? ThrowawayDefaults()
+        let defaults = existing ?? ThrowawayDefaults.make()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         let c = TempoController(transport: fake, scheduler: scheduler, defaults: defaults,
                                 store: FakeConfigurationStore(), testMode: true, now: { scheduler.date })

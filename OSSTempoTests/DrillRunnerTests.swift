@@ -38,7 +38,7 @@ private final class RecordingCues: DrillCues {
     private func makeRig(_ scenario: FakeTransport.Scenario = .normal) -> Rig {
         let fake = FakeTransport(scenario: scenario)
         let scheduler = ManualScheduler()
-        let defaults = ThrowawayDefaults()
+        let defaults = ThrowawayDefaults.make()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         // One virtual clock for timers and dates alike, so a phase's end is exact and moves only
         // with `advance(by:)`.

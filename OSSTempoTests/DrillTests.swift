@@ -177,7 +177,7 @@ private struct SplitMix64: RandomNumberGenerator {
 @Suite(.throwawayDefaults) struct DrillLibraryTests {
 
     @Test func startsOnTheLadderWithCallOutsOn() {
-        let lib = DrillLibrary.load(ThrowawayDefaults())
+        let lib = DrillLibrary.load(ThrowawayDefaults.make())
         #expect(lib == .default)
         #expect(lib.pick == .builtIn(0))
         #expect(lib.speak)
@@ -222,7 +222,7 @@ private struct SplitMix64: RandomNumberGenerator {
 
     @Test func oldLibrariesLoadWithAutoTempos() {
         // A store written before tempos existed: no "tempo" on any set.
-        let defaults = ThrowawayDefaults()
+        let defaults = ThrowawayDefaults.make()
         let json = #"{"current":{"name":"Mine","sets":[{"feet":3,"reps":10},{"feet":12,"reps":5}],"rounds":2,"#
             + #""shuffle":false,"breakSeconds":5},"saved":[{"name":"Old","sets":[{"feet":4,"reps":3}],"rounds":1,"#
             + #""shuffle":true,"breakSeconds":0}],"speak":true}"#
@@ -245,7 +245,7 @@ private struct SplitMix64: RandomNumberGenerator {
     }
 
     @Test func roundTripsAndCleansWhatItLoads() throws {
-        let defaults = ThrowawayDefaults()
+        let defaults = ThrowawayDefaults.make()
         var lib = DrillLibrary.default
         lib.speak = false
         lib.current.sets[0].tempo = .preset(.roberts)

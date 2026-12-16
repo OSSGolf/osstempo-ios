@@ -26,7 +26,7 @@ import Foundation
         -> (TempoController, FakeTransport, ManualScheduler, FakeConfigurationStore) {
         let fake = FakeTransport(scenario: scenario)
         let scheduler = ManualScheduler()
-        let defaults = ThrowawayDefaults()
+        let defaults = ThrowawayDefaults.make()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         let c = TempoController(transport: fake, scheduler: scheduler, defaults: defaults,
                                 store: store, testMode: true, now: { scheduler.date })
@@ -979,7 +979,7 @@ import Foundation
     }
 
     @Test func puttLengthsSurviveARelaunch() {
-        let defaults = ThrowawayDefaults()
+        let defaults = ThrowawayDefaults.make()
         func launch() -> TempoController {
             TempoController(transport: FakeTransport(scenario: .normal), scheduler: ManualScheduler(),
                             defaults: defaults, store: FakeConfigurationStore(), testMode: true)

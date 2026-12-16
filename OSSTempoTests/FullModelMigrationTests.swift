@@ -72,7 +72,7 @@ import Foundation
     /// A throwaway suite with no full-swing model recorded (version 2) and the putt model current, so
     /// only the full-swing migration runs.
     private static func freshDefaults() -> UserDefaults {
-        let defaults = ThrowawayDefaults()
+        let defaults = ThrowawayDefaults.make()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         defaults.set(PuttDistance.modelVersion, forKey: TempoController.Keys.puttModelVersion)
         return defaults

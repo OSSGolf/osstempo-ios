@@ -232,7 +232,7 @@ private final class SilentCues: DrillCues {
 
     /// A fresh install, or one with `configs` stored (on putt model 2) and `active` loaded.
     private func world(_ configs: [Configuration] = [], active: UUID? = nil) -> World {
-        let defaults = ThrowawayDefaults()
+        let defaults = ThrowawayDefaults.make()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         if !configs.isEmpty {
             defaults.set(PuttDistance.modelVersion, forKey: TempoController.Keys.puttModelVersion)

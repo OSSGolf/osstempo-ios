@@ -6,25 +6,22 @@
 //  when the test ends, so a run leaves no preferences file behind and no test needs a `defer`.
 //  A suite that makes them carries the `.throwawayDefaults` trait, which removes every domain its
 //  tests made as each test ends; that holds even when a controller outlives its test (a timer task
-//  still suspended on the ManualScheduler keeps it, and with it the defaults, alive). Without the
-//  trait the domain is removed when the last reference to the defaults goes.
+//  still suspended on the ManualScheduler keeps it, and with it the defaults, alive). Made outside
+//  such a suite, the test records an issue.
 //
 
 import Foundation
 import Testing
 
-nonisolated final class ThrowawayDefaults: UserDefaults, @unchecked Sendable {
-    /// The suite's name, unique to this instance.
-    let name: String
-
-    init() {
+nonisolated enum ThrowawayDefaults {
+    /// A fresh suite for the current test, removed from disk when the test ends.
+    static func make(sourceLocation: SourceLocation = #_sourceLocation) -> UserDefaults {
         let name = "test-\(UUID().uuidString)"
-        self.name = name
-        super.init(suiteName: name)!
-        Self.made?.add(name)
+        if let made { made.add(name) } else {
+            Issue.record("ThrowawayDefaults needs the suite's .throwawayDefaults trait", sourceLocation: sourceLocation)
+        }
+        return UserDefaults(suiteName: name)!
     }
-
-    deinit { removePersistentDomain(forName: name) }
 
     /// The names made inside the current test, when its suite has the trait.
     @TaskLocal fileprivate static var made: Made?
@@ -33,9 +30,8 @@ nonisolated final class ThrowawayDefaults: UserDefaults, @unchecked Sendable {
         private let lock = NSLock()
         private var names: [String] = []
         func add(_ name: String) { lock.withLock { names.append(name) } }
-        func removeAll() {
-            for name in lock.withLock({ names }) { UserDefaults.standard.removePersistentDomain(forName: name) }
-        }
+        var all: [String] { lock.withLock { names } }
+        func removeAll() { for name in all { UserDefaults.standard.removePersistentDomain(forName: name) } }
     }
 }
 
@@ -59,7 +55,7 @@ nonisolated extension Trait where Self == ThrowawayDefaultsTrait {
 
 @Suite struct ThrowawayDefaultsTests {
 
-    private final class Box: @unchecked Sendable { var defaults: ThrowawayDefaults? }
+    private final class Box: @unchecked Sendable { var kept: (UserDefaults, String)? }
 
     /// What a suite holds on disk (a removed domain reads back empty, not nil).
     private static func stored(_ name: String) -> [String: Any] { UserDefaults.standard.persistentDomain(forName: name) ?? [:] }
@@ -69,12 +65,14 @@ nonisolated extension Trait where Self == ThrowawayDefaultsTrait {
     @Test func aTestsDomainsGoWhenItEndsThoughTheDefaultsLiveOn() async throws {
         let box = Box()
         try await ThrowawayDefaultsTrait().provideScope(for: try #require(Test.current), testCase: Test.Case.current) {
-            let d = ThrowawayDefaults()
+            let d = ThrowawayDefaults.make()
             d.set(true, forKey: "x")
-            #expect(!Self.stored(d.name).isEmpty)
-            box.defaults = d
+            let name = try #require(ThrowawayDefaults.made?.all.last)
+            #expect(!Self.stored(name).isEmpty)
+            box.kept = (d, name)
         }
-        let d = try #require(box.defaults)
-        #expect(Self.stored(d.name).isEmpty)
+        let (d, name) = try #require(box.kept)
+        #expect(Self.stored(name).isEmpty)
+        #expect(d.object(forKey: "x") == nil)
     }
 }
