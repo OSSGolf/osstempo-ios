@@ -2,9 +2,9 @@
 //  ControlView.swift
 //  OSSTempo
 //
-//  The main instrument screen: status header, mode, the hero strip (reach), the
-//  transport, and the tunable sections. Disabled while syncing; mode/transport are
-//  additionally disabled during a reach drag.
+//  The main instrument screen: status header, mode, the hero strip (the putt's reach, a swing's
+//  length), the transport, and the tunable sections. Disabled while syncing; mode/transport are
+//  additionally disabled during a strip drag.
 //
 
 import SwiftUI
@@ -56,14 +56,20 @@ struct ControlView: View {
                         settings: state.playedSettings,
                         control: state.control,
                         reachDragActive: state.reachDragActive,
-                        onReachBegin: { controller.beginReachPreview() },
-                        onReachChange: { controller.updateReach($0) },
+                        onReachBegin: { controller.beginStripDrag() },
+                        onReachChange: { controller.moveStripDrag(toXFrac: $0) },
                         onReachEnd: { controller.endReachPreview() },
-                        onReachAdjust: { controller.commit(.reachLeds, $0) },
+                        onReachAdjust: { controller.stepStripHandle(up: $0) },
                         railsLit: s.global.railsLit != 0,
                         tailLeds: shownTailLeds,
                         flipped: state.flip != 0,
                         stickCount: controller.state.displayedStickCount)   // honesty-gated N (same source as the chip)
+                    if let scale = StripFrame.scaleLine(s.mode) {
+                        Text(scale)
+                            .font(.caption2).foregroundStyle(Theme.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                    }
                     rowDivider
                     flipRow
                 }
@@ -198,6 +204,8 @@ struct ControlView: View {
 
     private var shapeSection: some View {
         SectionCard("Shape") {
+            paramRow(.swingDeg, "Swing length", s.active.swingDeg, Param.swingDeg.clampRange, unit: "°")
+            rowDivider
             paramRow(.release, "Release", s.active.release, 0...100)
             rowDivider
             paramRow(.topHoldMs, "Top hold", s.active.topHoldMs, 0...2000, unit: "ms")

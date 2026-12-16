@@ -2,23 +2,81 @@
 //  StripView.swift
 //  OSSTempo
 //
-//  The hero strip: a thin renderer over VisualizerModel. Draws 144 faint dots,
-//  the per-mode reference dots, an animated comet (driven by StrokeKinematics),
-//  and a draggable amber reach handle. The handle is the reach control — a drag
-//  within its grab radius enters preview on first movement; taps elsewhere are
-//  ignored (no accidental reach change). Respects Reduce Motion.
+//  The hero strip: a thin renderer over VisualizerModel and StripGeometry. Draws 144 faint dots,
+//  the per-mode reference dots, an animated comet (driven by StrokeKinematics; in the swing modes the
+//  stick's own frame, with its swept span), and a draggable amber handle. The handle is the putt's
+//  reach control and the swing modes' swing-length control — a drag within its grab radius enters
+//  preview on first movement; taps elsewhere are ignored (no accidental change). Respects Reduce Motion.
+//  What it draws and says is decided by the pure `StripFrame` below and by StripGeometry.
 //
 
 import SwiftUI
+
+/// The strip's words and its markers at an instant: pure, so they are unit-tested.
+nonisolated enum StripFrame {
+    /// The strip's VoiceOver label: what it shows, and what its adjustable action sets.
+    static func accessibilityLabel(rows: Int, _ s: TempoSettings) -> String {
+        let control = s.mode == .full ? "swing-length control" : "reach control"
+        return rows > 1 ? "Stroke visualizer for \(rows) sticks and \(control)" : "Stroke visualizer and \(control)"
+    }
+
+    /// The legend under the strip, in marker order: the putt's ball and top; the swing modes' ball,
+    /// top and the red strip ends (shaft parallel, back and through).
+    static func legend(_ mode: Mode) -> [(role: RefDot.Role, label: String)] {
+        switch mode {
+        case .putt: return [(.impact, "Impact"), (.top, "Top of backswing")]
+        case .full: return [(.impact, "Ball"), (.top, "Top of backswing"), (.extentNear, "Shaft parallel to the ground")]
+        }
+    }
+
+    /// The swing modes' readout: "Swing 268°" and where the top lands, "top of backswing 26 LEDs past
+    /// the ball". LEDs only: the swing strip is a scale drawing, so centimetres would mislead.
+    static func swingReadout(_ s: TempoSettings) -> (value: String, words: String) {
+        let swing = StrokeKinematics.clampSwing(s.active.swingDeg)
+        return ("\(swing)°", VisualizerModel.swingTopWords(swing))
+    }
+
+    /// Why the handle does not move, when it does not: a swing past 270 degrees.
+    static func dragHint(_ s: TempoSettings) -> String? {
+        StripGeometry.handleDraggable(s) ? nil : "Use the slider for swings past 270°"
+    }
+
+    /// The line under a swing mode's strip: how big the drawing is. Nil in a putt.
+    static func scaleLine(_ mode: Mode) -> String? {
+        switch mode {
+        case .putt: return nil
+        case .full: return "Full swing is drawn to scale: about a third of life size for a driver, half for a wedge."
+        }
+    }
+
+    /// The markers drawn at the animation's clock `t` while the stroke runs. A swing mode shows the
+    /// stick's frame for that instant, whose time is the start of its 8 ms grid slot, so the purple
+    /// aiming dot appears with the comet's frame, never a few ms ahead of it; the putt's are still.
+    static func markers(at t: TimeInterval, _ s: TempoSettings) -> [RefDot] {
+        let cycle = StrokeKinematics.cycleDuration(s)
+        guard s.mode == .full, cycle > 0 else { return VisualizerModel.referenceDots(s) }
+        var tt = t.truncatingRemainder(dividingBy: cycle)
+        if tt < 0 { tt += cycle }
+        let frameNs = Int64(StripGeometry.frameMs) * 1_000_000
+        let slot = Int64((tt * 1e9).rounded()) / frameNs              // whole ns, so a slot's start is exact
+        return VisualizerModel.referenceDots(s, atMs: Double(slot * Int64(StripGeometry.frameMs)))
+    }
+}
+
+/// The time of the last displayed frame, for the next frame's swept span. A reference the Canvas
+/// reads and replaces as it draws, so drawing never mutates observed state.
+private final class FrameClock {
+    var last: TimeInterval?
+}
 
 struct StripView: View {
     let settings: TempoSettings
     let control: Control
     let reachDragActive: Bool
-    let onReachBegin: () -> Void
-    let onReachChange: (Int) -> Void
+    let onReachBegin: () -> Void       // the handle's drag starts (the reach, or a swing mode's swing length)
+    let onReachChange: (Double) -> Void   // the drag's position, as a fraction of the strip's width
     let onReachEnd: () -> Void
-    let onReachAdjust: (Int) -> Void   // VoiceOver: atomic ±1 commit (no drag state)
+    let onReachAdjust: (Bool) -> Void  // VoiceOver: one atomic step up (true) or down (no drag state)
     var railsLit: Bool = true
     var tailLeds: Int                  // comet tail the stick is drawing (no default, same reason as `flipped`)
     /// Mirror the drawn strip end-for-end, matching a stick running in the reversed orientation.
@@ -32,9 +90,11 @@ struct StripView: View {
                                        // set reads as multiple sticks even though they animate identically.
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var cycleStart: Date = .now
     @State private var dragging = false
     @State private var dragRejected = false
+    @State private var frameClock = FrameClock()
 
     private static let ledCount = StrokeKinematics.ledCount
     private static let grabRadius: CGFloat = 20
@@ -54,18 +114,19 @@ struct StripView: View {
             reachReadout
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(stickRows > 1 ? "Stroke visualizer for \(stickRows) sticks and reach control"
-                                          : "Stroke visualizer and reach control")
+        .accessibilityLabel(StripFrame.accessibilityLabel(rows: stickRows, settings))
         .accessibilityValue(VisualizerModel.accessibilitySummary(settings, control, flipped: flipped))
         .accessibilityIdentifier(A11yID.reachHandle)
         .accessibilityAdjustableAction { direction in
-            // Atomic ±1 commit — never enters the drag-disable/preview state, so a
-            // VoiceOver adjust can't strand mode/transport or leave control in preview.
-            let next = (direction == .increment ? settings.active.reachLeds + 1 : settings.active.reachLeds - 1)
-                .clamped(to: Param.reachLeds.clampRange)
-            onReachAdjust(next)
+            // One atomic step (StripGeometry.handleStep: the reach by 1, the swing by 5, clamped) —
+            // never enters the drag-disable/preview state, so a VoiceOver adjust can't strand
+            // mode/transport or leave control in preview.
+            onReachAdjust(direction == .increment)
         }
-        .onChange(of: control) { _, _ in cycleStart = .now }   // reset phase only on run-state change
+        .onChange(of: control) { _, _ in cycleStart = .now; frameClock.last = nil }   // reset phase only on run-state change
+        // The span covers the time since the last displayed frame; after a jump it starts again.
+        .onChange(of: settings) { _, _ in frameClock.last = nil }
+        .onChange(of: scenePhase) { _, _ in frameClock.last = nil }
         .onChange(of: reachDragActive) { _, active in
             if !active { dragging = false; dragRejected = false }   // safety-net teardown resets local drag state
         }
@@ -88,11 +149,13 @@ struct StripView: View {
                     TimelineView(.animation) { timeline in
                         Canvas { ctx, size in
                             let elapsed = timeline.date.timeIntervalSince(cycleStart)
-                            drawSticks(ctx, size, comet: elapsed, rows: n)
+                            let sweep = StripGeometry.sweptSpan(from: frameClock.last ?? elapsed, to: elapsed, settings)
+                            frameClock.last = elapsed
+                            drawSticks(ctx, size, comet: elapsed, sweep: sweep, rows: n)
                         }
                     }
                 } else {
-                    Canvas { ctx, size in drawSticks(ctx, size, comet: nil, rows: n) }
+                    Canvas { ctx, size in drawSticks(ctx, size, comet: nil, sweep: nil, rows: n) }
                 }
                 reachHandle(width: geo.size.width, midY: primaryMidY)
             }
@@ -107,7 +170,9 @@ struct StripView: View {
 
     /// Draw `rows` identical strips (a synced set moves in lockstep), one per vertical band. Each band
     /// gets a faint divider above it (except the first) so the rows read as separate sticks.
-    private func drawSticks(_ ctx: GraphicsContext, _ size: CGSize, comet elapsed: TimeInterval?, rows: Int) {
+    /// `sweep` is the swing modes' frame for `elapsed` (one per displayed frame, shared by every band).
+    private func drawSticks(_ ctx: GraphicsContext, _ size: CGSize, comet elapsed: TimeInterval?,
+                            sweep: StripGeometry.Sweep?, rows: Int) {
         let bandH = size.height / Double(rows)
         for i in 0..<rows {
             if i > 0 {   // hairline separator between sticks
@@ -115,7 +180,7 @@ struct StripView: View {
                 ctx.stroke(Path { p in p.move(to: CGPoint(x: 10, y: y)); p.addLine(to: CGPoint(x: size.width - 10, y: y)) },
                            with: .color(Theme.hairline.opacity(0.5)), lineWidth: 0.5)
             }
-            draw(ctx, size, comet: elapsed, midY: bandH * (Double(i) + 0.5))
+            draw(ctx, size, comet: elapsed, sweep: sweep, midY: bandH * (Double(i) + 0.5))
         }
     }
 
@@ -123,7 +188,8 @@ struct StripView: View {
     /// (Domain) so it is unit-testable without standing up a View.
     private var geo: StripGeometry { StripGeometry(flipped: flipped) }
 
-    private func draw(_ ctx: GraphicsContext, _ size: CGSize, comet elapsed: TimeInterval?, midY: Double) {
+    private func draw(_ ctx: GraphicsContext, _ size: CGSize, comet elapsed: TimeInterval?,
+                      sweep: StripGeometry.Sweep?, midY: Double) {
         // Faint dot bed: the unlit LEDs. With the stick off it is all there is to draw.
         let stickOff: Bool = { if case .dark = visualizerMode { return true } else { return false } }()
         for i in 0..<Self.ledCount {
@@ -139,7 +205,8 @@ struct StripView: View {
         let railsVisible = !animating || railsLit
         let showRefs: Bool = { if case .staticBall = visualizerMode { return false } else { return true } }()
         if showRefs {
-            for dot in VisualizerModel.referenceDots(settings) where railsVisible || dot.role == .aim2 {
+            let dots = elapsed.map { StripFrame.markers(at: $0, settings) } ?? VisualizerModel.referenceDots(settings)
+            for dot in dots where railsVisible || dot.role == .aim2 {
                 let x = size.width * geo.xFrac(ledFromCenter: Double(dot.ledFromCenter))
                 ctx.fill(circle(x, midY, 4), with: .color(color(for: dot.role)))
             }
@@ -152,8 +219,17 @@ struct StripView: View {
         // Comet, clipped to the active segment's bounds (mirrors the firmware bounding). The whole
         // composition lives in StripGeometry so the LED-space contract is enforced where it is
         // chosen — see that type's header for the three ways doing it here would break when mirrored.
-        // It is empty during the get-ready countdown, apart from the rolling-start approach.
-        for dot in geo.cometDots(at: elapsed, settings, tailLeds: tailLeds, width: Double(size.width)) {
+        // It is empty during the get-ready countdown, apart from the rolling-start approach. A swing
+        // mode draws the stick's frame: the swept span, then the head and its tail over it.
+        let width = Double(size.width)
+        let comet: [StripGeometry.DrawnDot]
+        if settings.mode == .full {
+            let span = sweep.map { geo.spanDots($0, width: width) } ?? []
+            comet = span + (sweep.map { geo.cometDots($0, tailLeds: tailLeds, width: width) } ?? [])
+        } else {
+            comet = geo.cometDots(at: elapsed, settings, tailLeds: tailLeds, width: width)
+        }
+        for dot in comet {
             ctx.fill(circle(dot.x, midY, dot.radius), with: .color(Theme.comet.opacity(dot.opacity)))
         }
 
@@ -186,10 +262,10 @@ struct StripView: View {
         Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
     }
 
-    // MARK: Reach handle
+    // MARK: The handle (the putt's reach, a swing mode's swing length)
 
     private func reachHandle(width: CGFloat, midY: Double) -> some View {
-        let x = width * geo.handleXFrac(reachLeds: settings.active.reachLeds)
+        let x = width * geo.handleXFrac(settings)
         // Stopped: dimmed. Off: fainter still, but kept, because reach can be set on a dark stick.
         let strength: Double = control == .off ? 0.3 : (control == .idle ? 0.5 : 1)
         return Circle()
@@ -200,16 +276,14 @@ struct StripView: View {
             .allowsHitTesting(false)   // hit-testing handled by the strip-wide gesture
     }
 
-    private func ledFromX(_ x: CGFloat, width: CGFloat) -> Int {
-        geo.reachLed(fromX: Double(x), width: Double(width), fallback: settings.active.reachLeds)
-    }
-
     private func reachGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 3)
+        // Positions go out as fractions of the width; the controller maps them (StripGeometry).
+        let frac = { (x: CGFloat) in width > 0 ? Double(x / width) : 0.5 }
+        return DragGesture(minimumDistance: 3)
             .onChanged { g in
                 if !dragging && !dragRejected {
-                    let handleX = width * geo.handleXFrac(reachLeds: settings.active.reachLeds)
-                    if abs(g.startLocation.x - handleX) <= Self.grabRadius {
+                    let handleX = width * geo.handleXFrac(settings)
+                    if abs(g.startLocation.x - handleX) <= Self.grabRadius, StripGeometry.handleDraggable(settings) {
                         dragging = true
                         onReachBegin()
                     } else {
@@ -218,11 +292,11 @@ struct StripView: View {
                     }
                 }
                 guard dragging else { return }
-                onReachChange(ledFromX(g.location.x, width: width))
+                onReachChange(frac(g.location.x))
             }
             .onEnded { g in
                 if dragging {
-                    onReachChange(ledFromX(g.location.x, width: width))
+                    onReachChange(frac(g.location.x))
                     onReachEnd()
                 }
                 dragging = false
@@ -234,11 +308,7 @@ struct StripView: View {
 
     private var legend: some View {
         HStack(spacing: 16) {
-            legendItem(Theme.green, "Impact")
-            legendItem(Theme.amber, "Top of backswing")
-            if settings.mode == .full {
-                legendItem(Theme.red, "Full extent")
-            }
+            ForEach(StripFrame.legend(settings.mode), id: \.label) { legendItem(color(for: $0.role), $0.label) }
         }
         .font(.caption2)
         .foregroundStyle(Theme.textSecondary)
@@ -251,30 +321,56 @@ struct StripView: View {
         }
     }
 
+    /// The putt's reach, or a swing mode's swing length and where its top lands (with, past 270°,
+    /// why the handle does not move). It hosts the preview and off indicators in every mode.
     private var reachReadout: some View {
-        let cm = Int((Double(settings.active.reachLeds) * StrokeKinematics.cmPerLed).rounded())
-        return HStack(spacing: 6) {
-            Text("Reach")
-                .font(Fonts.label(.footnote, weight: .medium))
-                .foregroundStyle(Theme.textSecondary)
-            Text("\(settings.active.reachLeds) LEDs")
-                .font(Fonts.readout(15))
-                .foregroundStyle(Theme.amber)
-                .monospacedDigit()
-            Text("≈ \(cm) cm")
-                .font(Fonts.readoutRegular(13))
-                .foregroundStyle(Theme.textSecondary)
-                .monospacedDigit()
-            if control == .preview {
-                Text("· aiming")
-                    .font(.caption2).foregroundStyle(Theme.amber.opacity(0.8))
-                    .accessibilityIdentifier(A11yID.previewIndicator)
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                if settings.mode == .full { swingReadout } else { puttReadout }
+                if control == .preview {
+                    Text("· aiming")
+                        .font(.caption2).foregroundStyle(Theme.amber.opacity(0.8))
+                        .accessibilityIdentifier(A11yID.previewIndicator)
+                }
+                if control == .off {
+                    Text("· stick off")
+                        .font(.caption2).foregroundStyle(Theme.textSecondary)
+                        .accessibilityIdentifier(A11yID.offIndicator)
+                }
             }
-            if control == .off {
-                Text("· stick off")
-                    .font(.caption2).foregroundStyle(Theme.textSecondary)
-                    .accessibilityIdentifier(A11yID.offIndicator)
+            if let hint = StripFrame.dragHint(settings) {
+                Text(hint).font(.caption2).foregroundStyle(Theme.textSecondary)
             }
         }
+    }
+
+    @ViewBuilder private var swingReadout: some View {
+        let readout = StripFrame.swingReadout(settings)
+        Text("Swing")
+            .font(Fonts.label(.footnote, weight: .medium))
+            .foregroundStyle(Theme.textSecondary)
+        Text(readout.value)
+            .font(Fonts.readout(15))
+            .foregroundStyle(Theme.amber)
+            .monospacedDigit()
+        Text("· " + readout.words)
+            .font(Fonts.readoutRegular(13))
+            .foregroundStyle(Theme.textSecondary)
+            .lineLimit(1).minimumScaleFactor(0.8)
+    }
+
+    @ViewBuilder private var puttReadout: some View {
+        let cm = Int((Double(settings.active.reachLeds) * StrokeKinematics.cmPerLed).rounded())
+        Text("Reach")
+            .font(Fonts.label(.footnote, weight: .medium))
+            .foregroundStyle(Theme.textSecondary)
+        Text("\(settings.active.reachLeds) LEDs")
+            .font(Fonts.readout(15))
+            .foregroundStyle(Theme.amber)
+            .monospacedDigit()
+        Text("≈ \(cm) cm")
+            .font(Fonts.readoutRegular(13))
+            .foregroundStyle(Theme.textSecondary)
+            .monospacedDigit()
     }
 }

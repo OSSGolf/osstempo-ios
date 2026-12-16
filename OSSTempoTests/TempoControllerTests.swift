@@ -168,6 +168,145 @@ import Foundation
         #expect(c.state.reachDragActive == false)
     }
 
+    // MARK: The strip's handle in a swing mode: the swing length (docs/swing-model.md 3.9)
+
+    /// Where a drag at absolute LED `led` lands, as a fraction of an unmirrored strip's width.
+    private static func xFrac(led: Int) -> Double { StripGeometry(flipped: false).handleXFrac(amberLed: led) }
+
+    private func connectedInFull() async -> (TempoController, FakeTransport, ManualScheduler) {
+        let (c, fake, sch) = await connect()
+        c.setMode(.full)
+        await TestSync.drain(c) { c.state.settings.active.swingDeg == 268 && c.state.pending.isEmpty }
+        return (c, fake, sch)
+    }
+
+    @Test func aSwingDragPreviewsTheSwingLengthThenRestores() async {
+        let (c, fake, _) = await connectedInFull()
+        let start = fake.receivedCommands.count
+        c.beginStripDrag()
+        #expect(c.state.reachDragActive && c.state.previewActive && c.state.control == .preview)
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 120))
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 99))                        // the top over LED 99: 175°
+        #expect(c.state.settings.active.swingDeg == 175, "on screen at once")
+        #expect(c.state.pending[.swingDeg] != nil, "throttled to the stick")
+        c.endReachPreview()
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(trace == ["control:3", "swingDeg:175", "control:1"])         // preview, the final swing, restore
+        #expect(c.state.settings.active.reachLeds == 60, "the reach is not what a swing drag sets")
+        #expect(!c.state.reachDragActive && !c.state.previewActive && c.state.settings.active.swingDeg == 175)
+    }
+
+    @Test func aSwingDragsThrottledWritesAreAckedOrCancelled() async {
+        let (c, fake, scheduler) = await connectedInFull()
+        c.beginStripDrag()
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 120)); c.moveStripDrag(toXFrac: Self.xFrac(led: 110))
+        await TestSync.fire(scheduler, .writeThrottle)                       // the trailing write goes out and is acked
+        await TestSync.drain(c) { c.state.pending[.swingDeg] == nil }
+        let sent = writeTrace(fake.receivedCommands[...]).filter { $0.hasPrefix("swingDeg:") }
+        #expect(sent.last == "swingDeg:\(c.state.settings.active.swingDeg)")
+        // A cancelled drag (gesture cancel, background, disconnect) sends nothing more.
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 130))
+        await TestSync.until("the drag's write is on the clock") { scheduler.remaining([.writeThrottle]) != nil }
+        let before = fake.receivedCommands.count
+        c.forceClearPreview()
+        await TestSync.until("the cancel takes it off") { scheduler.remaining([.writeThrottle]) == nil }
+        scheduler.advance(by: 1)
+        await TestSync.quiesce()
+        #expect(!writeTrace(fake.receivedCommands[before...]).contains { $0.hasPrefix("swingDeg:") })
+        #expect(!c.state.reachDragActive)
+    }
+
+    /// The drag keeps to the branch it started on: from 268° it stays at or above shaft parallel all
+    /// the way to the strip end; from 60° it stays below it.
+    @Test func aSwingDragKeepsToItsBranch() async {
+        let (c, _, _) = await connectedInFull()
+        c.beginStripDrag()
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 143))
+        #expect(c.state.settings.active.swingDeg == 90)
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 110))
+        #expect(c.state.settings.active.swingDeg > 90, "still above shaft parallel: \(c.state.settings.active.swingDeg)")
+        c.endReachPreview()
+        c.commit(.swingDeg, 60)
+        c.beginStripDrag()
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 110))
+        #expect(c.state.settings.active.swingDeg < 90, "below shaft parallel: \(c.state.settings.active.swingDeg)")
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 20))
+        #expect(c.state.settings.active.swingDeg == 1)
+        c.endReachPreview()
+    }
+
+    @Test func aSwingPastTwoSeventyDoesNotDrag() async {
+        let (c, fake, _) = await connectedInFull()
+        c.commit(.swingDeg, 280)
+        let start = fake.receivedCommands.count
+        c.beginStripDrag()
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 99))
+        c.endReachPreview()
+        #expect(!c.state.reachDragActive && c.state.settings.active.swingDeg == 280)
+        #expect(writeTrace(fake.receivedCommands[start...]).isEmpty)
+    }
+
+    @Test func aSwingDragOnAMirroredStripReadsTheMirroredPosition() async {
+        let (c, _, _) = await connectedInFull()
+        c.setFlip(true)
+        await TestSync.drain(c) { c.state.flip == 1 }
+        c.beginStripDrag()
+        c.moveStripDrag(toXFrac: StripGeometry(flipped: true).handleXFrac(amberLed: 99))
+        #expect(c.state.settings.active.swingDeg == 175)
+        c.endReachPreview()
+    }
+
+    @Test func aSwingDragWithNoStickEditsLocally() async {
+        let (c, fake, _, _) = makeControllerWithStore()
+        _ = c.addConfiguration(mode: .full)
+        c.beginStripDrag()
+        #expect(c.state.reachDragActive && !c.state.previewActive)
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 99))
+        c.endReachPreview()
+        #expect(c.state.settings.active.swingDeg == 175 && c.activeConfiguration?.profile.swingDeg == 175)
+        #expect(!hasWrites(fake))
+    }
+
+    @Test func aSwingDragOnAStickThatIsOffDoesNotWakeIt() async {
+        let (c, fake, _) = await connectedInFull()
+        c.setPower(false)
+        let start = fake.receivedCommands.count
+        c.beginStripDrag()
+        #expect(c.state.reachDragActive && !c.state.previewActive)
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 99))
+        c.endReachPreview()
+        await TestSync.quiesce()
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(!trace.contains { $0.hasPrefix("control:") })
+        #expect(trace.contains("swingDeg:175"))
+        #expect(c.state.control == .off)
+    }
+
+    /// VoiceOver's step on the strip: the swing by 5 in a swing mode, the reach by 1 in a putt, each
+    /// one ordinary commit with no preview.
+    @Test func theStripsStepCommitsTheHandlesValue() async {
+        let (c, fake, _) = await connect()
+        var start = fake.receivedCommands.count
+        c.stepStripHandle(up: false)
+        #expect(writeTrace(fake.receivedCommands[start...]) == ["reachLeds:22"])
+        c.setMode(.full)
+        await TestSync.drain(c) { c.state.settings.active.swingDeg == 268 && c.state.pending.isEmpty }
+        start = fake.receivedCommands.count
+        c.stepStripHandle(up: true)
+        #expect(writeTrace(fake.receivedCommands[start...]) == ["swingDeg:273"])
+        #expect(!c.state.previewActive && c.state.control != .preview)
+    }
+
+    /// The putt's drag through the same intents is the reach, as before.
+    @Test func aPuttsStripDragIsTheReach() async {
+        let (c, fake, _) = await connect()
+        let start = fake.receivedCommands.count
+        c.beginStripDrag()
+        c.moveStripDrag(toXFrac: StripGeometry(flipped: false).handleXFrac(reachLeds: 40))
+        c.endReachPreview()
+        #expect(writeTrace(fake.receivedCommands[start...]) == ["control:3", "reachLeds:40", "control:1"])
+    }
+
     @Test func completeStrokeDrivesSingleToIdle() async {
         let (c, fake, _) = await connect()
         c.setControl(.single)

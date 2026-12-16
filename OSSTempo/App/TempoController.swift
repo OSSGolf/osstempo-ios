@@ -82,6 +82,10 @@ final class TempoController {
     @ObservationIgnored private var autoOffTask: Task<Void, Never>?
     @ObservationIgnored private var priorControl: Control = .loop
     @ObservationIgnored private var lastReachDrag: Int?
+    /// What the strip drag in progress sets: the putt's reach, or a swing mode's swing length, and
+    /// for the swing, the branch it moves on (fixed when it starts: `StripGeometry.dragsAboveShaftParallel`).
+    @ObservationIgnored private var dragParam: Param = .reachLeds
+    @ObservationIgnored private var dragAboveShaftParallel = true
     /// The putt ratio the last backswing edit coupled the downswing at, and the pair it produced.
     /// Reused while the putt still holds exactly that pair, so a stepper hold keeps one ratio from
     /// its first tick to its release, even where the downswing clamp bends the live ratio.
@@ -1303,13 +1307,38 @@ final class TempoController {
         if isDeviceConnected { transport.send(.readActiveState) }
     }
 
+    // MARK: Intents — the hero strip's handle (the putt's reach, a swing mode's swing length)
+
+    /// The strip's drag begins: it sets what the handle sets in the mode shown
+    /// (`StripGeometry.handleParam`), with the stick in preview so it shows the new amber. A swing
+    /// past 270° does not drag (the slider sets it).
+    func beginStripDrag() {
+        guard StripGeometry.handleDraggable(state.settings) else { return }
+        dragAboveShaftParallel = StripGeometry.dragsAboveShaftParallel(swingDeg: state.settings.active.swingDeg)
+        beginReachPreview(for: StripGeometry.handleParam(state.settings))
+    }
+
+    /// The strip's drag moved to `x`, a fraction of the strip's width as drawn (mirrored with the stick).
+    func moveStripDrag(toXFrac x: Double) {
+        let geometry = StripGeometry(flipped: state.flip != 0)
+        updateReach(geometry.handleValue(fromX: x, width: 1, state.settings, aboveShaftParallel: dragAboveShaftParallel))
+    }
+
+    /// VoiceOver's step on the strip (`StripGeometry.handleStep`), as one ordinary commit: no preview.
+    func stepStripHandle(up: Bool) {
+        commit(StripGeometry.handleParam(state.settings), StripGeometry.handleStep(state.settings, up: up))
+    }
+
     // MARK: Intents — reach preview (hero strip drag)
 
     static func restoreTarget(_ prior: Control) -> Control {
         prior == .preview ? .preview : .loop   // never single / idle
     }
 
-    func beginReachPreview() {
+    /// Enter the strip drag's preview for `param`: the putt's reach (the default) or a swing mode's
+    /// swing length. The drag's updates, its final commit and a cancel all apply to that param.
+    func beginReachPreview(for param: Param = .reachLeds) {
+        dragParam = param
         // Disconnected: drag the handle to edit reach locally (no device preview). We still
         // raise reachDragActive so mode/transport disable during the drag, mirroring the
         // connected feel; there's no control write and nothing to restore on end.
@@ -1326,14 +1355,17 @@ final class TempoController {
         rawWrite(.control, Int(Control.preview.rawValue))
     }
 
-    func updateReach(_ leds: Int) {
+    /// The drag moved: the dragged param (`beginReachPreview(for:)`) takes `value`, clamped, at once
+    /// on screen and throttled to the stick. Committed when the drag ends.
+    func updateReach(_ value: Int) {
         guard state.reachDragActive else { return }
-        let v = leds.clamped(to: Param.reachLeds.clampRange)
+        let p = dragParam
+        let v = value.clamped(to: p.clampRange)
         lastReachDrag = v
-        state.settings.active.reachLeds = v
+        state.settings.active.setValue(v, for: p)
         if isDeviceConnected {
-            let token = mintAndTrack(.reachLeds, v)
-            writeScheduler.throttle(.reachLeds, v, token)
+            let token = mintAndTrack(p, v)
+            writeScheduler.throttle(p, v, token)
         }
     }
 
@@ -1347,10 +1379,10 @@ final class TempoController {
         // the stick turned itself off mid-drag. Restoring would wake it.
         guard isDeviceConnected, state.previewActive, state.control != .off else {
             state.previewActive = false
-            if let v = finalReach { commit(.reachLeds, v) }   // local: aim2 re-snap + config save
+            if let v = finalReach { commit(dragParam, v) }    // local: aim2 re-snap + config save
             return
         }
-        if let v = finalReach { commit(.reachLeds, v) }        // flush final reach, then restore
+        if let v = finalReach { commit(dragParam, v) }         // flush the final value, then restore
         state.previewActive = false
         let target = Self.restoreTarget(priorControl)
         state.control = target
@@ -1360,7 +1392,7 @@ final class TempoController {
     /// Gesture-cancel / scene-background / disconnect: drop preview without a restore write.
     func forceClearPreview() {
         guard state.previewActive || state.reachDragActive else { return }
-        writeScheduler.cancelPending(.reachLeds)
+        writeScheduler.cancelPending(dragParam)
         lastReachDrag = nil
         state.previewActive = false
         state.reachDragActive = false
