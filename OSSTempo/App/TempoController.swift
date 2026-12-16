@@ -765,8 +765,10 @@ final class TempoController {
     /// Put a pro tempo for the current mode on the stick, exactly. An entry for the other mode is ignored.
     /// - Putt: the same commit as a backswing edit (writes, the saved configuration, release to 0, a
     ///   suggested putt length following the tempo), except the downswing is the pro's rather than coupled.
-    /// - Full swing: backswing, downswing and the entry's top pause as three ordinary commits, all written
-    ///   even when unchanged. Nothing else (release, reach, follow-through) moves.
+    /// - Full swing: backswing, downswing, top pause, swing length and release, the five values an entry
+    ///   is matched on, as five ordinary commits, all written even when unchanged. The swing-length commit
+    ///   may move the aiming dot off the new amber (its own write, between the swing length and the
+    ///   release). Nothing else (reach, follow-through) moves.
     /// Either way it becomes the mode's last pick, so it shows as selected over an entry with the same numbers.
     func applyProTempo(_ tempo: ProTempo) {
         guard tempo.mode == state.settings.mode else { return }
@@ -1091,7 +1093,7 @@ final class TempoController {
         commit(.followMs, on ? Profile.default(for: state.settings.mode).followMs : 0)
     }
 
-    /// Snap the purple aiming dot off any occupied LED (impact, amber, red extents),
+    /// Snap the purple aiming dot off any occupied LED (the ball, the amber, the strip ends),
     /// searching in the direction of travel first so a stepper hold skips cleanly.
     func snapAim2Led(_ requested: Int) -> Int {
         let range = Param.aim2Led.clampRange

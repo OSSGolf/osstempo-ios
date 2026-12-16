@@ -9,13 +9,22 @@ reason in the code, never because of the machine, the clock or the order it ran 
 |---|---|---|---|
 | `Tools/test.sh` | unit tests (`OSSTempoTests`, Swift Testing) | ~20 s (tests: ~0.5 s) | the inner loop, after every change |
 | `Tools/test.sh ui` | the three UI journeys (`OSSTempoUITests`) | ~70 s | after a change to a screen's wiring |
-| `Tools/test.sh all` | both, one build and one simulator boot | ~95 s | before every commit and every TestFlight upload |
+| `Tools/test.sh all` | both, one build and one simulator boot, plus the full swing's two cross sweeps (`OSSTEMPO_FULL_SWEEPS`) | ~135 s | before every commit and every TestFlight upload |
 | `REPEAT=50 Tools/test.sh -only-testing:OSSTempoTests/<Suite>` | one suite 50 times, stops at the first failure | seconds | before committing a new or changed async test |
 
 Almost all of the wall time is the build and the simulator boot, not the tests. Always go through
 `Tools/test.sh`, never a bare `xcodebuild test`: the wrapper keeps the simulator from leaking disk,
 turns off parallel clones (which raced), fails any XCTest that runs past 60 s instead of hanging,
 and skips the index store to build faster.
+
+### Installing an older build
+
+Going back to a build from before the swing length (kinematics 3) keeps the library but not every
+field of it: the older build reads the saved configurations, ignores each one's swing length, and
+its next save, which is any edit, writes them back without it. Back on a current build, every Full
+swing configuration then reads the default 268 degrees (a pitching wedge saved at 247 comes back at
+268). Tempo, release and everything else survive. Accepted for a dev-only app: after a round trip
+through an older build, check the swing length of each Full configuration.
 
 ## Two layers, and what belongs in each
 
