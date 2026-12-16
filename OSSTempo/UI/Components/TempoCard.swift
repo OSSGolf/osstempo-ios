@@ -17,47 +17,19 @@
 
 import SwiftUI
 
-/// The through-swing picker (…0016): which styles each mode offers, in order, which one shows as
-/// selected for a stored value, and what a pick writes. Pure, so the rules are unit-tested; the same
-/// rules as the web page's `shownThrough` and its picker handler.
-nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
-    case tour = 2, pendulum = 0, constant = 1        // raw values are the characteristic's
-    var id: Int { rawValue }
-
-    /// The putt offers all three, the tour finish first. The full swing offers two, its measured finish
-    /// (value 0, shown as `.pendulum`) and constant speed: it plays a 2 as its measured finish and has
-    /// no tour finish of its own.
-    static func choices(for mode: Mode) -> [ThroughStyle] {
-        mode == .putt ? [.tour, .pendulum, .constant] : [.pendulum, .constant]
-    }
-
-    /// The style shown selected for the stored value: what the stick plays in `mode`.
-    static func shown(throughMode: Int, mode: Mode) -> ThroughStyle {
-        let style = ThroughStyle(rawValue: throughMode) ?? .pendulum
-        return mode.isSwing && style == .tour ? .pendulum : style
-    }
-
+/// The through-swing picker: what a pick writes, and the picker's words. The same rules as the web
+/// page's picker handler.
+nonisolated extension ThroughStyle {
     /// The value a pick writes. A full-swing Measured finish writes 2, which the full swing plays as
     /// its measured finish, so the putt, which shares this one setting, keeps its tour finish. `stick` is the
     /// stick's putt stroke against the preview's: a stick older there may be firmware that predates
     /// value 2 and clamps it to constant speed, so there it writes 0, which every firmware with …0016
     /// plays as the pendulum. A stick whose version is not read yet (`.unknown`, a short window at
-    /// connect) is given 2: on kinematics 1 firmware that plays constant speed until the next pick,
-    /// while 0 on a current stick would cost the putt its tour finish for good.
+    /// connect) is given 2: the write waits for the version and is sent as `written` says, while 0 on
+    /// a current stick would cost the putt its tour finish for good.
     static func value(picking style: ThroughStyle, mode: Mode, stick: StickKinematics) -> Int {
         guard mode.isSwing, style == .pendulum else { return style.rawValue }
         return stick == .older ? ThroughStyle.pendulum.rawValue : ThroughStyle.tour.rawValue
-    }
-
-    /// The value a stick on kinematics `stickKin` (nil: not answered yet) is sent for the stored
-    /// `throughMode`, on every write. Firmware before kinematics 2 has no tour finish and stores a 2 as
-    /// constant speed, so it is sent 0, the pendulum, which is also what a 2 plays in the swing modes;
-    /// the configuration keeps 2, which the stick plays once reflashed. A stick not answered yet is sent
-    /// the value as it is, for the reason `value(picking:mode:stick:)` gives.
-    static func written(_ throughMode: Int, stickKin: Int?) -> Int {
-        guard throughMode == ThroughStyle.tour.rawValue, let stickKin,
-              stickKin < StrokeKinematics.puttKinematicsSince else { return throughMode }
-        return ThroughStyle.pendulum.rawValue
     }
 
     /// The value a pick writes for the app as it stands: in the mode shown, judged by the stick's PUTT
