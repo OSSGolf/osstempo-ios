@@ -240,19 +240,21 @@ import Foundation
     }
 
     /// The first connect seeds the Putt configuration from the stick. A stick older than kinematics 2
-    /// (one that reports no version) has not run the firmware's own version 2 rules and will at its next
-    /// reflash, so the seed takes them now (650 / 325 at release 0 becomes 670 / 317, the pendulum the
-    /// tour finish) and, being the active configuration, is applied to the stick, so the reflashed stick
-    /// is never put back on the old values. A kinematics 2 stick's 650 / 325 and pendulum are its
-    /// golfer's: seeded as they are, nothing written.
+    /// (the first firmware with …0016 names no kin word) has not run the firmware's own version 2 rules
+    /// and will at its next reflash, so the seed takes them now (650 / 325 at release 0 becomes
+    /// 670 / 317, the pendulum the tour finish) and, being the active configuration, is applied to the
+    /// stick, so the reflashed stick is never put back on the old values. That firmware has no tour
+    /// finish and would store a 2 as constant speed, so it is sent the pendulum it plays now. A
+    /// kinematics 2 stick's 650 / 325 and pendulum are its golfer's: seeded as they are, nothing written.
     @Test func aPuttSeededFromAStickBeforeKinematicsTwoTakesItsRules() async throws {
-        // (stick, its putt tempo, what the seed holds: back, down, through). The third case moves only
-        // the through-swing, a global setting, which alone still has to reach the stick.
-        let cases: [(FakeTransport.Scenario, back: Int, down: Int, want: [Int])] = [
-            (.missingFlip, 650, 325, [670, 317, 2]), (.kin2NoSwing, 650, 325, [650, 325, 0]),
-            (.missingFlip, 700, 350, [700, 350, 2]),
+        // (stick, its putt tempo, what the seed holds: back, down, through; the through the stick then
+        // plays). The third case moves only the through-swing, a global setting, which alone still has
+        // to reach the stick.
+        let cases: [(FakeTransport.Scenario, back: Int, down: Int, want: [Int], plays: Int)] = [
+            (.kin1Through, 650, 325, [670, 317, 2], 0), (.kin2NoSwing, 650, 325, [650, 325, 0], 0),
+            (.kin1Through, 700, 350, [700, 350, 2], 0),
         ]
-        for (scenario, back, down, want) in cases {
+        for (scenario, back, down, want, plays) in cases {
             let migrated = want != [back, down, 0]
             let defaults = Self.freshDefaults()
             defaults.set(true, forKey: TempoController.Keys.hasSeeded)            // the first visit seeds nothing
@@ -279,7 +281,7 @@ import Foundation
             let played: [Int] = [c.state.settings.active.backswingMs, c.state.settings.active.downswingMs,
                                  c.state.settings.global.throughMode]
             #expect(seeded == want, "\(scenario)")
-            #expect(played == want, "\(scenario): the stick and the preview")
+            #expect(played == [want[0], want[1], plays], "\(scenario): the stick and the preview")
             #expect(c.configurations.first { $0.mode == .full }?.global.throughMode == want[2], "\(scenario)")
             let writes = fake.receivedCommands[start...].compactMap { cmd -> String? in
                 if case .write(let p, let v, _) = cmd { return "\(p):\(v)" }
@@ -287,8 +289,9 @@ import Foundation
             }
             if migrated {
                 #expect(writes.first == "mode:0", "\(scenario)")
-                #expect(["backswingMs:\(want[0])", "downswingMs:\(want[1])", "through:2"].allSatisfy(writes.contains),
+                #expect(["backswingMs:\(want[0])", "downswingMs:\(want[1])", "through:0"].allSatisfy(writes.contains),
                         "\(writes)")
+                #expect(!writes.contains("through:2"), "\(writes)")
             } else {
                 #expect(writes.isEmpty, "\(scenario): \(writes)")
             }

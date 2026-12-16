@@ -58,6 +58,17 @@ import Foundation
         }
     }
 
+    /// Firmware before kinematics 2 has no tour finish and stores a 2 as constant speed: such a stick
+    /// is sent the pendulum for it, and every other value as it is. A stick not answered yet is sent
+    /// the value as it is.
+    @Test func aStickBeforeKinematicsTwoIsNeverSentTheTourFinish() {
+        #expect(ThroughStyle.written(Self.tour, stickKin: 1) == Self.pendulum)
+        for stored in [Self.pendulum, Self.constant] { #expect(ThroughStyle.written(stored, stickKin: 1) == stored) }
+        for stick in [nil, 2, 3, 4] as [Int?] {
+            for stored in 0...2 { #expect(ThroughStyle.written(stored, stickKin: stick) == stored, "\(String(describing: stick))") }
+        }
+    }
+
     @Test func aFullSwingPendulumWritesTheTourFinishSoThePuttKeepsIt() {
         for stick in [StickKinematics.unknown, .current, .newer] {
             #expect(ThroughStyle.value(picking: .pendulum, mode: .full, stick: stick) == Self.tour, "\(stick)")

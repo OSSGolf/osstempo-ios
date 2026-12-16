@@ -16,6 +16,8 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
     static let firmwareVersion = "fake000 kin\(StrokeKinematics.kinematicsVersion) Jan  1 2026 00:00:00"
     /// The Firmware Revision of a stick on kinematics 2, the stroke model before the swing length.
     static let kin2FirmwareVersion = "fake000 kin2 Jan  1 2026 00:00:00"
+    /// The Firmware Revision of a stick on kinematics 1 that reports one: no `kin` word.
+    static let kin1FirmwareVersion = "fake000 Jan  1 2026 00:00:00"
     static let firmwareModel = "generic-esp32"
 
     enum Scenario: String {
@@ -25,6 +27,8 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         // …0019 swing and …001a shot as well.
         case missingFlip   // firmware predating …0014: orientation control disabled; no version reporting (kinematics 1)
         case missingTail   // firmware predating …0015/…0016: tail + through-swing controls disabled; kinematics 1
+        case kin1Through   // kinematics 1 firmware with …0014-…0016 and a Firmware Revision without a kin word:
+                           // its …0016 has the pendulum and constant speed only and stores a 2 as 1
         case missingAutoOff // firmware predating …0017: power + auto-off controls disabled; reports kinematics 2
         case missingRollingStart // firmware predating …0018: rolling-start toggle disabled; reports kinematics 2
         case kin2NoSwing   // kinematics 2 firmware with everything up to …0018: no swing length, no Wedge shot
@@ -82,6 +86,7 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
             s.mode = .wedge
             s.profiles[Int(Mode.wedge.rawValue)] = Profile(660, 270, 60, 0, 0, 300, 0, 70, 1, 181)  // Pitch · 72 yd
         }
+        if scenario == .kin1Through { s.global.throughMode = 1 }   // that firmware's default: constant speed
         device = s
         self.deviceControl = deviceControl  // a real stick boots to loop; `.off` models one turned off earlier
     }
@@ -230,6 +235,7 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         case .missingTail:         return noSwing.union([.tail, .through])   // 0016 is newer still
         case .missingAutoOff:      return noSwing.union([.autoOff])
         case .missingRollingStart: return noSwing.union([.rollingStart])
+        case .kin1Through:         return noSwing.union([.autoOff, .rollingStart])
         case .kin2NoSwing, .staleGattCache: return noSwing
         default:                   return []
         }
@@ -238,11 +244,13 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
     /// The Firmware Revision this scenario's stick reports, or nil for one without the Device
     /// Information Service. Firmware old enough to lack …0014 or …0015 also predates version
     /// reporting (kinematics 1); the auto-off timer and the rolling start are newer than version
-    /// reporting and older than the swing length, so those sticks report kinematics 2. A stale
-    /// GATT cache hides characteristics, not the version: that stick reports this app's own.
+    /// reporting and older than the swing length, so those sticks report kinematics 2; the first
+    /// firmware with …0016 reports a revision with no kin word (kinematics 1). A stale GATT cache
+    /// hides characteristics, not the version: that stick reports this app's own.
     private var firmwareRevision: String? {
         switch scenario {
         case .missingFlip, .missingTail: return nil
+        case .kin1Through: return Self.kin1FirmwareVersion
         case .missingAutoOff, .missingRollingStart, .kin2NoSwing: return Self.kin2FirmwareVersion
         default: return Self.firmwareVersion
         }
@@ -311,6 +319,8 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
             deviceFlip = v                                           // device-local orientation, not in TempoSettings
         case .autoOff:
             deviceAutoOff = v                                        // runtime countdown, not in TempoSettings
+        case .through where scenario == .kin1Through:
+            device.global.throughMode = min(v, 1)                    // no tour finish before kinematics 2
         case .aim2Led:
             device.active.aim2Led = Self.avoidAim2Overlap(v, amber: amberLed)
         default:

@@ -49,6 +49,17 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
         return stick == .older ? ThroughStyle.pendulum.rawValue : ThroughStyle.tour.rawValue
     }
 
+    /// The value a stick on kinematics `stickKin` (nil: not answered yet) is sent for the stored
+    /// `throughMode`, on every write. Firmware before kinematics 2 has no tour finish and stores a 2 as
+    /// constant speed, so it is sent 0, the pendulum, which is also what a 2 plays in the swing modes;
+    /// the configuration keeps 2, which the stick plays once reflashed. A stick not answered yet is sent
+    /// the value as it is, for the reason `value(picking:mode:stick:)` gives.
+    static func written(_ throughMode: Int, stickKin: Int?) -> Int {
+        guard throughMode == ThroughStyle.tour.rawValue, let stickKin,
+              stickKin < StrokeKinematics.puttKinematicsSince else { return throughMode }
+        return ThroughStyle.pendulum.rawValue
+    }
+
     /// The value a pick writes for the app as it stands: in the mode shown, judged by the stick's PUTT
     /// stroke whatever the mode, since the putt shares this one setting. What the picker calls, so the
     /// view has nothing to choose.

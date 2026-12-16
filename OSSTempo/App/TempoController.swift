@@ -1602,7 +1602,7 @@ final class TempoController {
     /// sends: read where it put it, as the web page does (the new-client contract, docs/swing-model.md
     /// section 10).
     private func sendEdit(_ param: Param, _ value: Int, _ token: WriteToken) {
-        transport.send(.write(param, value: value, token: token))
+        transport.send(.write(param, value: sent(param, value), token: token))
         guard param == .swingDeg || param == .aim2Led, state.settings.mode.isSwing, canWrite(.aim2Led) else { return }
         state.aimReads.append(state.settings.mode)
         transport.send(.read(.aim2Led))
@@ -1611,7 +1611,12 @@ final class TempoController {
     private func rawWrite(_ param: Param, _ value: Int) {
         guard canWrite(param) else { return }
         settleOwedPuttReach(by: param)
-        transport.send(.write(param, value: value, token: mint()))
+        transport.send(.write(param, value: sent(param, value), token: mint()))
+    }
+
+    /// What this stick is sent for `value`: the through-swing as its firmware can play it.
+    private func sent(_ param: Param, _ value: Int) -> Int {
+        param == .through ? ThroughStyle.written(value, stickKin: state.stickKin) : value
     }
 
     /// A reach write in putt mode puts the stick on a length the app chose: nothing is owed after it.
