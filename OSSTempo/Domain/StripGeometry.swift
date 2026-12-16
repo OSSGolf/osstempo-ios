@@ -225,8 +225,9 @@ nonisolated struct StripGeometry: Equatable, Sendable {
     // MARK: The swing modes' swept span (firmware `drawSweep`, frame_compose.h)
 
     /// The stick composes a swing frame every `frameMs` ms (firmware `FRAME_MS`), and a swing frame is
-    /// a function of its grid time alone. The preview draws each displayed instant as the stick's frame
-    /// at that grid time, so it shows what the stick shows then, at whatever rate the screen runs.
+    /// a function of its grid time alone. The preview draws each displayed instant at that grid time,
+    /// with the head where the stick's frame has it; its swept span covers the time since the last
+    /// displayed frame (16-24 ms at 60 Hz, as on the web page) where the stick's covers 8.
     static let frameMs = 8
     /// The longest span a preview draws (firmware `SWEEP_MAX_MS`): after a stalled or resumed view it
     /// covers at most this many ms, never a full-strip streak.

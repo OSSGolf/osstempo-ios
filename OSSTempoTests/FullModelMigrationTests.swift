@@ -262,6 +262,19 @@ import Foundation
         #expect(c.configurations.map(\.mode) == [.putt, .wedge, .full])
     }
 
+    /// A configuration added while the seed waits for the stick's version is kept: the answer seeds
+    /// nothing over it.
+    @Test func aConfigurationAddedWhileTheSeedWaitsIsKept() async throws {
+        let defaults = Self.freshDefaults()
+        let store = FakeConfigurationStore()
+        let (c, _, _) = await Self.firstConnectInFullSwing(.normal, defaults, store, revisionAfterSync: true)
+        #expect(c.state.stickKin == nil && c.configurations.isEmpty)
+        let added = c.addConfiguration(mode: .putt)
+        await TestSync.drain(c) { c.state.stickKin != nil }
+        #expect(c.configurations.map(\.id) == [added])
+        #expect(store.saved.map(\.id) == [added])
+    }
+
     /// A stick left in the Wedge shot, seen through the phone's old copy of its characteristic list,
     /// reads as the full swing with the Wedge's values. Nothing is seeded from it, in either order of
     /// version and sync, and the app keeps its own full swing. The next connect that sees the whole

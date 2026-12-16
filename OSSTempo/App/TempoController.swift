@@ -373,7 +373,9 @@ final class TempoController {
             onConnected()
         } else if seedAwaitsStrokeModel, isConnected(state), let stick = state.stickKin {
             seedAwaitsStrokeModel = false
-            seedConfigurations(stick: stick)
+            // A configuration the golfer added while the seed waited is theirs: the library is no longer
+            // a first run's.
+            if configurations.isEmpty, !defaults.bool(forKey: Keys.hasSeeded) { seedConfigurations(stick: stick) }
         }
     }
 

@@ -275,13 +275,13 @@ import Foundation
     @Test func aLowerTokenIsOlder() {
         let s = reduced(base(.connected), .firmware(version: "abc1234 kin1 Dec 14 2026 10:00:00", model: nil))
         #expect(s.stickKin == 1)
-        #expect(s.kinematics == .older)
+        #expect(s.kinematics(in: .putt) == .older)
     }
 
     @Test func noFirmwareRevisionIsOlder() {
         let s = reduced(base(.connecting(id)), .firmwareUnreported)
         #expect(s.stickKin == 1)
-        #expect(s.kinematics == .older)
+        #expect(s.kinematics(in: .putt) == .older)
         #expect(s.firmwareVersion == nil)                              // nothing to show in Diagnostics either
     }
 
@@ -296,7 +296,7 @@ import Foundation
     @Test func aModelNumberAloneLeavesTheStrokeModelUnknown() {
         let s = reduced(base(.connected), .firmware(version: nil, model: "generic-esp32"))
         #expect(s.stickKin == nil)
-        #expect(s.kinematics == .unknown)
+        #expect(s.kinematics(in: .putt) == .unknown)
         // ...and does not undo a revision already read.
         let both = reduced(base(.connected), .firmware(version: "abc1234 kin1 x", model: nil),
                            .firmware(version: nil, model: "generic-esp32"))

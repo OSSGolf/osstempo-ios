@@ -28,9 +28,11 @@ import Foundation
 
     @Test func theLegendNamesEachModesMarkers() {
         #expect(StripFrame.legend(.putt).map(\.label) == ["Impact", "Top of backswing"])
-        #expect(StripFrame.legend(.full).map(\.label) == ["Ball", "Top of backswing", "Shaft parallel to the ground"])
-        let roles: [RefDot.Role] = StripFrame.legend(.full).map(\.role)
-        #expect(roles == [.impact, .top, .extentNear])
+        for mode in [Mode.full, .wedge] {
+            #expect(StripFrame.legend(mode).map(\.label) == ["Ball", "Top of backswing", "Shaft parallel to the ground", "Aiming dot"])
+            let roles: [RefDot.Role] = StripFrame.legend(mode).map(\.role)
+            #expect(roles == [.impact, .top, .extentNear, .aim2])
+        }
     }
 
     @Test func theSwingReadoutSaysWhereTheTopLands() {

@@ -194,6 +194,7 @@ struct WedgeCarryCard: View {
                     .font(Fonts.readout(17))
                     .frame(minHeight: 44)
                     .onSubmit(setTyped)
+                    .onChange(of: typed) { typedInvalid = false }
                     .accessibilityLabel("Carry in yards")
                     .accessibilityIdentifier(A11yID.carryField)
                 RowButton(title: "Set", id: A11yID.carrySet, enabled: true, action: setTyped)
@@ -208,7 +209,7 @@ struct WedgeCarryCard: View {
     private func setTyped() {
         let yards = CalibrationEntry.number(typed, locale: locale)
         typedInvalid = !(yards.map { controller.setCarryTyped(yards: $0) } ?? false)
-        if !typedInvalid { typed = "" }
+        if typedInvalid { AccessibilityNotification.Announcement(WedgeCarryCopy.typedInvalid).post() } else { typed = "" }
     }
 
     private var loft: some View {

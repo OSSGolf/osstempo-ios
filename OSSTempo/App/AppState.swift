@@ -126,9 +126,6 @@ nonisolated struct AppState: Equatable {
     /// The connected stick's stroke model against the preview's in `mode`.
     func kinematics(in mode: Mode) -> StickKinematics { StickKinematics(stick: stickKin, mode: mode) }
 
-    /// `kinematics(in:)` for the mode on screen.
-    var kinematics: StickKinematics { kinematics(in: settings.mode) }
-
     /// The inline notice for a stick whose stroke in `mode` differs from the preview, else nil. A stick
     /// on kinematics 3 or later without the swing length is seen through the phone's old copy of its
     /// characteristic list (it has one since kinematics 3), which says so in every mode.

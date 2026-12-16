@@ -21,11 +21,13 @@ nonisolated enum StripFrame {
     }
 
     /// The legend under the strip, in marker order: the putt's ball and top; the swing modes' ball,
-    /// top and the red strip ends (shaft parallel, back and through).
+    /// top, the red strip ends (shaft parallel, back and through) and the purple aiming dot, as on the
+    /// web page, which lists it in every swing mode.
     static func legend(_ mode: Mode) -> [(role: RefDot.Role, label: String)] {
         switch mode {
         case .putt: return [(.impact, "Impact"), (.top, "Top of backswing")]
-        case .full, .wedge: return [(.impact, "Ball"), (.top, "Top of backswing"), (.extentNear, "Shaft parallel to the ground")]
+        case .full, .wedge:
+            return [(.impact, "Ball"), (.top, "Top of backswing"), (.extentNear, "Shaft parallel to the ground"), (.aim2, "Aiming dot")]
         }
     }
 

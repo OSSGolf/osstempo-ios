@@ -26,6 +26,11 @@ swing configuration then reads the default 268 degrees (a pitching wedge saved a
 268). Tempo, release and everything else survive. Accepted for a dev-only app: after a round trip
 through an older build, check the swing length of each Full configuration.
 
+The released build has no Wedge shot either. It reads a Wedge configuration as a Full swing with the
+Wedge's numbers, and its next save drops the shot, so back on a current build that configuration is
+a Full swing for good, at 268 degrees; the Wedge configuration a current build adds to an older
+library is added only once. After such a round trip, add the Wedge configurations again.
+
 ## Two layers, and what belongs in each
 
 **Unit tests: every behaviour.** In-process, against the real `TempoController`, `AppReducer`,
