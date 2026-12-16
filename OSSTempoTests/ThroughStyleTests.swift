@@ -80,6 +80,21 @@ import Foundation
         #expect(ThroughStyle.value(picking: .pendulum, mode: .full, stick: StickKinematics(stick: 1, mode: .putt)) == Self.pendulum)
     }
 
+    /// What the picker writes for the app's state reads the stick's putt stroke in every mode: a Full
+    /// Pendulum on a kinematics 2 stick (whose full swing is the older one) keeps the putt's tour
+    /// finish; on a stick with no version token it writes the pendulum; in a putt each style writes
+    /// itself.
+    @Test func thePickForTheAppsStateReadsThePuttStroke() {
+        var s = AppState.initial(hasPrimed: true, lastPeripheralID: nil); s.settings.mode = .full
+        for (stick, pendulum) in [(nil, Self.tour), (1, Self.pendulum), (2, Self.tour), (3, Self.tour), (4, Self.tour)] {
+            s.stickKin = stick
+            #expect(ThroughStyle.value(picking: .pendulum, for: s) == pendulum, "kinematics \(String(describing: stick))")
+            #expect(ThroughStyle.value(picking: .constant, for: s) == Self.constant)
+        }
+        s.settings.mode = .putt; s.stickKin = 2
+        #expect(ThroughStyle.allCases.allSatisfy { ThroughStyle.value(picking: $0, for: s) == $0.rawValue })
+    }
+
     @Test func onAnOlderStickAFullSwingPendulumWritesThePendulum() {
         // Firmware that predates value 2 clamps it to constant speed, so a 2 would not play the pendulum.
         #expect(ThroughStyle.value(picking: .pendulum, mode: .full, stick: .older) == Self.pendulum)

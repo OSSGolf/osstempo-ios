@@ -99,10 +99,10 @@ struct ControlView: View {
                           selectedProTempo: controller.selectedProTempo,
                           flipped: state.flip != 0,
                           throughSupported: !state.unsupportedParams.contains(.through),
-                          puttKinematics: state.kinematics(in: .putt),
                           kinematics: state.kinematics(in: s.mode),
                           onDrag: { controller.drag($0, $1) },
                           onCommit: { controller.commit($0, $1) },
+                          onPickThrough: { controller.commit(.through, ThroughStyle.value(picking: $0, for: state)) },
                           onSetFollowThrough: { controller.setFollowThrough($0) },
                           onSelectProTempo: { controller.applyProTempo($0) })
 

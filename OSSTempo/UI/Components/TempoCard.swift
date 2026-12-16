@@ -38,10 +38,19 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
     /// pendulum, so the putt, which shares this one setting, keeps its tour finish. `stick` is the
     /// stick's putt stroke against the preview's: a stick older there may be firmware that predates
     /// value 2 and clamps it to constant speed, so there it writes 0, which every firmware with …0016
-    /// plays as the pendulum.
+    /// plays as the pendulum. A stick whose version is not read yet (`.unknown`, a short window at
+    /// connect) is given 2: on kinematics 1 firmware that plays constant speed until the next pick,
+    /// while 0 on a current stick would cost the putt its tour finish for good.
     static func value(picking style: ThroughStyle, mode: Mode, stick: StickKinematics) -> Int {
         guard mode == .full, style == .pendulum else { return style.rawValue }
         return stick == .older ? ThroughStyle.pendulum.rawValue : ThroughStyle.tour.rawValue
+    }
+
+    /// The value a pick writes for the app as it stands: in the mode shown, judged by the stick's PUTT
+    /// stroke whatever the mode, since the putt shares this one setting. What the picker calls, so the
+    /// view has nothing to choose.
+    static func value(picking style: ThroughStyle, for state: AppState) -> Int {
+        value(picking: style, mode: state.settings.mode, stick: state.kinematics(in: .putt))
     }
 
     /// True when the tour finish shows and is shortened, length and time together, to stay on the
@@ -95,10 +104,10 @@ struct TempoCard: View {
     let selectedProTempo: ProTempo?    // the entry the profile holds, ties broken by the last pick; nil = Custom
     let flipped: Bool                  // mirror the mini strip glyphs with the hero strip
     let throughSupported: Bool         // false on firmware older than the through-swing setting (…0016)
-    let puttKinematics: StickKinematics // the connected stick's putt stroke against the preview's
-    let kinematics: StickKinematics    // the same in the mode shown
+    let kinematics: StickKinematics    // the connected stick's stroke against the preview's, in the mode shown
     let onDrag: (Param, Int) -> Void
     let onCommit: (Param, Int) -> Void
+    let onPickThrough: (ThroughStyle) -> Void
     let onSetFollowThrough: (Bool) -> Void
     let onSelectProTempo: (ProTempo) -> Void
 
@@ -220,7 +229,7 @@ struct TempoCard: View {
         return VStack(alignment: .leading, spacing: 6) {
             Picker("Through-swing", selection: Binding(
                 get: { style },
-                set: { onCommit(.through, ThroughStyle.value(picking: $0, mode: mode, stick: puttKinematics)) }
+                set: { onPickThrough($0) }
             )) {
                 ForEach(ThroughStyle.choices(for: mode)) { Text($0.label).tag($0) }
             }
