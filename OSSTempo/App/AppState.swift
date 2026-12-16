@@ -192,6 +192,10 @@ nonisolated struct AppState: Equatable {
     var inFlightValue: [WriteToken: Int]    // value carried per token (writeAck → lastConfirmed)
     var lastConfirmed: [Param: Int]
     var syncBuffer: [Param: Int]            // per-mode values received before `mode` during sync
+    /// The aiming-dot reads sent after a swing-length or dot write in a swing mode, oldest first, each
+    /// with the mode it was sent in: an answer that lands after the mode changed is that mode's, not
+    /// this one's (the reducer drops it).
+    var aimReads: [Mode] = []
 
     var lastConnectedID: PeripheralID?      // for the reconnect ladder / persistence
 

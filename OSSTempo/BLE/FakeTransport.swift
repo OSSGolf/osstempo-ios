@@ -133,6 +133,7 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
             emitPerModeChars()
         case .read(let param):
             if param == .autoOff, !missingParams.contains(.autoOff) { cont.yield(.value(.autoOff, deviceAutoOff)) }
+            if param == .aim2Led { cont.yield(.value(.aim2Led, device.active.aim2Led)) }
         case .write(let param, let value, let token):
             handleWrite(param, value, token)
 
@@ -193,6 +194,11 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
     /// or the web page would. The app sees it at the next read of that mode.
     func setStored(_ param: Param, _ value: Int, for mode: Mode) {
         device.profiles[Int(mode.rawValue)].setValue(value, for: param)
+    }
+
+    /// The per-mode value the stick holds for `mode`.
+    func stored(_ param: Param, for mode: Mode) -> Int? {
+        device.profiles[Int(mode.rawValue)].value(for: param)
     }
 
     /// Simulates the firmware NOTIFY when a single stroke auto-resets to idle.
@@ -305,9 +311,44 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
             deviceFlip = v                                           // device-local orientation, not in TempoSettings
         case .autoOff:
             deviceAutoOff = v                                        // runtime countdown, not in TempoSettings
+        case .aim2Led:
+            device.active.aim2Led = Self.avoidAim2Overlap(v, amber: amberLed)
         default:
             device.apply(v, for: param)
+            if movesAmber(param) { device.active.aim2Led = Self.avoidAim2Overlap(device.active.aim2Led, amber: amberLed) }
         }
         cont.yield(.writeAck(token))
+    }
+
+    // The aiming dot, as the firmware places it (`kin_staging.h` `kinWrite` and `avoidAim2Overlap`).
+
+    /// Whether this stick's amber comes from the swing length in a swing mode (kinematics 3, even
+    /// through a stale cached table); older firmware places it from the reach in every mode.
+    private var amberFromSwingLength: Bool { !missingParams.contains(.swingDeg) || scenario == .staleGattCache }
+
+    /// The LED of the amber marker the stick keeps its aiming dot off.
+    private var amberLed: Int {
+        StrokeKinematics.amberLed(device.active, mode: amberFromSwingLength ? device.mode : .putt)
+    }
+
+    /// Whether a write of `param` moves the amber: the swing length in a swing mode and the reach in
+    /// the putt; on older firmware the reach in every mode.
+    private func movesAmber(_ param: Param) -> Bool {
+        guard amberFromSwingLength else { return param == .reachLeds }
+        return device.mode.isSwing ? param == .swingDeg : param == .reachLeds
+    }
+
+    /// The dot held to 1...142, then moved off the ball, the amber and the strip ends, searching one
+    /// LED up, then one down, then two, and so on.
+    private static func avoidAim2Overlap(_ idx: Int, amber: Int) -> Int {
+        let last = StrokeKinematics.ledCount - 1, ball = Int(StrokeKinematics.center.rounded())
+        let taken = { (i: Int) in i == ball || i == amber || i == 0 || i == last }
+        let i = idx.clamped(to: 1...(last - 1))
+        if !taken(i) { return i }
+        for step in 1...last {
+            if i + step <= last - 1, !taken(i + step) { return i + step }
+            if i - step >= 1, !taken(i - step) { return i - step }
+        }
+        return i
     }
 }

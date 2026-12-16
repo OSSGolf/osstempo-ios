@@ -193,7 +193,7 @@ final class TempoController {
         puller = EventPuller(stream)
 
         writeScheduler = WriteScheduler(scheduler: scheduler) { [weak self] param, value, token in
-            self?.transport.send(.write(param, value: value, token: token))
+            self?.sendEdit(param, value, token)
         }
 
         // Forward BLE events into the unified AppEvent channel (both modes).
@@ -1595,6 +1595,17 @@ final class TempoController {
         } else if mode != .wedge {
             rawWrite(.mode, Int(mode.legacyValue))
         }
+    }
+
+    /// An edit's write. In a swing mode the stick moves its aiming dot off the new amber on a swing
+    /// length write, and off the markers on its own write, by its own rule and on every write a drag
+    /// sends: read where it put it, as the web page does (the new-client contract, docs/swing-model.md
+    /// section 10).
+    private func sendEdit(_ param: Param, _ value: Int, _ token: WriteToken) {
+        transport.send(.write(param, value: value, token: token))
+        guard param == .swingDeg || param == .aim2Led, state.settings.mode.isSwing, canWrite(.aim2Led) else { return }
+        state.aimReads.append(state.settings.mode)
+        transport.send(.read(.aim2Led))
     }
 
     private func rawWrite(_ param: Param, _ value: Int) {

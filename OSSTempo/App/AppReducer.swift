@@ -178,6 +178,7 @@ nonisolated enum AppReducer {
         case .disconnected:
             s.pending = [:]
             s.inFlightValue = [:]
+            s.aimReads = []
             s.unsupportedParams = []        // a fact about a link we no longer have
             s.firmwareVersion = nil; s.firmwareModel = nil   // likewise
             s.stickKin = nil
@@ -289,6 +290,8 @@ nonisolated enum AppReducer {
                 s.lastConfirmed[param] = v
             }
         } else {                                    // connected
+            // The answer to an aiming-dot read sent in a mode the app has since left (`aimReads`).
+            if param == .aim2Led, !s.aimReads.isEmpty, s.aimReads.removeFirst() != s.settings.mode { return }
             if s.pending[param] != nil { return }   // stale-read guard: a read can't clobber a fresh edit
             applyConfirmed(&s, &effects, param, v)
             s.lastConfirmed[param] = v
