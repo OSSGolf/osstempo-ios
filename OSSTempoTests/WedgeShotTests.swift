@@ -213,15 +213,13 @@ import Foundation
 // MARK: - The controller
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct WedgeShotControllerTests {
+@Suite(.throwawayDefaults, .timeLimit(.minutes(1))) struct WedgeShotControllerTests {
 
     private func make(_ scenario: FakeTransport.Scenario, store: FakeConfigurationStore = FakeConfigurationStore(),
                       activeID: UUID? = nil) -> (TempoController, FakeTransport, FakeConfigurationStore) {
         let fake = FakeTransport(scenario: scenario)
         let scheduler = ManualScheduler()
-        let suite = "wedge-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = ThrowawayDefaults()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         if let activeID { defaults.set(activeID.uuidString, forKey: TempoController.Keys.activeConfigID) }
         let c = TempoController(transport: fake, scheduler: scheduler, defaults: defaults,

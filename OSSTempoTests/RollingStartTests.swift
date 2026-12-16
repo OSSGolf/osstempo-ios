@@ -410,13 +410,11 @@ import Foundation
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct RollingStartControllerTests {
+@Suite(.throwawayDefaults, .timeLimit(.minutes(1))) struct RollingStartControllerTests {
 
     private func connect(_ scenario: FakeTransport.Scenario = .normal) async -> (TempoController, FakeTransport) {
         let fake = FakeTransport(scenario: scenario)
-        let suite = "test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = ThrowawayDefaults()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         let c = TempoController(transport: fake, scheduler: ManualScheduler(), defaults: defaults,
                                 store: FakeConfigurationStore(), testMode: true)

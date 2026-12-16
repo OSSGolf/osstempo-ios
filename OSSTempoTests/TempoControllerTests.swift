@@ -11,7 +11,7 @@ import Foundation
 @testable import OSSTempo
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct TempoControllerTests {
+@Suite(.throwawayDefaults, .timeLimit(.minutes(1))) struct TempoControllerTests {
 
     // MARK: Harness
 
@@ -26,9 +26,7 @@ import Foundation
         -> (TempoController, FakeTransport, ManualScheduler, FakeConfigurationStore) {
         let fake = FakeTransport(scenario: scenario)
         let scheduler = ManualScheduler()
-        let suite = "test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = ThrowawayDefaults()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         let c = TempoController(transport: fake, scheduler: scheduler, defaults: defaults,
                                 store: store, testMode: true, now: { scheduler.date })
@@ -981,9 +979,7 @@ import Foundation
     }
 
     @Test func puttLengthsSurviveARelaunch() {
-        let suite = "test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = ThrowawayDefaults()
         func launch() -> TempoController {
             TempoController(transport: FakeTransport(scenario: .normal), scheduler: ManualScheduler(),
                             defaults: defaults, store: FakeConfigurationStore(), testMode: true)
@@ -995,7 +991,6 @@ import Foundation
         #expect(second.puttPresets.map(\.feet) == [5, 8, 10, 15, 20, 30])
         #expect(second.activePuttPreset?.feet == 8)
         #expect(second.activePuttPreset?.savedReachLeds == 31)
-        defaults.removePersistentDomain(forName: suite)
     }
 
     @Test func followThroughTogglesBetweenOffAndTheModeDefault() async {

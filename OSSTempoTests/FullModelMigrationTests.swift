@@ -67,17 +67,15 @@ import Foundation
 
 /// The launch gate in `TempoController`, and the seeded Full swing configuration.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct FullModelMigrationLaunchTests {
+@Suite(.throwawayDefaults, .timeLimit(.minutes(1))) struct FullModelMigrationLaunchTests {
 
     /// A throwaway suite with no full-swing model recorded (version 2) and the putt model current, so
     /// only the full-swing migration runs.
-    private static func freshDefaults() -> (UserDefaults, String) {
-        let suite = "test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+    private static func freshDefaults() -> UserDefaults {
+        let defaults = ThrowawayDefaults()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         defaults.set(PuttDistance.modelVersion, forKey: TempoController.Keys.puttModelVersion)
-        return (defaults, suite)
+        return defaults
     }
 
     private static func launch(_ defaults: UserDefaults, _ store: ConfigurationStore,
@@ -93,8 +91,7 @@ import Foundation
     }
 
     @Test func anOldLibraryMovesOnceAndSavesOnce() throws {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         let putt = FullModelMigrationTests.config(.puttDefault, mode: .putt, sortIndex: 0)
         let untouched = FullModelMigrationTests.config(FullModelMigrationTests.full(800, 267), sortIndex: 1)
         let paused = FullModelMigrationTests.config(FullModelMigrationTests.full(800, 267, pause: 100, release: 40), sortIndex: 2)
@@ -117,8 +114,7 @@ import Foundation
     /// A fresh install (no library) writes no file and gains no configuration: it seeds its own
     /// three when a stick first connects. The version is recorded.
     @Test func anEmptyLibraryGetsNothingAppendedAndNoSave() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         let store = FakeConfigurationStore([])
         let c = Self.launch(defaults, store)
         #expect(c.configurations.isEmpty && store.saveCount == 0)
@@ -129,8 +125,7 @@ import Foundation
     /// default with the first configuration's globals, once; a library that has one already, or that
     /// is already on version 4, gains nothing.
     @Test func aLibraryFromBeforeTheWedgeShotGainsOneOnce() throws {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         var putt = FullModelMigrationTests.config(.puttDefault, mode: .putt, sortIndex: 4)
         putt.global.brightness = 120
         let store = FakeConfigurationStore([putt])
@@ -151,8 +146,7 @@ import Foundation
 
     /// 800 / 267 at release 55 chosen after the migration is the golfer's: it is not moved again.
     @Test func aLibraryAlreadyOnTheNewModelIsNotMigrated() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         defaults.set(FullModelMigration.currentVersion, forKey: TempoController.Keys.fullModelVersion)
         let chosen = [FullModelMigrationTests.config(FullModelMigrationTests.full(800, 267))]
         let store = FakeConfigurationStore(chosen)
@@ -204,8 +198,7 @@ import Foundation
     @Test func aConfigurationSeededFromAnOlderStickTakesTheRules() async throws {
         let cases: [(FakeTransport.Scenario, migrated: Bool)] = [(.kin2NoSwing, true), (.missingFlip, true), (.normal, false)]
         for (scenario, migrated) in cases {
-            let (defaults, suite) = Self.freshDefaults()
-            defer { defaults.removePersistentDomain(forName: suite) }
+            let defaults = Self.freshDefaults()
             let store = FakeConfigurationStore()
             let (c, fake, start) = await Self.firstConnectInFullSwing(scenario, defaults, store)
             if migrated { await TestSync.drainReadBack(c) }
@@ -237,8 +230,7 @@ import Foundation
         for late in [false, true] {
             for (scenario, migrated) in sticks {
                 let label = "\(scenario), version \(late ? "after" : "before") the sync"
-                let (defaults, suite) = Self.freshDefaults()
-                defer { defaults.removePersistentDomain(forName: suite) }
+                let defaults = Self.freshDefaults()
                 let store = FakeConfigurationStore()
                 let (c, _, _) = await Self.firstConnectInFullSwing(scenario, defaults, store, revisionAfterSync: late)
                 if late {
@@ -259,8 +251,7 @@ import Foundation
     /// A first connect that drops before the stick names its model seeds nothing, even when the answer
     /// then arrives; the next connect seeds once its own answer does.
     @Test func aDropBeforeTheVersionSeedsNothing() async throws {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         let store = FakeConfigurationStore()
         let (c, _, _) = await Self.firstConnectInFullSwing(.normal, defaults, store, revisionAfterSync: true)
         c.disconnect()
@@ -276,8 +267,7 @@ import Foundation
     /// and the save, and the same library connected to the reflashed (current) stick writes the new
     /// values, never the old default.
     @Test func aSeededConfigurationSurvivesAnEditAndReachesTheReflashedStick() async throws {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         let store = FakeConfigurationStore()
         let (c, _, _) = await Self.firstConnectInFullSwing(.kin2NoSwing, defaults, store)
         await TestSync.drainReadBack(c)

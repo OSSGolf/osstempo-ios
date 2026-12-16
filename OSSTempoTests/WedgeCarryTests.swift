@@ -210,28 +210,22 @@ private enum CarryVectors {
 // MARK: - The controller
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct WedgeCarryControllerTests {
+@Suite(.throwawayDefaults, .timeLimit(.minutes(1))) struct WedgeCarryControllerTests {
 
     private struct Rig {
         let c: TempoController
         let fake: FakeTransport
         let defaults: UserDefaults
-        let suite: String
     }
 
-    private func rig(_ scenario: FakeTransport.Scenario = .normal, defaults existing: (UserDefaults, String)? = nil) -> Rig {
+    private func rig(_ scenario: FakeTransport.Scenario = .normal, defaults existing: UserDefaults? = nil) -> Rig {
         let fake = FakeTransport(scenario: scenario)
         let scheduler = ManualScheduler()
-        let (defaults, suite): (UserDefaults, String) = existing ?? {
-            let suite = "carry-\(UUID().uuidString)"
-            let d = UserDefaults(suiteName: suite)!
-            d.removePersistentDomain(forName: suite)
-            d.set(true, forKey: TempoController.Keys.hasPrimed)
-            return (d, suite)
-        }()
+        let defaults = existing ?? ThrowawayDefaults()
+        defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         let c = TempoController(transport: fake, scheduler: scheduler, defaults: defaults,
                                 store: FakeConfigurationStore(), testMode: true, now: { scheduler.date })
-        return Rig(c: c, fake: fake, defaults: defaults, suite: suite)
+        return Rig(c: c, fake: fake, defaults: defaults)
     }
 
     /// Connected, with the seeded Wedge configuration loaded and its read-back landed.
@@ -258,7 +252,6 @@ private enum CarryVectors {
 
     @Test func askingForACarryWritesItsSwing() async throws {
         let r = try await inWedge()
-        defer { r.defaults.removePersistentDomain(forName: r.suite) }
         #expect(r.c.wedgeCarry.source == .following)
         let mark = r.fake.receivedCommands.count
         r.c.setCarryTyped(yards: 72)
@@ -271,7 +264,6 @@ private enum CarryVectors {
 
     @Test func aFollowedSwingMovesWithTheDownswing() async throws {
         let r = try await inWedge()
-        defer { r.defaults.removePersistentDomain(forName: r.suite) }
         let mark = r.fake.receivedCommands.count
         r.c.commit(.downswingMs, 300)
         let s = suggested(51, down: 300)
@@ -281,7 +273,6 @@ private enum CarryVectors {
     /// Each way following stops, and after it the downswing moves nothing but itself.
     @Test func aHandEditAStripDragAndAPresetPickStopFollowing() async throws {
         let r = try await inWedge()
-        defer { r.defaults.removePersistentDomain(forName: r.suite) }
         r.c.commit(.swingDeg, 170)
         #expect(r.c.wedgeCarry.source == .byHand)
         var mark = r.fake.receivedCommands.count
@@ -312,7 +303,6 @@ private enum CarryVectors {
     /// note, which goes once the card is calibrated.
     @Test func theElitePitchingWedgeShowsItsOwnCarryAndTheTourNote() async throws {
         let r = try await inWedge()
-        defer { r.defaults.removePersistentDomain(forName: r.suite) }
         r.c.applyProTempo(.eliteWedgeShot)
         #expect(r.c.wedgeCarry.inputs == WedgeCarry.Inputs(carryYd: 140, loftDeg: 46, trajectory: .standard, cal: 1))
         let line = WedgeCarryCopy.result(r.c.wedgeCarry, profile: r.c.state.settings.active, picked: r.c.pickedWedgePreset).main
@@ -325,7 +315,6 @@ private enum CarryVectors {
     /// Loading a configuration: one on the card's suggestion keeps following, any other stops it.
     @Test func activationKeepsFollowingOnlyOnTheSuggestion() async throws {
         let r = try await inWedge()
-        defer { r.defaults.removePersistentDomain(forName: r.suite) }
         let wedge = try #require(r.c.activeConfiguration)
         let putt = try #require(r.c.configurations.first { $0.mode == .putt })
         r.c.activate(putt.id)
@@ -349,7 +338,6 @@ private enum CarryVectors {
     /// restarts it; "Suggest again" does.
     @Test func theSticksValuesStopFollowingAndOnlyTheGolferRestartsIt() async throws {
         let r = rig(.bootWedge)
-        defer { r.defaults.removePersistentDomain(forName: r.suite) }
         r.c.beginScan()
         await TestSync.drain(r.c) { !r.c.state.discovered.isEmpty }
         r.c.connect(FakeTransport.deviceID)
@@ -364,7 +352,6 @@ private enum CarryVectors {
 
     @Test func aCarryOutOfReachWritesNothingAndBlocksCalibration() async throws {
         let r = try await inWedge()
-        defer { r.defaults.removePersistentDomain(forName: r.suite) }
         for _ in 0..<4 { r.c.stepLoft(up: true) }                          // 60°
         let mark = r.fake.receivedCommands.count
         r.c.setCarryTyped(yards: 140)
@@ -378,7 +365,6 @@ private enum CarryVectors {
     /// moves with the new factor, and Reset goes back to 1.
     @Test func calibratingReplacesTheFactorAndMovesAFollowedSwing() async throws {
         let r = try await inWedge()
-        defer { r.defaults.removePersistentDomain(forName: r.suite) }
         let v = try #require(try CarryVectors.file().calibration.first {
             $0.swing == 156 && $0.release == 0 && $0.downswingMs == 270 && $0.loftDeg == 56 && $0.trajectory == "standard"
                 && $0.carriedYd == 45
@@ -397,17 +383,15 @@ private enum CarryVectors {
 
     @Test func theCardIsStoredAndReadAtTheNextLaunch() async throws {
         let r = try await inWedge()
-        defer { r.defaults.removePersistentDomain(forName: r.suite) }
         r.c.setTrajectory(.high)
         r.c.stepCarry(up: true)
-        let next = rig(defaults: (r.defaults, r.suite))
+        let next = rig(defaults: r.defaults)
         #expect(next.c.wedgeCarry.inputs == WedgeCarry.Inputs(carryYd: 52, loftDeg: 56, trajectory: .high, cal: 1))
     }
 
     /// Outside the Wedge shot the card does nothing.
     @Test func theCardActsOnlyInTheWedgeShot() async {
         let r = rig()
-        defer { r.defaults.removePersistentDomain(forName: r.suite) }
         #expect(r.c.state.settings.mode == .putt)
         r.c.stepCarry(up: true)
         #expect(!r.c.setCarryTyped(yards: 80))

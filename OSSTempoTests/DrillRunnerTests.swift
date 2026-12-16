@@ -22,7 +22,7 @@ private final class RecordingCues: DrillCues {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct DrillRunnerTests {
+@Suite(.throwawayDefaults, .timeLimit(.minutes(1))) struct DrillRunnerTests {
 
     // MARK: Harness
 
@@ -38,9 +38,7 @@ private final class RecordingCues: DrillCues {
     private func makeRig(_ scenario: FakeTransport.Scenario = .normal) -> Rig {
         let fake = FakeTransport(scenario: scenario)
         let scheduler = ManualScheduler()
-        let suite = "drill-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = ThrowawayDefaults()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         // One virtual clock for timers and dates alike, so a phase's end is exact and moves only
         // with `advance(by:)`.

@@ -135,14 +135,12 @@ import Foundation
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct FlipControllerTests {
+@Suite(.throwawayDefaults, .timeLimit(.minutes(1))) struct FlipControllerTests {
 
     private func connect(_ scenario: FakeTransport.Scenario = .normal, deviceFlip: Int = 0)
-        async -> (TempoController, FakeTransport, UserDefaults, String) {
+        async -> (TempoController, FakeTransport, UserDefaults) {
         let fake = FakeTransport(scenario: scenario, deviceFlip: deviceFlip)
-        let suite = "test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = ThrowawayDefaults()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         let c = TempoController(transport: fake, scheduler: ManualScheduler(), defaults: defaults,
                                 store: FakeConfigurationStore(), testMode: true)
@@ -150,7 +148,7 @@ import Foundation
         await TestSync.drain(c) { !c.state.discovered.isEmpty }
         c.connect(FakeTransport.deviceID)
         await TestSync.drain(c) { c.state.connection == .connected }
-        return (c, fake, defaults, suite)
+        return (c, fake, defaults)
     }
 
     private func writeTrace(_ cmds: ArraySlice<BLECommand>) -> [String] {
@@ -161,7 +159,7 @@ import Foundation
     }
 
     @Test func reversingASyncedSetTurnsTheFollowersRoundToo() async {
-        let (c, fake, _, _) = await connect()
+        let (c, fake, _) = await connect()
         c.setFlip(true)
         #expect(!fake.receivedCommands.contains(.reverseFollowers))   // one stick: nothing to relay
         c.addStick(PeripheralID(raw: UUID()))
@@ -174,7 +172,7 @@ import Foundation
     }
 
     @Test func setFlipWritesTheCharacteristicAndIsAcked() async {
-        let (c, fake, _, _) = await connect()
+        let (c, fake, _) = await connect()
         let start = fake.receivedCommands.count
         c.setFlip(true)
         #expect(c.state.flip == 1)                                  // optimistic, so the UI is instant
@@ -186,7 +184,7 @@ import Foundation
     /// The whole reason orientation lives on AppState: loading a saved setup must not rotate a
     /// physical stick, and it must not even mention flip on the wire.
     @Test func activatingAConfigurationNeitherWritesNorClobbersOrientation() async {
-        let (c, fake, _, _) = await connect()
+        let (c, fake, _) = await connect()
         c.setFlip(true)
         await TestSync.drain(c) { c.state.pending[.flip] == nil }
         let id = c.addConfiguration(mode: .full)
@@ -197,7 +195,7 @@ import Foundation
     }
 
     @Test func resetToDefaultsPreservesOrientation() async {
-        let (c, fake, _, _) = await connect()
+        let (c, fake, _) = await connect()
         c.setFlip(true)
         await TestSync.drain(c) { c.state.pending[.flip] == nil }
         let start = fake.receivedCommands.count
@@ -218,14 +216,14 @@ import Foundation
     /// stick that shares the displayed orientation never writes its key, and an absent key reads
     /// back as "not reversed".
     @Test func orientationReportedByTheDeviceIsCachedWithoutAnyLocalToggle() async {
-        let (c, _, defaults, _) = await connect(deviceFlip: 1)
+        let (c, _, defaults) = await connect(deviceFlip: 1)
         #expect(c.state.flip == 1, "the device's orientation did not reach the app")
         let key = TempoController.Keys.flipPrefix + FakeTransport.deviceID.raw.uuidString
         #expect(defaults.integer(forKey: key) == 1, "read-back orientation was never cached")
     }
 
     @Test func forgettingAStickForgetsItsOrientation() async {
-        let (c, _, defaults, _) = await connect(deviceFlip: 1)
+        let (c, _, defaults) = await connect(deviceFlip: 1)
         let key = TempoController.Keys.flipPrefix + FakeTransport.deviceID.raw.uuidString
         #expect(defaults.integer(forKey: key) == 1)
         c.forgetDevice()
@@ -234,7 +232,7 @@ import Foundation
     }
 
     @Test func setFlipDoesNothingWhileDisconnected() async {
-        let (c, fake, defaults, _) = await connect()
+        let (c, fake, defaults) = await connect()
         c.disconnect()
         await TestSync.drain(c) { c.state.connection != .connected }
         let start = fake.receivedCommands.count
@@ -246,7 +244,7 @@ import Foundation
     }
 
     @Test func orientationIsCachedPerStickAndSeedsTheNextLaunch() async {
-        let (c, _, defaults, _) = await connect()
+        let (c, _, defaults) = await connect()
         c.setFlip(true)
         let key = TempoController.Keys.flipPrefix + FakeTransport.deviceID.raw.uuidString
         #expect(defaults.integer(forKey: key) == 1)
@@ -262,7 +260,7 @@ import Foundation
 
     /// Firmware older than …0014 must still connect and work — it just cannot be reoriented.
     @Test func setFlipIsInertWhenTheDeviceLacksTheCharacteristic() async {
-        let (c, fake, _, _) = await connect(.missingFlip)
+        let (c, fake, _) = await connect(.missingFlip)
         #expect(c.state.connection == .connected, "an older stick must not be rejected as incompatible")
         #expect(c.state.unsupportedParams == [.flip, .swingDeg, .shot])
         let start = fake.receivedCommands.count
@@ -278,7 +276,7 @@ import Foundation
         let cases: [(FakeTransport.Scenario, String)] = [(.kin2NoSwing, FakeTransport.kin2FirmwareVersion),
                                                          (.staleGattCache, FakeTransport.firmwareVersion)]
         for (scenario, revision) in cases {
-            let (c, _, _, _) = await connect(scenario)
+            let (c, _, _) = await connect(scenario)
             #expect(c.state.connection == .connected, "\(scenario)")
             #expect(c.state.unsupportedParams == [.swingDeg, .shot], "\(scenario)")
             #expect(c.state.firmwareVersion == revision, "\(scenario)")
@@ -287,7 +285,7 @@ import Foundation
     }
 
     @Test func connectReadsOrientationBackFromTheDevice() async {
-        let (c, _, _, _) = await connect()
+        let (c, _, _) = await connect()
         // FakeTransport's initial sync emits every characteristic, flip included, so a connected
         // controller always has a device-sourced value rather than its own default.
         #expect(c.state.lastConfirmed[.flip] != nil, "flip was not part of the connect read-back")

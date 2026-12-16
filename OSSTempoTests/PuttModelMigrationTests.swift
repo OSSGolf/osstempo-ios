@@ -168,17 +168,15 @@ import Foundation
 
 /// The launch gate in `TempoController`.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct PuttModelMigrationLaunchTests {
+@Suite(.throwawayDefaults, .timeLimit(.minutes(1))) struct PuttModelMigrationLaunchTests {
 
     /// A throwaway suite on putt model 1 whose full-swing model is already current, so only the putt
     /// migration runs (the full-swing one has its own tests, and the combined case below sets both).
-    private static func freshDefaults() -> (UserDefaults, String) {
-        let suite = "test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+    private static func freshDefaults() -> UserDefaults {
+        let defaults = ThrowawayDefaults()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         defaults.set(FullModelMigration.currentVersion, forKey: TempoController.Keys.fullModelVersion)
-        return (defaults, suite)
+        return defaults
     }
 
     /// The standard presets stored, with `feet` as the active length, as a model 1 install has them.
@@ -196,8 +194,7 @@ import Foundation
     }
 
     @Test func itRunsOnceAndSavesOnlyItsChange() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         Self.storePresets(defaults, active: 10)
         let putt = PuttModelMigrationTests.putt(650, 325, reach: 33)
         let full = PuttModelMigrationTests.full(through: 0)
@@ -220,8 +217,7 @@ import Foundation
     /// own configuration, in one save, and both versions are recorded. Read by mode, not by position or
     /// count, so a configuration added to the library at the same launch does not move it.
     @Test func bothMigrationsAtOneLaunchSaveOnce() throws {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         defaults.removeObject(forKey: TempoController.Keys.fullModelVersion)            // full model 2 as well
         Self.storePresets(defaults, active: 10)
         var full = PuttModelMigrationTests.full(through: 0)                               // 800 / 267
@@ -258,8 +254,7 @@ import Foundation
         ]
         for (scenario, back, down, want) in cases {
             let migrated = want != [back, down, 0]
-            let (defaults, suite) = Self.freshDefaults()
-            defer { defaults.removePersistentDomain(forName: suite) }
+            let defaults = Self.freshDefaults()
             defaults.set(true, forKey: TempoController.Keys.hasSeeded)            // the first visit seeds nothing
             let fake = FakeTransport(scenario: scenario)
             fake.setStored(.backswingMs, back, for: .putt)
@@ -301,8 +296,7 @@ import Foundation
     }
 
     @Test func nothingToMoveSavesNothing() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         let configs = [Configuration.makeDefault(mode: .putt, name: "Putt", sortIndex: 0)]
         let store = FakeConfigurationStore(configs)
         let c = Self.launch(defaults, store)
@@ -311,8 +305,7 @@ import Foundation
     }
 
     @Test func anInstallAlreadyOnModelTwoIsNotMigrated() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         defaults.set(2, forKey: TempoController.Keys.puttModelVersion)
         let chosen = [PuttModelMigrationTests.putt(650, 325, reach: 33)]       // chosen on model 2
         let store = FakeConfigurationStore(chosen)
@@ -322,8 +315,7 @@ import Foundation
 
     /// Pendulum (and 650 / 325) chosen after the migration are the golfer's: a relaunch keeps them.
     @Test func aPendulumChosenAfterTheMigrationSurvivesARelaunch() async {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         Self.storePresets(defaults, active: 10)
         let store = FakeConfigurationStore([PuttModelMigrationTests.putt(650, 325, reach: 33)])
         let scheduler = ManualScheduler()
@@ -359,8 +351,7 @@ import Foundation
     /// so the migration moves that follower to model 2's 10 ft at its new tempo, and the list is
     /// stored so the length survives the next launch too.
     @Test func anUpgradeWithNoStoredLengthsFindsTheFollowedLengthAndMigratesIt() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         let putt = PuttModelMigrationTests.putt(650, 325, reach: 33)
         let full = PuttModelMigrationTests.full(through: 0)
         Self.storeLostActiveLength(defaults, activeConfig: putt.id)
@@ -384,8 +375,7 @@ import Foundation
 
     /// A full-swing configuration active: the first putt configuration says which length was followed.
     @Test func withAFullSwingActiveTheFirstPuttConfigurationNamesTheLength() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         let full = PuttModelMigrationTests.full(through: 0)
         let putt = PuttModelMigrationTests.putt(650, 325, reach: 41, sortIndex: 1)   // model 1's 15 ft
         #expect(PuttDistance.legacySuggestedReachLeds(feet: 15, downswingMs: 325) == 41)
@@ -399,8 +389,7 @@ import Foundation
 
     /// A length that is no standard length's model 1 suggestion was the golfer's own: it stays, on 5 ft.
     @Test func anUpgradeWhoseLengthMatchesNoStandardLengthIsLeftAlone() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         #expect(!PuttDistance.standardFeet.contains { PuttDistance.legacySuggestedReachLeds(feet: $0, downswingMs: 325) == 36 })
         let putt = PuttModelMigrationTests.putt(650, 325, reach: 36)
         Self.storeLostActiveLength(defaults, activeConfig: putt.id)
@@ -418,8 +407,7 @@ import Foundation
     }
 
     @Test func anEmptyFirstLaunchWritesNoFile() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         let dir = Self.scratchDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("configurations.json")
@@ -433,8 +421,7 @@ import Foundation
     /// A configuration saved before the through-swing style existed played constant speed: it decodes
     /// as 1, the migration leaves it there, and the file is not rewritten.
     @Test func aConfigurationWithNoThroughStyleDecodesAsConstantSpeedAndIsNotRewritten() throws {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         Self.storePresets(defaults, active: 10)
         let dir = Self.scratchDir()
         defer { try? FileManager.default.removeItem(at: dir) }

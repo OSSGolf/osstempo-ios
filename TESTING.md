@@ -7,8 +7,8 @@ reason in the code, never because of the machine, the clock or the order it ran 
 
 | Command | Runs | Wall time | When |
 |---|---|---|---|
-| `Tools/test.sh` | unit tests (`OSSTempoTests`, Swift Testing) | ~20 s (tests: ~0.5 s) | the inner loop, after every change |
-| `Tools/test.sh ui` | the three UI journeys (`OSSTempoUITests`) | ~70 s | after a change to a screen's wiring |
+| `Tools/test.sh` | unit tests (`OSSTempoTests`, Swift Testing) | ~20 s of testing (the tests themselves ~6 s), plus the build | the inner loop, after every change |
+| `Tools/test.sh ui` | the three UI journeys (`OSSTempoUITests`) | ~75 s | after a change to a screen's wiring |
 | `Tools/test.sh all` | both, one build and one simulator boot, plus the full swing's two cross sweeps (`OSSTEMPO_FULL_SWEEPS`) | ~150 s of testing (unit ~40 s with the sweeps' ~36 s, UI ~75 s), plus the build | before every commit and every TestFlight upload |
 | `REPEAT=50 Tools/test.sh -only-testing:OSSTempoTests/<Suite>` | one suite 50 times, stops at the first failure | seconds | before committing a new or changed async test |
 
@@ -37,7 +37,7 @@ through an older build, check the swing length of each Full configuration.
 | Time | `ManualScheduler`: virtual time that moves only when the test moves it; every timer is named (`TimerID`) |
 | Wall-clock dates | `ManualScheduler.date`, injected as the runner's `now` |
 | Randomness | a seeded generator passed to `Drill.queue(using:)` |
-| Storage | a fresh `UserDefaults(suiteName: UUID)` and `FakeConfigurationStore` per test |
+| Storage | a `ThrowawayDefaults` (a fresh suite; the suite's `.throwawayDefaults` trait removes it from disk when the test ends) and a `FakeConfigurationStore` per test |
 
 Values a preset writes, sync formation and failure, firmware fallbacks, drill sequencing and timing,
 encoding: all of it is asserted here, where a test takes milliseconds.
@@ -67,7 +67,7 @@ which no in-process test can see. A UI test costs 20 to 25 s, so:
      later assertion;
    - `TestSync.until("what") { condition }` for anything else, and `TestSync.quiesce()` only to
      assert that something does NOT happen (it can only ever cause a false pass, never a flake).
-3. **Every test builds its own world.** A fresh rig, `UserDefaults` suite and store per test; no
+3. **Every test builds its own world.** A fresh rig, `ThrowawayDefaults` and store per test; no
    statics, no shared singletons, no reliance on test order.
 4. **Hangs fail, they do not stall.** Async suites carry `.timeLimit(.minutes(1))`; XCTest runs with
    a 60 s execution allowance. A hang shows up as a named failure.

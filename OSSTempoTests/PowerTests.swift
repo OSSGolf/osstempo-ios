@@ -281,7 +281,7 @@ import Foundation
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct PowerControllerTests {
+@Suite(.throwawayDefaults, .timeLimit(.minutes(1))) struct PowerControllerTests {
 
     /// The countdown deadline is read from the scheduler's virtual `date`, so the wall clock and the
     /// auto-off timer's sleep move together, only when the test advances them.
@@ -295,9 +295,7 @@ import Foundation
                          deviceControl: Control = .loop, deviceAutoOff: Int = 0) async -> Rig {
         let fake = FakeTransport(scenario: scenario, deviceControl: deviceControl, deviceAutoOff: deviceAutoOff)
         let scheduler = ManualScheduler()
-        let suite = "test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = ThrowawayDefaults()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         let c = TempoController(transport: fake, scheduler: scheduler, defaults: defaults,
                                 store: FakeConfigurationStore(), testMode: true, now: { scheduler.date })

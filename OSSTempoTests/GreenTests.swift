@@ -220,7 +220,7 @@ private final class SilentCues: DrillCues {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct GreenControllerTests {
+@Suite(.throwawayDefaults, .timeLimit(.minutes(1))) struct GreenControllerTests {
 
     // MARK: Harness
 
@@ -232,9 +232,7 @@ private final class SilentCues: DrillCues {
 
     /// A fresh install, or one with `configs` stored (on putt model 2) and `active` loaded.
     private func world(_ configs: [Configuration] = [], active: UUID? = nil) -> World {
-        let suite = "green-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = ThrowawayDefaults()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         if !configs.isEmpty {
             defaults.set(PuttDistance.modelVersion, forKey: TempoController.Keys.puttModelVersion)
