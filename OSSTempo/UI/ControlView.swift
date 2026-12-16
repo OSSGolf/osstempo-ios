@@ -31,6 +31,11 @@ struct ControlView: View {
     @State private var showDiagnostics = false
     @State private var appeared = false
     @State private var nameField = ""
+    /// "How a swing is drawn": seen ("Got it" pressed) and asked for again from its link.
+    @AppStorage(FullSwingIntro.defaultsKey) private var swingIntroSeen = false
+    @State private var swingIntroReopened = false
+    @State private var swingIntroAsks = 0          // each tap on the link scrolls the card into view
+    private static let swingIntroID = "swing-intro"
 
     private var state: AppState { controller.state }
     private var s: TempoSettings { state.settings }
@@ -39,90 +44,104 @@ struct ControlView: View {
     private var controlsEnabled: Bool { !state.reachDragActive && !syncing }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                header
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 12) {
+                    header
 
-                if controller.state.set.hasSet {
-                    Text("Edits apply to your whole set")
-                        .font(.caption).foregroundStyle(Theme.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
-                        .accessibilityIdentifier("editing-whole-set")
-                }
-
-                SectionCard {
-                    StripView(
-                        settings: state.playedSettings,
-                        control: state.control,
-                        reachDragActive: state.reachDragActive,
-                        onReachBegin: { controller.beginStripDrag() },
-                        onReachChange: { controller.moveStripDrag(toXFrac: $0) },
-                        onReachEnd: { controller.endReachPreview() },
-                        onReachAdjust: { controller.stepStripHandle(up: $0) },
-                        railsLit: s.global.railsLit != 0,
-                        tailLeds: shownTailLeds,
-                        flipped: state.flip != 0,
-                        stickCount: controller.state.displayedStickCount)   // honesty-gated N (same source as the chip)
-                    if let scale = StripFrame.scaleLine(s.mode) {
-                        Text(scale)
-                            .font(.caption2).foregroundStyle(Theme.textSecondary)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity)
+                    if controller.state.set.hasSet {
+                        Text("Edits apply to your whole set")
+                            .font(.caption).foregroundStyle(Theme.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                            .accessibilityIdentifier("editing-whole-set")
                     }
-                    rowDivider
-                    flipRow
+
+                    if FullSwingIntro.shouldShow(flag: swingIntroSeen, reopened: swingIntroReopened, mode: s.mode) {
+                        FullSwingIntroCard(flipped: state.flip != 0) {
+                            swingIntroSeen = true
+                            swingIntroReopened = false
+                        }
+                        .id(Self.swingIntroID)
+                    }
+
+                    SectionCard {
+                        StripView(
+                            settings: state.playedSettings,
+                            control: state.control,
+                            reachDragActive: state.reachDragActive,
+                            onReachBegin: { controller.beginStripDrag() },
+                            onReachChange: { controller.moveStripDrag(toXFrac: $0) },
+                            onReachEnd: { controller.endReachPreview() },
+                            onReachAdjust: { controller.stepStripHandle(up: $0) },
+                            railsLit: s.global.railsLit != 0,
+                            tailLeds: shownTailLeds,
+                            flipped: state.flip != 0,
+                            stickCount: controller.state.displayedStickCount)   // honesty-gated N (same source as the chip)
+                        if let scale = StripFrame.scaleLine(s.mode) {
+                            Text(scale)
+                                .font(.caption2).foregroundStyle(Theme.textSecondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                        }
+                        rowDivider
+                        flipRow
+                    }
+
+                    TransportBar(control: state.control, isEnabled: controlsEnabled,
+                                 onSelect: { controller.setControl($0) })
+
+                    PowerCard(isOff: state.control == .off,
+                              availability: powerAvailability,
+                              deadline: controller.autoOffDeadline,
+                              pick: state.autoOffPick,
+                              onPower: { controller.setPower($0) },
+                              onPick: { controller.toggleAutoOff(minutes: $0) },
+                              onCancel: { controller.setAutoOff(minutes: 0) })
+                        .disabled(state.reachDragActive)
+
+                    if s.mode == .putt {
+                        PuttLengthCard(presets: controller.puttPresets,
+                                       activeID: controller.activePuttPresetID,
+                                       reachLeds: s.active.reachLeds,
+                                       suggestion: controller.activePuttPreset.map { controller.puttSuggestion(for: $0) },
+                                       green: controller.green,
+                                       isUnsaved: controller.puttReachIsUnsaved,
+                                       onSelect: { controller.selectPuttPreset($0) },
+                                       onAdd: { controller.addPuttPreset(feet: $0) },
+                                       onRemove: { controller.removePuttPreset($0) },
+                                       onSave: { controller.savePuttReachToActivePreset() },
+                                       onReset: { controller.resetActivePuttPresetToSuggested() })
+                        GreenCard(controller: controller)
+                    }
+
+                    TempoCard(settings: state.playedSettings,
+                              selectedProTempo: controller.selectedProTempo,
+                              flipped: state.flip != 0,
+                              throughSupported: !state.unsupportedParams.contains(.through),
+                              kinematics: state.kinematics(in: s.mode),
+                              onDrag: { controller.drag($0, $1) },
+                              onCommit: { controller.commit($0, $1) },
+                              onPickThrough: { controller.commit(.through, ThroughStyle.value(picking: $0, for: state)) },
+                              onSetFollowThrough: { controller.setFollowThrough($0) },
+                              onSelectProTempo: { controller.applyProTempo($0) })
+
+                    if s.mode == .full { shapeSection }   // a putt keeps release 0 (uniform acceleration): nothing to shape
+                    if s.mode == .full { aimDotSection }
+                    timingSection
+                    lookSection
                 }
-
-                TransportBar(control: state.control, isEnabled: controlsEnabled,
-                             onSelect: { controller.setControl($0) })
-
-                PowerCard(isOff: state.control == .off,
-                          availability: powerAvailability,
-                          deadline: controller.autoOffDeadline,
-                          pick: state.autoOffPick,
-                          onPower: { controller.setPower($0) },
-                          onPick: { controller.toggleAutoOff(minutes: $0) },
-                          onCancel: { controller.setAutoOff(minutes: 0) })
-                    .disabled(state.reachDragActive)
-
-                if s.mode == .putt {
-                    PuttLengthCard(presets: controller.puttPresets,
-                                   activeID: controller.activePuttPresetID,
-                                   reachLeds: s.active.reachLeds,
-                                   suggestion: controller.activePuttPreset.map { controller.puttSuggestion(for: $0) },
-                                   green: controller.green,
-                                   isUnsaved: controller.puttReachIsUnsaved,
-                                   onSelect: { controller.selectPuttPreset($0) },
-                                   onAdd: { controller.addPuttPreset(feet: $0) },
-                                   onRemove: { controller.removePuttPreset($0) },
-                                   onSave: { controller.savePuttReachToActivePreset() },
-                                   onReset: { controller.resetActivePuttPresetToSuggested() })
-                    GreenCard(controller: controller)
-                }
-
-                TempoCard(settings: state.playedSettings,
-                          selectedProTempo: controller.selectedProTempo,
-                          flipped: state.flip != 0,
-                          throughSupported: !state.unsupportedParams.contains(.through),
-                          kinematics: state.kinematics(in: s.mode),
-                          onDrag: { controller.drag($0, $1) },
-                          onCommit: { controller.commit($0, $1) },
-                          onPickThrough: { controller.commit(.through, ThroughStyle.value(picking: $0, for: state)) },
-                          onSetFollowThrough: { controller.setFollowThrough($0) },
-                          onSelectProTempo: { controller.applyProTempo($0) })
-
-                if s.mode == .full { shapeSection }   // a putt keeps release 0 (uniform acceleration): nothing to shape
-                if s.mode == .full { aimDotSection }
-                timingSection
-                lookSection
+                .padding(16)
+                .disabled(syncing)
+                .opacity(appeared ? 1 : 0)
+                .offset(y: appeared ? 0 : 12)
             }
-            .padding(16)
-            .disabled(syncing)
-            .opacity(appeared ? 1 : 0)
-            .offset(y: appeared ? 0 : 12)
+            .scrollDismissesKeyboard(.immediately)
+            // Reopened from its link in the Shape section: bring the card into view.
+            .onChange(of: swingIntroAsks) { _, _ in
+                withAnimation { proxy.scrollTo(Self.swingIntroID, anchor: .top) }
+            }
         }
-        .scrollDismissesKeyboard(.immediately)
         .onAppear { withAnimation(.easeOut(duration: 0.45)) { appeared = true }; syncName() }
         .onChange(of: controller.activeConfigID) { _, _ in syncName() }
         .overlay(alignment: .top) { errorToast }
@@ -205,6 +224,10 @@ struct ControlView: View {
     private var shapeSection: some View {
         SectionCard("Shape") {
             paramRow(.swingDeg, "Swing length", s.active.swingDeg, Param.swingDeg.clampRange, unit: "°")
+            Button(FullSwingIntro.link) { swingIntroReopened = true; swingIntroAsks += 1 }
+                .font(Fonts.label(.footnote, weight: .medium))
+                .foregroundStyle(Theme.green)
+                .frame(maxWidth: .infinity, alignment: .leading)
             rowDivider
             paramRow(.release, "Release", s.active.release, 0...100)
             rowDivider
