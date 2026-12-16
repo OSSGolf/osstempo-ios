@@ -109,8 +109,12 @@ nonisolated struct AppState: Equatable {
     var firmwareVersion: String?
     var firmwareModel: String?
 
-    /// The connected stick's kinematics version, from `firmwareVersion` (or its absence:
-    /// `.firmwareUnreported`, version 1). Nil until the stick answers; cleared on disconnect.
+    /// The connected stick's kinematics version, once its stroke model is resolved: its Firmware
+    /// Revision has been read (`.firmware`), or the transport has established there is none to read
+    /// (`.firmwareUnreported`: no Device Information Service, no revision in it, or a read that failed
+    /// or came back empty, all of which is firmware on kinematics 1). Nil means NOT RESOLVED YET, never
+    /// "kinematics 1": the read is independent of the sync and can land either side of it, so nothing
+    /// that depends on the stick's model may decide while it is nil. Cleared on disconnect.
     var stickKin: Int?
 
     /// The connected stick's stroke model against the preview's in `mode`.

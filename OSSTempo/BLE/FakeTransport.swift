@@ -45,6 +45,10 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
     private var deviceFlip = 0                  // …0014, device-local orientation (lives outside TempoSettings)
     private var deviceAutoOff = 0               // …0017, minutes left on the auto-off timer (0 = not armed)
     private var centralEmitted = false
+    /// The stick's version answer (`.firmware` or `.firmwareUnreported`) comes after the first sync's
+    /// `.syncComplete` instead of before `.servicesReady`, as a slow Device Information read would.
+    private let revisionAfterSync: Bool
+    private var revisionOwed = false
     private var firstDataWriteFailed = false
 
     /// Simulated set: the followers this (leader) stick would report on …0012.
@@ -61,9 +65,11 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         DiscoveredDevice(id: Self.candidateID, name: "PuttTempo", rssi: -55)
     }
 
-    init(scenario: Scenario = .normal, deviceFlip: Int = 0, deviceControl: Control = .loop, deviceAutoOff: Int = 0) {
+    init(scenario: Scenario = .normal, deviceFlip: Int = 0, deviceControl: Control = .loop, deviceAutoOff: Int = 0,
+         revisionAfterSync: Bool = false) {
         (events, cont) = AsyncStream<BLEEvent>.makeStream(bufferingPolicy: .unbounded)
         self.scenario = scenario
+        self.revisionAfterSync = revisionAfterSync
         self.deviceFlip = deviceFlip        // lets a test model a stick that is ALREADY reversed
         self.deviceAutoOff = deviceAutoOff  // ... or one whose timer is ALREADY counting down
         var s = TempoSettings.default
@@ -110,12 +116,7 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
             cont.yield(.connecting(id))
             if scenario == .missingChar { cont.yield(.servicesUnsupported); return }
             if !missingParams.isEmpty { cont.yield(.paramsUnsupported(missingParams)) }
-            if let revision = firmwareRevision {
-                cont.yield(.firmware(version: revision, model: nil))
-                cont.yield(.firmware(version: nil, model: Self.firmwareModel))
-            } else {
-                cont.yield(.firmwareUnreported)      // no Device Information Service: kinematics 1
-            }
+            if revisionAfterSync { revisionOwed = true } else { emitRevision() }
             cont.yield(.servicesReady)
         case .disconnect:
             cont.yield(.disconnected(reason: nil))
@@ -236,6 +237,16 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         }
     }
 
+    /// What the stick says it runs: its revision and model, or that it has none to give.
+    private func emitRevision() {
+        if let revision = firmwareRevision {
+            cont.yield(.firmware(version: revision, model: nil))
+            cont.yield(.firmware(version: nil, model: Self.firmwareModel))
+        } else {
+            cont.yield(.firmwareUnreported)      // no Device Information Service: kinematics 1
+        }
+    }
+
     private func emitCentralOnce() {
         guard !centralEmitted else { return }
         centralEmitted = true
@@ -260,6 +271,7 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         for (p, v) in globals where !missingParams.contains(p) { cont.yield(.value(p, v)) }
         emitPerModeChars()
         cont.yield(.syncComplete)
+        if revisionOwed { revisionOwed = false; emitRevision() }
     }
 
     private func emitPerModeChars() {

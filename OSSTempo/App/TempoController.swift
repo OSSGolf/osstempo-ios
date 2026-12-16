@@ -96,6 +96,12 @@ final class TempoController {
     /// load, a drill), and on connect and disconnect. The web page's `puttReachOwed`.
     @ObservationIgnored private var puttReachOwed = false
 
+    /// A first connect is waiting to seed the library until the stick's stroke model is resolved
+    /// (`AppState.stickKin` set): the seed's migration rules depend on it, and the revision read is
+    /// independent of the sync, so it may land after it. Set afresh by each connect, and only acted on
+    /// while connected, so a connect that drops before the answer seeds nothing.
+    @ObservationIgnored private var seedAwaitsStrokeModel = false
+
     private static let connectTimeout: Double = 10
     private static let reconnectBackoff: [Double] = [1, 2, 4]
     private static let joinDeadline: Double = 5      // T_JOIN + margin (UX §5.2 / plan §12)
@@ -335,12 +341,18 @@ final class TempoController {
         }
         // On reaching a fully-synced connection: seed once (first run), otherwise re-apply
         // the active config so the strip matches what the list/now-practicing bar claims.
-        if !wasConnected, isConnected(state) { onConnected() }
+        if !wasConnected, isConnected(state) {
+            onConnected()
+        } else if seedAwaitsStrokeModel, isConnected(state), let stick = state.stickKin {
+            seedAwaitsStrokeModel = false
+            seedConfigurations(stick: stick)
+        }
     }
 
     private func onConnected() {
+        seedAwaitsStrokeModel = false
         if configurations.isEmpty, !defaults.bool(forKey: Keys.hasSeeded) {
-            seedConfigurations()
+            if let stick = state.stickKin { seedConfigurations(stick: stick) } else { seedAwaitsStrokeModel = true }
         } else if let id = activeConfigID, configurations.contains(where: { $0.id == id }) {
             activate(id, haptic: false)   // silent re-apply; the sync already gave success feedback
         }
@@ -1101,8 +1113,8 @@ final class TempoController {
 
     private static let globalParams: [Param] = [.brightness, .getReadyMs, .holdMs, .restMs, .railsLit, .tail, .through, .rollingStart]
 
-    /// First-run only (guarded by the caller): seed Putt + Full swing from the device's
-    /// current state so the user never starts empty. The `hasSeeded` flag means an
+    /// First-run only (guarded by the caller, which waits for the stick's stroke model `stick`): seed
+    /// Putt + Full swing from the device's current state so the user never starts empty. The `hasSeeded` flag means an
     /// intentionally-emptied library is NOT repopulated on the next reconnect.
     /// A stick that has not run the firmware's own settings migration for a stroke yet (its putt
     /// older than kinematics 2, its full swing older than 3) will run it at its next reflash, so the
@@ -1111,8 +1123,7 @@ final class TempoController {
     /// that changed the configuration made active, it is applied to the stick as an activation is, so
     /// the stick, the preview, the picker and the stored configuration agree from the start (a stick
     /// ahead of its reflash then plays the new values on its old model).
-    private func seedConfigurations() {
-        let stick = state.stickKin ?? 1
+    private func seedConfigurations(stick: Int) {
         var global = state.settings.global
         var puttProfile = state.settings.profiles[Int(Mode.putt.rawValue)]
         if stick < StrokeKinematics.puttKinematicsSince {

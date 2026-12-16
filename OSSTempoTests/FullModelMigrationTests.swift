@@ -141,10 +141,11 @@ import Foundation
     /// commands start.
     private static func firstConnectInFullSwing(_ scenario: FakeTransport.Scenario, _ defaults: UserDefaults,
                                                 _ store: FakeConfigurationStore, back: Int = 800, down: Int = 267,
-                                                release: Int = 55) async -> (TempoController, FakeTransport, Int) {
+                                                release: Int = 55, revisionAfterSync: Bool = false)
+        async -> (TempoController, FakeTransport, Int) {
         defaults.set(FullModelMigration.currentVersion, forKey: TempoController.Keys.fullModelVersion)
         defaults.set(true, forKey: TempoController.Keys.hasSeeded)            // the first visit seeds nothing
-        let fake = FakeTransport(scenario: scenario)
+        let fake = FakeTransport(scenario: scenario, revisionAfterSync: revisionAfterSync)
         let c = Self.launch(defaults, store, fake)
         c.beginScan()
         await TestSync.drain(c) { !c.state.discovered.isEmpty }
@@ -200,6 +201,49 @@ import Foundation
                 #expect(w.isEmpty, "\(scenario): \(w)")
             }
         }
+    }
+
+    /// The seed waits for the stick to say what it runs, whichever comes first, its version or the end
+    /// of the sync: a current stick's own 800 / 267 / 55 is seeded as it is in both orders, and an older
+    /// stick's (kinematics 2, or no Device Information at all) takes the rules in both. With the version
+    /// late, nothing is seeded at the end of the sync.
+    @Test func theSeedWaitsForTheSticksStrokeModelInEitherOrder() async throws {
+        let sticks: [(FakeTransport.Scenario, migrated: Bool)] = [(.normal, false), (.kin2NoSwing, true), (.missingFlip, true)]
+        for late in [false, true] {
+            for (scenario, migrated) in sticks {
+                let label = "\(scenario), version \(late ? "after" : "before") the sync"
+                let (defaults, suite) = Self.freshDefaults()
+                defer { defaults.removePersistentDomain(forName: suite) }
+                let store = FakeConfigurationStore()
+                let (c, _, _) = await Self.firstConnectInFullSwing(scenario, defaults, store, revisionAfterSync: late)
+                if late {
+                    #expect(c.state.stickKin == nil, "\(label)")
+                    #expect(c.configurations.isEmpty && store.saveCount == 0, "\(label): nothing seeded yet")
+                }
+                await TestSync.drain(c) { !c.configurations.isEmpty }
+                #expect(c.state.stickKin != nil, "\(label)")
+                if migrated { await TestSync.drainReadBack(c) }
+                let seeded = try #require(c.configurations.first { $0.mode == .full }, "\(label)")
+                #expect(Self.fullValues(seeded.profile) == (migrated ? [842, 253, 100] : [800, 267, 55]), "\(label)")
+                #expect(Self.fullValues(c.state.settings.active) == Self.fullValues(seeded.profile), "\(label)")
+                #expect(defaults.bool(forKey: TempoController.Keys.hasSeeded), "\(label)")
+            }
+        }
+    }
+
+    /// A first connect that drops before the stick names its model seeds nothing, even when the answer
+    /// then arrives; the next connect seeds once its own answer does.
+    @Test func aDropBeforeTheVersionSeedsNothing() async throws {
+        let (defaults, suite) = Self.freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = FakeConfigurationStore()
+        let (c, _, _) = await Self.firstConnectInFullSwing(.normal, defaults, store, revisionAfterSync: true)
+        c.disconnect()
+        await TestSync.drain(c) { c.state.stickKin != nil }                  // the answer lands after the drop
+        #expect(c.configurations.isEmpty && !defaults.bool(forKey: TempoController.Keys.hasSeeded))
+        c.connect(FakeTransport.deviceID)
+        await TestSync.drain(c) { !c.configurations.isEmpty }
+        #expect(c.configurations.map(\.mode) == [.putt, .full])
     }
 
     /// The sequence that once undid the seed: an old stick in full swing on the old default, a first
