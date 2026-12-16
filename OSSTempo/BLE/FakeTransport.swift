@@ -20,6 +20,7 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
 
     enum Scenario: String {
         case normal, writeFail, dropConnect, btOff, missingChar, bootFull
+        case bootWedge     // a current stick left in the Wedge shot: …000a reads 1, …001a reads 2
         // Older firmware: each connects fine with the controls it lacks disabled. They all predate
         // …0019 swing and …001a shot as well.
         case missingFlip   // firmware predating …0014: orientation control disabled; no version reporting (kinematics 1)
@@ -76,6 +77,10 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         if scenario == .bootFull {
             s.mode = .full
             s.profiles[Int(Mode.full.rawValue)] = Profile(950, 280, 62, 175, 60, 320)  // customized full
+        }
+        if scenario == .bootWedge {
+            s.mode = .wedge
+            s.profiles[Int(Mode.wedge.rawValue)] = Profile(660, 270, 60, 0, 0, 300, 0, 70, 1, 181)  // Pitch · 72 yd
         }
         device = s
         self.deviceControl = deviceControl  // a real stick boots to loop; `.off` models one turned off earlier
@@ -255,7 +260,8 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
 
     private func emitInitialSync() {
         let globals: [(Param, Int)] = [
-            (.mode, Int(device.mode.rawValue)),                     // mode first
+            (.mode, Int(device.mode.legacyValue)),                  // mode first: the legacy view (Wedge reads 1)
+            (.shot, Int(device.mode.rawValue)),                     // then the exact one, on a stick that has it
             (.brightness, device.global.brightness),
             (.getReadyMs, device.global.getReadyMs),
             (.holdMs, device.global.holdMs),
@@ -291,8 +297,10 @@ nonisolated final class FakeTransport: TempoTransport, @unchecked Sendable {
         case .control:
             deviceControl = Control(rawValue: UInt8(v)) ?? deviceControl
             if deviceControl == .off { deviceAutoOff = 0 }           // off by hand: the timer is done
-        case .mode:
-            device.mode = Mode(rawValue: UInt8(v)) ?? .putt          // refreshModeChars: active profile changes
+        case .mode:                                                  // the legacy view: 0 putt, anything else full
+            device.mode = v == 0 ? .putt : .full                     // refreshModeChars: active profile changes
+        case .shot:
+            device.mode = Mode(rawValue: UInt8(v)) ?? .wedge         // clamped 0...2 above
         case .flip:
             deviceFlip = v                                           // device-local orientation, not in TempoSettings
         case .autoOff:

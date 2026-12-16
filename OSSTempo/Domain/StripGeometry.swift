@@ -64,23 +64,23 @@ nonisolated struct StripGeometry: Equatable, Sendable {
     // MARK: The strip's handle: the putt's reach, or a swing mode's swing length
 
     /// What the hero strip's amber handle sets: the putt's reach, or the swing modes' swing length.
-    static func handleParam(_ s: TempoSettings) -> Param { s.mode == .full ? .swingDeg : .reachLeds }
+    static func handleParam(_ s: TempoSettings) -> Param { s.mode.isSwing ? .swingDeg : .reachLeds }
 
     /// Where the handle is drawn, as a fraction of the strip's width: on the putt's reach, or on the
     /// swing modes' amber dot.
     func handleXFrac(_ s: TempoSettings) -> Double {
-        s.mode == .full ? handleXFrac(amberLed: VisualizerModel.amberLed(s)) : handleXFrac(reachLeds: s.active.reachLeds)
+        s.mode.isSwing ? handleXFrac(amberLed: VisualizerModel.amberLed(s)) : handleXFrac(reachLeds: s.active.reachLeds)
     }
 
     /// False when the handle cannot be dragged: a swing past 270 degrees, which the slider sets.
     static func handleDraggable(_ s: TempoSettings) -> Bool {
-        s.mode != .full || swingDragAllowed(swingDeg: s.active.swingDeg)
+        !s.mode.isSwing || swingDragAllowed(swingDeg: s.active.swingDeg)
     }
 
     /// What a drag at `x` means for the handle: the reach, or the swing length on the branch the drag
     /// started on (`dragsAboveShaftParallel`, fixed at its start). `fallback` at zero width.
     func handleValue(fromX x: Double, width: Double, _ s: TempoSettings, aboveShaftParallel high: Bool) -> Int {
-        s.mode == .full
+        s.mode.isSwing
             ? swingDeg(fromX: x, width: width, aboveShaftParallel: high, fallback: s.active.swingDeg)
             : reachLed(fromX: x, width: width, fallback: s.active.reachLeds)
     }
@@ -172,7 +172,7 @@ nonisolated struct StripGeometry: Equatable, Sendable {
     /// the segment says, and with the head and the whole tail at the head's level, since the tail is
     /// drawn behind the head in the same instant. There is no comet in the rest gap, as on the stick.
     func cometDots(at elapsed: TimeInterval, _ s: TempoSettings, tailLeds: Int, width: Double) -> [DrawnDot] {
-        if s.mode == .full {
+        if s.mode.isSwing {
             guard let sweep = Self.sweptSpan(from: elapsed, to: elapsed, s) else { return [] }
             return cometDots(sweep, tailLeds: tailLeds, width: width)
         }
@@ -270,7 +270,7 @@ nonisolated struct StripGeometry: Equatable, Sendable {
     /// start's approach), read at the frame's grid time, and the rest gap, which the stick enters on
     /// the clock itself.
     static func sweptSpan(from: TimeInterval, to: TimeInterval, _ s: TempoSettings, dim: Int = cometDim) -> Sweep? {
-        guard s.mode == .full, let uNs = cycleNs(at: to, s) else { return nil }
+        guard s.mode.isSwing, let uNs = cycleNs(at: to, s) else { return nil }
         // The grid in whole nanoseconds, so a displayed time on a frame boundary is on it exactly.
         let msNs: Int64 = 1_000_000, frameNs = Int64(frameMs) * msNs
         let qToNs = uNs / frameNs * frameNs

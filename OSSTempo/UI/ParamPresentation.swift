@@ -44,11 +44,19 @@ extension Param {
     /// The caption in `mode`, where a swing mode reads differently (the web page's words): the
     /// follow-through, which there slows and holds at the finish whichever style is chosen, and the
     /// rolling start, which there is a drill. Every other value reads the same in every mode.
+    /// The Wedge shot also has its own swing length and release captions: its default swing is the
+    /// 51 yd pitch, and its release says what the wedge presets and the Carry card choose.
     func caption(in mode: Mode) -> String {
-        guard mode == .full else { return caption }
+        guard mode.isSwing else { return caption }
         switch self {
         case .followMs:     return "Carries on past the ball and holds at the finish; the choice below sets how it slows."
         case .rollingStart: return caption + " In a full swing or a wedge shot this is a drill: the backswing's shape is not the measured one."
+        case .swingDeg where mode == .wedge:
+            return "How far the club turns back: 90 is the shaft parallel to the ground, 180 the shaft pointing up. "
+                + "The default, 156, is the 51 yd pitch, estimated from ball flight (a model, not a measurement)."
+        case .release where mode == .wedge:
+            return caption + " No study has measured it for a chip or a pitch: the wedge presets and the carry card use 0 "
+                + "up to the 72 yd pitch and rise to 100 at a full swing (a model choice)."
         default:            return caption
         }
     }
@@ -74,10 +82,11 @@ extension Param {
         }
     }
 
-    /// Extreme labels for a 0...100 feel value (only Release uses them, shown in a full swing).
-    var endLabels: (String, String)? {
+    /// Extreme labels for a 0...100 feel value in `mode` (only Release has them, shown in a swing
+    /// mode): the Wedge shot's release tops out at "Elite swing".
+    func endLabels(in mode: Mode) -> (String, String)? {
         switch self {
-        case .release: return ("Even", "Elite full swing")
+        case .release: return ("Even", mode == .wedge ? "Elite swing" : "Elite full swing")
         default:       return nil
         }
     }

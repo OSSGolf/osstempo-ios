@@ -25,7 +25,7 @@ import Foundation
     private func profile(of tempo: ProTempo) -> Profile {
         var p = Profile.default(for: tempo.mode)
         p.backswingMs = tempo.backswingMs; p.downswingMs = tempo.downswingMs; p.topHoldMs = tempo.topHoldMs
-        if tempo.mode == .full { p.swingDeg = tempo.swingDeg; p.release = tempo.release }
+        if tempo.mode.isSwing { p.swingDeg = tempo.swingDeg; p.release = tempo.release }
         return p
     }
 

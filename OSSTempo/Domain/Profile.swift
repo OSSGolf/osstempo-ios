@@ -74,8 +74,17 @@ nonisolated struct Profile: Equatable, Sendable, Codable {
     /// fitted to elite full swings. Reach 60 is unused. Firmware `PROFILE_DEFAULT_FULL`.
     static let fullDefault = Profile(842, 253, 60, 0, 100, 300, 0, 70, 1, 268)
 
+    /// Pitch · 51 yd, You & Lee 2016 (KPGA professionals, a 55 yd flag, about 51 yd carry): 630 / 270
+    /// ms, no pause, 156° swing from the measured top, release 0 (no wrist release measured). Reach 60
+    /// is unused. Firmware `PROFILE_DEFAULT_WEDGE`.
+    static let wedgeDefault = Profile(630, 270, 60, 0, 0, 300, 0, 70, 1, 156)
+
     static func `default`(for mode: Mode) -> Profile {
-        mode == .putt ? .puttDefault : .fullDefault
+        switch mode {
+        case .putt:  return .puttDefault
+        case .full:  return .fullDefault
+        case .wedge: return .wedgeDefault
+        }
     }
 
     func clamped() -> Profile {

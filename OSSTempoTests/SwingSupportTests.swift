@@ -72,6 +72,7 @@ import Testing
         #expect(held.settings.active.swingDeg == 247, "the configuration keeps its own")
         var expected = held.settings
         expected.profiles[Int(Mode.full.rawValue)].swingDeg = 268
+        expected.profiles[Int(Mode.wedge.rawValue)].swingDeg = 268          // both swing modes play one length
         #expect(held.playedSettings == expected, "and nothing else differs")
         #expect(Self.state(kin: 3, swing: true, swingDeg: 247).playedSettings.active.swingDeg == 247)
         #expect(Self.state(kin: nil, swing: true, swingDeg: 247).playedSettings.active.swingDeg == 247)  // no stick

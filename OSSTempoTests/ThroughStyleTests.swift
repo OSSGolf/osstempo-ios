@@ -154,7 +154,7 @@ import Foundation
         #expect(Param.rollingStart.caption(in: .putt) == Param.rollingStart.caption)
         #expect(Param.release.caption == "How the downswing gathers speed at the same tempo. 0 builds it evenly; "
                 + "100 is the shape fitted to elite full swings, which arrives turning about 12% faster.")
-        #expect(Param.release.endLabels?.0 == "Even" && Param.release.endLabels?.1 == "Elite full swing")
+        #expect(Param.release.endLabels(in: .full)?.0 == "Even" && Param.release.endLabels(in: .full)?.1 == "Elite full swing")
     }
 
     @Test func theShortenedTourFinishSaysSoPastFortyLeds() {

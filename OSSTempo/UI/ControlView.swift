@@ -131,8 +131,8 @@ struct ControlView: View {
                               onSetFollowThrough: { controller.setFollowThrough($0) },
                               onSelectProTempo: { controller.applyProTempo($0) })
 
-                    if s.mode == .full { shapeSection }   // a putt keeps release 0 (uniform acceleration): nothing to shape
-                    if s.mode == .full { aimDotSection }
+                    if s.mode.isSwing { shapeSection }   // a putt keeps release 0 (uniform acceleration): nothing to shape
+                    if s.mode.isSwing { aimDotSection }
                     timingSection
                     lookSection
                 }
@@ -424,7 +424,7 @@ struct ControlView: View {
     private func paramRow(_ p: Param, _ title: String, _ value: Int,
                           _ range: ClosedRange<Int>, unit: String = "", divisor: Int = 1) -> some View {
         ParamRow(param: p, title: title, value: value, range: range, unit: unit, step: p.step,
-                 displayDivisor: divisor, caption: p.caption(in: s.mode), glyph: glyph(p), endLabels: p.endLabels,
+                 displayDivisor: divisor, caption: p.caption(in: s.mode), glyph: glyph(p), endLabels: p.endLabels(in: s.mode),
                  onDrag: { controller.drag(p, $0) }, onCommit: { controller.commit(p, $0) })
     }
 
@@ -434,7 +434,7 @@ struct ControlView: View {
                    // The finish hold rests where the stroke ends: on the ball with no follow-through.
                    finishFrac: s.active.followMs > 0 ? StripGlyph.finishFrac(played) : 0.5,
                    flipped: state.flip != 0,
-                   showExtent: s.mode == .full,
+                   showExtent: s.mode.isSwing,
                    brightnessFrac: Double(s.global.brightness) / 255.0)
     }
 

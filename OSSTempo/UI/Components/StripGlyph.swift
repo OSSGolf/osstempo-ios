@@ -59,7 +59,7 @@ struct StripGlyph: View {
     /// on LED 0 once shortened; the reach for the other styles). Kept clear of the very end, as amber is.
     static func finishFrac(_ s: TempoSettings) -> Double {
         let b = Double(min(90, StrokeKinematics.clampSwing(s.active.swingDeg)))
-        let leds = s.mode == .full ? StrokeKinematics.swingW * sin(b * .pi / 180) : StrokeKinematics.puttFinishLeds(s)
+        let leds = s.mode.isSwing ? StrokeKinematics.swingW * sin(b * .pi / 180) : StrokeKinematics.puttFinishLeds(s)
         return min(max(StripGeometry(flipped: false).xFrac(ledFromCenter: -leds), 0.03), 0.5)
     }
 

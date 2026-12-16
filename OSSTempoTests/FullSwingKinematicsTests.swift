@@ -84,6 +84,35 @@ import Testing
         #expect(c.hash == (try FullVectors.vectors().checksum("FULL_ROLL")))
     }
 
+    /// The Wedge shot's measured finish over every swing length, firmware `kinChecksumWedgeFollow`:
+    /// c held at 0.030 past 247° and ρ 0.85 for every swing.
+    @Test func wedgeFinishOverEverySwingLength() throws {
+        var c = Checksum()
+        var p = Self.eliteDriver
+        p.release = 100
+        for swing in 1...300 {
+            p.swingDeg = swing
+            for down in 100...5000 {
+                p.downswingMs = down
+                c.add(StrokeKinematics.followDurationMs(p, mode: .wedge, throughMode: Self.measured))
+            }
+        }
+        #expect(c.count == 1_470_300)
+        #expect(c.hash == (try FullVectors.vectors().checksum("WEDGE_FOLLOW")))
+    }
+
+    /// The Wedge shot's c and ρ by swing length: the full swing's up to 247°, then held.
+    @Test func theWedgeShotKeepsAWedgesReleaseAndRetention() {
+        for S: Float in [1, 90, 181, 200, 246] {
+            #expect(StrokeKinematics.swingC(S, mode: .wedge) == StrokeKinematics.swingC(S, mode: .full), "c at \(S)")
+        }
+        for S: Float in [247, 257, 268, 300] {
+            #expect(StrokeKinematics.swingC(S, mode: .wedge) == 0.030, "c at \(S)")
+            #expect(StrokeKinematics.swingRho(S, mode: .wedge) == 0.85, "rho at \(S)")
+        }
+        #expect(StrokeKinematics.swingC(268, mode: .full) == 0.192 && StrokeKinematics.swingRho(268, mode: .full) == 0.68)
+    }
+
     /// The tour finish (2) plays as the measured finish (0) in the full swing.
     @Test func theTourFinishIsTheMeasuredFinish() {
         var p = Self.eliteDriver
@@ -96,16 +125,17 @@ import Testing
 
     // MARK: full_vectors.json: presets, amber, top flash
 
-    @Test func everyFullSwingPresetHasTheSticksDurationsAndAmber() throws {
-        let presets = try FullVectors.vectors().presets.filter { $0.mode == 1 }     // the Wedge shot's are mode 2
-        #expect(presets.count == 18)
+    @Test func everySwingPresetHasTheSticksDurationsAndAmber() throws {
+        let presets = try FullVectors.vectors().presets
+        #expect(presets.count == 27)
         for v in presets {
+            let mode = try #require(Mode(rawValue: UInt8(v.mode)))
             let p = Profile(backswingMs: v.backswingMs, downswingMs: v.downswingMs, reachLeds: 60,
                             topHoldMs: v.topHoldMs, release: v.release, followMs: 300, swingDeg: v.swingDeg)
-            #expect(StrokeKinematics.followDurationMs(p, mode: .full, throughMode: Self.measured) == v.followDurMeasured, "\(v.id)")
-            #expect(StrokeKinematics.followDurationMs(p, mode: .full, throughMode: Self.constant) == v.followDurConstant, "\(v.id)")
+            #expect(StrokeKinematics.followDurationMs(p, mode: mode, throughMode: Self.measured) == v.followDurMeasured, "\(v.id)")
+            #expect(StrokeKinematics.followDurationMs(p, mode: mode, throughMode: Self.constant) == v.followDurConstant, "\(v.id)")
             #expect(StrokeKinematics.swingRollLegMs(p) == v.rollLegMs, "\(v.id)")
-            #expect(StrokeKinematics.amberLed(p, mode: .full) == v.amberLed, "\(v.id)")
+            #expect(StrokeKinematics.amberLed(p, mode: mode) == v.amberLed, "\(v.id)")
         }
     }
 

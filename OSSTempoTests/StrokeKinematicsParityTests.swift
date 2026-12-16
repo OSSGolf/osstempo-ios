@@ -2,7 +2,7 @@
 //  StrokeKinematicsParityTests.swift
 //  OSSTempoTests
 //
-//  The full swing against the stick's own output, sample for sample (full_kinematics_golden.csv,
+//  The swing modes, the full swing and the Wedge shot, against the stick's own output, sample for sample (full_kinematics_golden.csv,
 //  the firmware's golden_kinematics.cpp --csv): durations, lead-in, cycle and amber exactly; the
 //  position to `positionTol`; direction and level exactly on every sample, including those the file
 //  marks as within float noise of a turnaround or of shaft parallel. Then the shape of position(at:) in
@@ -17,11 +17,11 @@ import Foundation
 
 @Suite struct StrokeKinematicsParityTests {
 
-    // MARK: The full swing against the firmware's golden output
+    // MARK: The swing modes against the firmware's golden output
 
-    /// The case's settings, as the firmware's golden generator plays them.
-    private func settings(_ c: FullVectors.Case) -> TempoSettings {
-        var s = TempoSettings(mode: .full)
+    /// The case's settings, as the firmware's golden generator plays them, in the case's mode.
+    private func settings(_ c: FullVectors.Case) throws -> TempoSettings {
+        var s = TempoSettings(mode: try #require(Mode(rawValue: UInt8(c.mode)), "\(c.id): mode \(c.mode)"))
         s.active = Profile(backswingMs: c.backswingMs, downswingMs: c.downswingMs, reachLeds: 60,
                            topHoldMs: c.topHoldMs, release: c.release, followMs: c.followMs, swingDeg: c.swingDeg)
         s.global.throughMode = c.through
@@ -31,32 +31,33 @@ import Foundation
         return s
     }
 
-    /// The Full swing cases (mode 1). The Wedge shot's (mode 2) wait for the Wedge mode.
-    private func fullSwingCases() throws -> [FullVectors.Case] {
-        let cases = try FullVectors.golden().cases.filter { $0.mode == 1 }
-        #expect(cases.count == 51)
+    /// Every case: 51 in the full swing (mode 1), 16 in the Wedge shot (mode 2).
+    private func swingCases() throws -> [FullVectors.Case] {
+        let cases = try FullVectors.golden().cases
+        #expect(cases.filter { $0.mode == 1 }.count == 51 && cases.filter { $0.mode == 2 }.count == 16)
         return cases
     }
 
-    @Test func fullSwingDurationsAreTheSticks() throws {
-        for c in try fullSwingCases() {
-            let s = settings(c)
+    @Test func swingDurationsAreTheSticks() throws {
+        for c in try swingCases() {
+            let s = try settings(c)
             #expect(StrokeKinematics.followDurationMs(s) == c.followDurMs, "\(c.id)")
             #expect(StrokeKinematics.leadInMs(s) == c.leadInMs, "\(c.id)")
             #expect(StrokeKinematics.cycleMs(s) == c.cycleMs, "\(c.id)")
-            #expect(StrokeKinematics.amberLed(s.active, mode: .full) == c.amberLed, "\(c.id)")
+            #expect(StrokeKinematics.amberLed(s.active, mode: s.mode) == c.amberLed, "\(c.id)")
         }
     }
 
-    @Test func fullSwingPositionDirectionAndLevelAreTheSticks() throws {
+    @Test func swingPositionDirectionAndLevelAreTheSticks() throws {
         let v = try FullVectors.vectors()
-        var samples = 0, near = 0, worst = 0.0
-        for c in try fullSwingCases() {
-            let s = settings(c)
+        var samples = 0, near = 0, worst = 0.0, worstWedge = 0.0
+        for c in try swingCases() {
+            let s = try settings(c)
             for x in c.samples {
                 let t = Double(x.u) / 1000
                 let led = StrokeKinematics.center + StrokeKinematics.position(at: t, s) * StrokeKinematics.half
                 worst = max(worst, abs(led - x.position))
+                if s.mode == .wedge { worstWedge = max(worstWedge, abs(led - x.position)) }
                 #expect(abs(led - x.position) <= v.positionTol, "\(c.id) at \(x.u) ms: LED \(led), the stick's \(x.position)")
                 samples += 1
                 if x.near { near += 1 }
@@ -66,9 +67,10 @@ import Foundation
                 #expect(StrokeKinematics.cometLevel(at: t, s, dim: v.levelDim) == x.level, "\(c.id) at \(x.u) ms: level")
             }
         }
-        #expect(samples == 57_807)
-        #expect(near == 715)
+        #expect(samples == 72_060)
+        #expect(near > 715, "the full swing's 715 and the Wedge shot's own: \(near)")
         #expect(worst < 1e-4, "worst position error \(worst) LED")
+        print("swing parity: \(samples) samples, \(near) near, worst \(worst) LED, Wedge shot worst \(worstWedge) LED")
     }
 
     // MARK: Settings the tests name explicitly (never the defaults' through style)

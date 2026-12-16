@@ -4,7 +4,7 @@
 //
 //  A named, saveable practice setup: a full snapshot of one mode's stroke plus the
 //  device globals. The app keeps a library of these; the device only ever holds the
-//  currently-loaded pair of slots. Activating a configuration writes its mode, that
+//  currently-loaded slots. Activating a configuration writes its mode, that
 //  mode's per-mode params, and the globals to the device. Pure value type, Codable
 //  so the store can persist it, no device/BLE knowledge.
 //
@@ -29,7 +29,36 @@ nonisolated struct Configuration: Identifiable, Codable, Sendable, Equatable {
         self.sortIndex = sortIndex
     }
 
-    /// A firmware-default config for a mode (used for "New putt / New full" and seeding).
+    // Stored with `mode` as the legacy value (a Wedge shot as 1, the full swing it is drawn like) plus
+    // `shot` for the exact mode, written only for a Wedge shot. An older build ignores the unknown key
+    // and loads the whole library, showing a Wedge configuration as a full swing with its numbers; a
+    // `mode` of 2 would make its decoder throw and lose the library. Putt and full-swing configurations
+    // encode exactly as before.
+    private enum CodingKeys: String, CodingKey { case id, name, mode, shot, profile, global, sortIndex }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        let legacy = try c.decode(Mode.self, forKey: .mode)
+        mode = try c.decodeIfPresent(Mode.self, forKey: .shot) ?? legacy
+        profile = try c.decode(Profile.self, forKey: .profile)
+        global = try c.decode(GlobalSettings.self, forKey: .global)
+        sortIndex = try c.decode(Int.self, forKey: .sortIndex)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(mode.legacyValue, forKey: .mode)
+        if mode == .wedge { try c.encode(mode, forKey: .shot) }
+        try c.encode(profile, forKey: .profile)
+        try c.encode(global, forKey: .global)
+        try c.encode(sortIndex, forKey: .sortIndex)
+    }
+
+    /// A firmware-default config for a mode (used for "New putt / New full / New wedge" and seeding).
     static func makeDefault(mode: Mode, name: String, sortIndex: Int, id: UUID = UUID()) -> Configuration {
         Configuration(id: id, name: name, mode: mode,
                       profile: .default(for: mode), global: .default, sortIndex: sortIndex)

@@ -34,7 +34,7 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
     /// The style shown selected for the stored value: what the stick plays in `mode`.
     static func shown(throughMode: Int, mode: Mode) -> ThroughStyle {
         let style = ThroughStyle(rawValue: throughMode) ?? .pendulum
-        return mode == .full && style == .tour ? .pendulum : style
+        return mode.isSwing && style == .tour ? .pendulum : style
     }
 
     /// The value a pick writes. A full-swing Measured finish writes 2, which the full swing plays as
@@ -45,7 +45,7 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
     /// connect) is given 2: on kinematics 1 firmware that plays constant speed until the next pick,
     /// while 0 on a current stick would cost the putt its tour finish for good.
     static func value(picking style: ThroughStyle, mode: Mode, stick: StickKinematics) -> Int {
-        guard mode == .full, style == .pendulum else { return style.rawValue }
+        guard mode.isSwing, style == .pendulum else { return style.rawValue }
         return stick == .older ? ThroughStyle.pendulum.rawValue : ThroughStyle.tour.rawValue
     }
 
@@ -66,18 +66,21 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
     /// The caption under the picker, the web page's words.
     static func pickerCaption(_ s: TempoSettings) -> String {
         let style = shown(throughMode: s.global.throughMode, mode: s.mode)
-        if s.mode == .full { return fullPickerHint + " " + style.caption(in: .full) }   // the web page's order
+        if s.mode.isSwing { return swingPickerHint(s.mode) + " " + style.caption(in: s.mode) }   // the web page's order
         let shortened = finishShortened(s) ? " At this backswing the finish is shortened to stay on the strip." : ""
         return style.caption + shortened + " Same stroke up to impact in every style."
     }
 
     /// The picker's VoiceOver hint: what the styles on offer in `mode` do.
     @MainActor static func pickerHint(mode: Mode) -> String {
-        mode == .full ? fullPickerHint : Param.through.caption
+        mode.isSwing ? swingPickerHint(mode) : Param.through.caption
     }
 
-    /// What the full swing's two styles do; the picker's hint there and the start of its caption.
-    static let fullPickerHint = "After the ball: the measured finish, or constant speed. The stroke is the same up to impact."
+    /// What a swing mode's two styles do; the picker's hint there and the start of its caption.
+    static func swingPickerHint(_ mode: Mode) -> String {
+        mode == .wedge ? "After the ball: the wedge finish, or constant speed. The stroke is the same up to impact."
+                       : "After the ball: the measured finish, or constant speed. The stroke is the same up to impact."
+    }
 
 
     var label: String {
@@ -88,9 +91,15 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The choice's name in `mode`: the full swing's value-0 finish is its measured finish.
+    /// The choice's name in `mode`: a swing mode's value-0 finish is its measured finish, which the
+    /// Wedge shot calls the wedge finish.
     func title(in mode: Mode) -> String {
-        mode == .full && self == .pendulum ? "Measured finish" : label
+        guard self == .pendulum else { return label }
+        switch mode {
+        case .putt:  return label
+        case .full:  return "Measured finish"
+        case .wedge: return "Wedge finish"
+        }
     }
 
     /// What the style does in a putt, shown under the choice.
@@ -102,10 +111,15 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// What the style does in `mode`. The full swing's two (docs/swing-model.md 3.4): the measured
+    /// What the style does in `mode`. A swing mode's two (docs/swing-model.md 3.4): the measured
     /// finish (value 0, and the 2 it plays as that) and constant speed. The tour finish is putt only.
     func caption(in mode: Mode) -> String {
-        guard mode == .full else { return caption }
+        guard mode.isSwing else { return caption }
+        if mode == .wedge, self != .constant {
+            return "Slows as the club meets the ball, then carries on as far as the backswing went and holds there. "
+                + "The time after impact is set from a 5-iron study of skilled amateurs and adjusted for how much speed "
+                + "a wedge keeps through the ball (a model); at the Wedge default it is 112 ms."
+        }
         switch self {
         case .tour, .pendulum:
             return "Slows as the club meets the ball, then carries on as far as the backswing went, out to shaft parallel "
@@ -307,7 +321,7 @@ struct TempoCard: View {
                    amberFrac: StripGlyph.amberFrac(amberLed: VisualizerModel.amberLed(settings)),
                    finishFrac: StripGlyph.finishFrac(settings),
                    flipped: flipped,
-                   showExtent: settings.mode == .full)
+                   showExtent: settings.mode.isSwing)
     }
 }
 

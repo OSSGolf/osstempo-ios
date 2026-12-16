@@ -96,7 +96,8 @@ import Foundation
     // MARK: Enum byte validation (out-of-range → nil, dropped)
 
     @Test func invalidModeAndControlBytesAreNil() {
-        #expect(Mode(rawValue: 2) == nil)
+        #expect(Mode(rawValue: 3) == nil)
+        #expect(Mode(rawValue: 2) == .wedge)
         #expect(Control(rawValue: 5) == nil)
         #expect(Mode(rawValue: 0) == .putt)
         #expect(Control(rawValue: 3) == .preview)

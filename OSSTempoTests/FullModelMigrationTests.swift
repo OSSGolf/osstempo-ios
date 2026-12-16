@@ -102,8 +102,10 @@ import Foundation
         #expect(Self.version(defaults) == nil)
 
         let first = Self.launch(defaults, store)
-        #expect(first.configurations.map(\.profile) == [.puttDefault, FullModelMigrationTests.full(842, 253, release: 100),
-                                                         FullModelMigrationTests.full(800, 267, pause: 100, release: 40)])
+        #expect(first.configurations.filter { $0.mode != .wedge }.map(\.profile)
+                == [.puttDefault, FullModelMigrationTests.full(842, 253, release: 100),
+                    FullModelMigrationTests.full(800, 267, pause: 100, release: 40)])
+        #expect(first.configurations.last?.mode == .wedge, "the Wedge shot joins in the same save")
         #expect(store.saveCount == 1 && store.saved == first.configurations)
         #expect(Self.version(defaults) == FullModelMigration.currentVersion)
 
@@ -112,16 +114,39 @@ import Foundation
         #expect(store.saveCount == 1)
     }
 
-    /// A fresh install (no library) and a putt-only library write no file, and the version is recorded.
-    @Test func nothingToMoveSavesNothing() {
-        for library in [[], [FullModelMigrationTests.config(.puttDefault, mode: .putt)]] {
-            let (defaults, suite) = Self.freshDefaults()
-            defer { defaults.removePersistentDomain(forName: suite) }
-            let store = FakeConfigurationStore(library)
-            let c = Self.launch(defaults, store)
-            #expect(c.configurations == library && store.saveCount == 0, "\(library.count) configurations")
-            #expect(Self.version(defaults) == FullModelMigration.currentVersion)
-        }
+    /// A fresh install (no library) writes no file and gains no configuration: it seeds its own
+    /// three when a stick first connects. The version is recorded.
+    @Test func anEmptyLibraryGetsNothingAppendedAndNoSave() {
+        let (defaults, suite) = Self.freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = FakeConfigurationStore([])
+        let c = Self.launch(defaults, store)
+        #expect(c.configurations.isEmpty && store.saveCount == 0)
+        #expect(Self.version(defaults) == FullModelMigration.currentVersion)
+    }
+
+    /// A library from before the Wedge shot gains one "Wedge" configuration at the end, from the Wedge
+    /// default with the first configuration's globals, once; a library that has one already, or that
+    /// is already on version 4, gains nothing.
+    @Test func aLibraryFromBeforeTheWedgeShotGainsOneOnce() throws {
+        let (defaults, suite) = Self.freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var putt = FullModelMigrationTests.config(.puttDefault, mode: .putt, sortIndex: 4)
+        putt.global.brightness = 120
+        let store = FakeConfigurationStore([putt])
+        let first = Self.launch(defaults, store)
+        let wedge = try #require(first.configurations.last)
+        #expect(first.configurations.count == 2 && first.configurations[0] == putt)
+        #expect(wedge.name == "Wedge" && wedge.mode == .wedge && wedge.profile == .wedgeDefault)
+        #expect(wedge.global == putt.global && wedge.sortIndex == 5)
+        #expect(store.saveCount == 1)
+        let again = Self.launch(defaults, store)                            // a relaunch adds nothing
+        #expect(again.configurations == first.configurations && store.saveCount == 1)
+
+        let held = FullModelMigration.migrate(configs: first.configurations, from: 2)   // already has one
+        #expect(held.filter { $0.mode == .wedge }.count == 1)
+        #expect(FullModelMigration.migrate(configs: [putt], from: 4) == [putt])
+        #expect(FullModelMigration.migrate(configs: [], from: 2).isEmpty)
     }
 
     /// 800 / 267 at release 55 chosen after the migration is the golfer's: it is not moved again.
@@ -243,7 +268,7 @@ import Foundation
         #expect(c.configurations.isEmpty && !defaults.bool(forKey: TempoController.Keys.hasSeeded))
         c.connect(FakeTransport.deviceID)
         await TestSync.drain(c) { !c.configurations.isEmpty }
-        #expect(c.configurations.map(\.mode) == [.putt, .full])
+        #expect(c.configurations.map(\.mode) == [.putt, .wedge, .full])
     }
 
     /// The sequence that once undid the seed: an old stick in full swing on the old default, a first
@@ -270,7 +295,7 @@ import Foundation
         next.connect(FakeTransport.deviceID)
         await TestSync.drain(next) { next.state.connection == .connected }
         let w = Self.writes(reflashed, from: 0)
-        #expect(w.first == "mode:1")
+        #expect(w.first == "shot:1", "a stick with 001a never hears 000a")
         #expect(["backswingMs:842", "downswingMs:253", "release:100"].allSatisfy(w.contains), "\(w)")
         #expect(!w.contains { $0 == "backswingMs:800" || $0 == "downswingMs:267" || $0 == "release:55" }, "\(w)")
     }

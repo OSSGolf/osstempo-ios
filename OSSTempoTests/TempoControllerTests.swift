@@ -886,7 +886,7 @@ import Foundation
     /// loading each writes its own.
     @Test func theThroughStyleReachesTheStickAndItsConfiguration() async throws {
         let (c, fake, _, _) = await connectWithStore()
-        #expect(c.configurations.map(\.global.throughMode) == [2, 2])
+        #expect(c.configurations.map(\.global.throughMode) == [2, 2, 2])
         let start = fake.receivedCommands.count
         c.commit(.through, StrokeKinematics.throughPendulum)
         #expect(c.state.settings.global.throughMode == 0)
@@ -896,7 +896,7 @@ import Foundation
         let putt = try #require(c.configurations.first { $0.id == c.activeConfigID })
         #expect(putt.global.throughMode == 0)
         // Away to the other configuration and back: each writes its own style.
-        let full = try #require(c.configurations.first { $0.id != putt.id })
+        let full = try #require(c.configurations.first { $0.mode == .full })
         #expect(full.global.throughMode == 2)
         let away = fake.receivedCommands.count
         c.activate(full.id)
@@ -1090,18 +1090,20 @@ import Foundation
 
     // MARK: Saved configurations
 
-    @Test func seedsTwoConfigsOnFirstConnect() async {
+    @Test func aFreshInstallSeedsPuttWedgeAndFullSwing() async {
         let (c, _, _, store) = await connectWithStore()
-        #expect(c.configurations.map(\.name) == ["Putt", "Full swing"])
-        #expect(c.configurations.map(\.mode) == [.putt, .full])
+        #expect(c.configurations.map(\.name) == ["Putt", "Wedge", "Full swing"])
+        #expect(c.configurations.map(\.mode) == [.putt, .wedge, .full])
+        #expect(c.configurations.map(\.sortIndex) == [0, 1, 2])
+        #expect(c.configurations[1].profile == .wedgeDefault)
         #expect(c.activeConfigID == c.configurations.first?.id)   // device connects in putt
-        #expect(store.saved.count == 2)
+        #expect(store.saved.count == 3)
     }
 
     @Test func doesNotReseedWhenLibraryExists() async {
         let existing = [Configuration.makeDefault(mode: .full, name: "Mine", sortIndex: 0)]
         let (c, _, _, _) = await connectWithStore(store: FakeConfigurationStore(existing))
-        #expect(c.configurations.map(\.name) == ["Mine"])
+        #expect(c.configurations.map(\.name) == ["Mine", "Wedge"])     // a library from before the Wedge shot gains one
     }
 
     @Test func addConfigurationActivatesAndWritesFullSnapshot() async {
@@ -1111,7 +1113,7 @@ import Foundation
         #expect(c.activeConfigID == id)
         let trace = writeTrace(fake.receivedCommands[start...])
         #expect(trace == [
-            "mode:1",
+            "shot:1",                                                   // a stick with 001a never hears 000a
             "backswingMs:842", "downswingMs:253", "topHoldMs:0", "release:100", "followMs:300",   // no reach in a swing mode
             "swingDeg:268", "aim2Enabled:0", "aim2Led:70", "aim2When:1",
             "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1", "tail:0", "through:2", "rollingStart:0",
@@ -1126,11 +1128,11 @@ import Foundation
         #expect(c.configurations[0].name == "Practice green")
 
         let dupID = c.duplicateConfiguration(puttID)
-        #expect(c.configurations.count == 3)
+        #expect(c.configurations.count == 4)
         #expect(c.configurations.contains { $0.id == dupID && $0.name == "Practice green 2" })
 
         c.deleteConfiguration(dupID!)
-        #expect(c.configurations.count == 2)
+        #expect(c.configurations.count == 3)
         #expect(store.saved.count == c.configurations.count)   // persisted after each mutation
     }
 
@@ -1154,10 +1156,10 @@ import Foundation
     }
 
     @Test func reorderRenumbersSortIndex() async {
-        let (c, _, _, _) = await connectWithStore()   // [Putt(0), Full swing(1)]
-        c.moveConfigurations(fromOffsets: IndexSet(integer: 1), toOffset: 0)
-        #expect(c.configurations.map(\.name) == ["Full swing", "Putt"])
-        #expect(c.configurations.map(\.sortIndex) == [0, 1])
+        let (c, _, _, _) = await connectWithStore()   // [Putt(0), Wedge(1), Full swing(2)]
+        c.moveConfigurations(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        #expect(c.configurations.map(\.name) == ["Full swing", "Putt", "Wedge"])
+        #expect(c.configurations.map(\.sortIndex) == [0, 1, 2])
     }
 
     @Test func editingSyncsIntoActiveConfig() async {
@@ -1168,16 +1170,16 @@ import Foundation
     }
 
     @Test func deletingActiveLoadsReplacement() async {
-        let (c, fake, _, _) = await connectWithStore()   // [Putt(active), Full swing]
+        let (c, fake, _, _) = await connectWithStore()   // [Putt(active), Wedge, Full swing]
         let start = fake.receivedCommands.count
         c.deleteConfiguration(c.activeConfigID!)
         let trace = writeTrace(fake.receivedCommands[start...])
-        #expect(trace.contains("mode:1"))                 // replacement (Full) activated onto the device
+        #expect(trace.contains("shot:2"))                 // the replacement (the Wedge shot) loaded onto the stick
         #expect(c.activeConfigID == c.configurations.first?.id)
     }
 
     @Test func emptiedLibraryIsNotReseededOnReconnect() async {
-        let (c, fake, sch, _) = await connectWithStore()  // seeds 2
+        let (c, fake, sch, _) = await connectWithStore()  // seeds 3
         for cfg in c.configurations { c.deleteConfiguration(cfg.id) }
         #expect(c.configurations.isEmpty)
         fake.dropLink()

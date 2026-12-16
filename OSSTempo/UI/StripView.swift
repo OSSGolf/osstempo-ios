@@ -16,7 +16,7 @@ import SwiftUI
 nonisolated enum StripFrame {
     /// The strip's VoiceOver label: what it shows, and what its adjustable action sets.
     static func accessibilityLabel(rows: Int, _ s: TempoSettings) -> String {
-        let control = s.mode == .full ? "swing-length control" : "reach control"
+        let control = s.mode.isSwing ? "swing-length control" : "reach control"
         return rows > 1 ? "Stroke visualizer for \(rows) sticks and \(control)" : "Stroke visualizer and \(control)"
     }
 
@@ -25,7 +25,7 @@ nonisolated enum StripFrame {
     static func legend(_ mode: Mode) -> [(role: RefDot.Role, label: String)] {
         switch mode {
         case .putt: return [(.impact, "Impact"), (.top, "Top of backswing")]
-        case .full: return [(.impact, "Ball"), (.top, "Top of backswing"), (.extentNear, "Shaft parallel to the ground")]
+        case .full, .wedge: return [(.impact, "Ball"), (.top, "Top of backswing"), (.extentNear, "Shaft parallel to the ground")]
         }
     }
 
@@ -53,7 +53,8 @@ nonisolated enum StripFrame {
     static func scaleLine(_ mode: Mode) -> String? {
         switch mode {
         case .putt: return nil
-        case .full: return "Full swing is drawn to scale: about a third of life size for a driver, half for a wedge."
+        case .full:  return "Full swing is drawn to scale: about a third of life size for a driver, half for a wedge."
+        case .wedge: return "Wedge shots are drawn to scale, about half of life size."
         }
     }
 
@@ -62,7 +63,7 @@ nonisolated enum StripFrame {
     /// aiming dot appears with the comet's frame, never a few ms ahead of it; the putt's are still.
     static func markers(at t: TimeInterval, _ s: TempoSettings) -> [RefDot] {
         let cycle = StrokeKinematics.cycleDuration(s)
-        guard s.mode == .full, cycle > 0 else { return VisualizerModel.referenceDots(s) }
+        guard s.mode.isSwing, cycle > 0 else { return VisualizerModel.referenceDots(s) }
         var tt = t.truncatingRemainder(dividingBy: cycle)
         if tt < 0 { tt += cycle }
         let frameNs = Int64(StripGeometry.frameMs) * 1_000_000
@@ -233,7 +234,7 @@ struct StripView: View {
         // mode draws the stick's frame: the swept span, then the head and its tail over it.
         let width = Double(size.width)
         let comet: [StripGeometry.DrawnDot]
-        if settings.mode == .full {
+        if settings.mode.isSwing {
             let span = sweep.map { geo.spanDots($0, width: width) } ?? []
             comet = span + (sweep.map { geo.cometDots($0, tailLeds: tailLeds, width: width) } ?? [])
         } else {
@@ -336,7 +337,7 @@ struct StripView: View {
     private var reachReadout: some View {
         VStack(spacing: 4) {
             HStack(spacing: 6) {
-                if settings.mode == .full { swingReadout } else { puttReadout }
+                if settings.mode.isSwing { swingReadout } else { puttReadout }
                 if control == .preview {
                     Text("· aiming")
                         .font(.caption2).foregroundStyle(Theme.amber.opacity(0.8))

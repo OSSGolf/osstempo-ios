@@ -198,20 +198,21 @@ nonisolated enum StrokeKinematics {
 
     /// The release law c(S), firmware `swingC`: 0 up to 181° (chips and pitches are one lever), 0.030
     /// at the pitching wedge's 247°, 0.087 at the 5-iron's 257°, 0.192 from the driver's 268° on, linear
-    /// between. In Full swing the swing length stands for the club. (The firmware's Wedge shot holds
-    /// c at 0.030 past 247°; this app has no Wedge shot yet, so `mode` is always the full swing here.)
+    /// between. In Full swing the swing length stands for the club; in the Wedge shot every swing is a
+    /// wedge, so c holds at 0.030 past 247°.
     static func swingC(_ S: Float, mode: Mode) -> Float {
         if S <= 181 { return 0 }
         if S < 247 { return 0.030 * ((S - 181) / 66) }
+        if mode == .wedge { return 0.030 }
         if S < 257 { return 0.030 + 0.057 * ((S - 247) / 10) }
         if S < 268 { return 0.087 + 0.105 * ((S - 257) / 11) }
         return swingCMax
     }
 
     /// Head-speed retention through the collision, firmware `swingRho`: driver 0.68, pitching wedge
-    /// and shorter 0.85, linear between. (The firmware's Wedge shot keeps 0.85 for every swing.)
+    /// and shorter 0.85, linear between; the Wedge shot keeps 0.85 for every swing.
     static func swingRho(_ S: Float, mode: Mode) -> Float {
-        S <= 247 ? 0.85 : (S >= 268 ? 0.68 : 0.85 - 0.17 * ((S - 247) / 21))
+        mode == .wedge ? 0.85 : (S <= 247 ? 0.85 : (S >= 268 ? 0.68 : 0.85 - 0.17 * ((S - 247) / 21)))
     }
 
     /// The downswing's impact angular rate over its average: 2 at release 0, 2.25 at release 1.
@@ -365,7 +366,7 @@ nonisolated enum StrokeKinematics {
         switch mode {
         case .putt:
             return Int((center + Double(p.reachLeds)).rounded())
-        case .full:
+        case .full, .wedge:
             let ball = Int(center.rounded()), top = swingTopLed(p.swingDeg)
             return top == ball ? ball + 1 : top
         }
@@ -412,12 +413,12 @@ nonisolated enum StrokeKinematics {
     /// The approach's time in whole milliseconds — firmware `rollLegMs`, truncation included: the
     /// whole backswing for a putt, `swingRollLegMs` for a full swing.
     static func rollLegMs(_ s: TempoSettings) -> Int {
-        s.mode == .full ? swingRollLegMs(s.active) : s.active.backswingMs
+        s.mode.isSwing ? swingRollLegMs(s.active) : s.active.backswingMs
     }
 
     /// The distance the approach covers, in LEDs: the putt's reach, or centre to LED 0.
     static func rollLegLeds(_ s: TempoSettings) -> Double {
-        s.mode == .full ? swingW : Double(s.active.reachLeds)
+        s.mode.isSwing ? swingW : Double(s.active.reachLeds)
     }
 
     /// How long before the backswing the rolling-start comet is on its way in, in whole
@@ -489,7 +490,7 @@ nonisolated enum StrokeKinematics {
             default:
                 ms = p.downswingMs
             }
-        case .full:
+        case .full, .wedge:
             ms = swingFollowDurationMs(p, mode: mode, throughMode: throughMode)
         }
         return max(1, ms)
@@ -499,7 +500,7 @@ nonisolated enum StrokeKinematics {
     /// is a full-swing segment: the putt never plays one, so it is not in the putt's stroke.
     static func strokeMs(_ s: TempoSettings) -> Int {
         let p = s.active
-        let top = s.mode == .full ? p.topHoldMs : 0
+        let top = s.mode.isSwing ? p.topHoldMs : 0
         return p.backswingMs + top + p.downswingMs + followDurationMs(s)
     }
 
@@ -521,7 +522,7 @@ nonisolated enum StrokeKinematics {
     /// Normalized comet offset at cycle time `t` (seconds). Loops over `cycleDuration`.
     static func position(at t: TimeInterval, _ s: TempoSettings) -> Double {
         guard let tt = wrapped(t, s) else { return 0 }
-        if s.mode == .full {
+        if s.mode.isSwing {
             let led = fullPosition(atMs: ms(tt), s.active, s.global, mode: s.mode, followMs: followDurationMs(s))
             return (led - center) / half
         }
@@ -542,7 +543,7 @@ nonisolated enum StrokeKinematics {
     static func strokeDir(at t: TimeInterval, _ s: TempoSettings) -> Int {
         guard let tt = wrapped(t, s) else { return 0 }
         var u = ms(tt)
-        if s.mode == .full { return swingDirection(fullPhase(atMs: u, s.active, s.global, followMs: followDurationMs(s))) }
+        if s.mode.isSwing { return swingDirection(fullPhase(atMs: u, s.active, s.global, followMs: followDurationMs(s))) }
         if inLeadIn(tt, s) { return 1 }                       // approaching in the backswing direction
         let p = s.active
         if u < Double(s.global.getReadyMs) { return 0 }
@@ -558,7 +559,7 @@ nonisolated enum StrokeKinematics {
     /// is above shaft parallel (backswing, top and downswing with beta > 90°), full in the hitting
     /// zone and everywhere in the putt.
     static func cometLevel(at t: TimeInterval, _ s: TempoSettings, dim: Int) -> Int {
-        guard s.mode == .full, let tt = wrapped(t, s) else { return 255 }
+        guard s.mode.isSwing, let tt = wrapped(t, s) else { return 255 }
         let phase = fullPhase(atMs: ms(tt), s.active, s.global, followMs: followDurationMs(s))
         let club = phase.segment == .backswing || phase.segment == .top || phase.segment == .downswing
         return club && phase.beta > 90 ? dim : 255
@@ -567,7 +568,7 @@ nonisolated enum StrokeKinematics {
     /// The top flash at cycle time `t`, firmware `topFlashAt`: lit for `flashMs` from the instant the
     /// backswing reaches the top, in the full swing; never when `flashMs` is 0.
     static func topFlash(at t: TimeInterval, _ s: TempoSettings, flashMs: Int) -> Bool {
-        guard s.mode == .full, flashMs > 0, let tt = wrapped(t, s) else { return false }
+        guard s.mode.isSwing, flashMs > 0, let tt = wrapped(t, s) else { return false }
         let u = ms(tt), top = Double(s.global.getReadyMs + s.active.backswingMs)
         return u >= top && u < top + Double(flashMs)
     }
@@ -580,7 +581,7 @@ nonisolated enum StrokeKinematics {
         guard let tt = wrapped(t, s) else { return (0, 0) }
         let strip = (lo: (0.0 - center) / half, hi: (Double(ledCount - 1) - center) / half)
         // The approach comes in over the rails from the far side, so nothing clips it either.
-        if s.mode == .full || inLeadIn(tt, s) { return strip }
+        if s.mode.isSwing || inLeadIn(tt, s) { return strip }
         let getReady = sec(s.global.getReadyMs)
         let reachN = Double(s.active.reachLeds) / half
         if tt < getReady { return (0, reachN) }                     // countdown / backswing origin

@@ -92,8 +92,9 @@ final class TempoController {
     /// Reused while the putt still holds exactly that pair, so a stepper hold keeps one ratio from
     /// its first tick to its release, even where the downswing clamp bends the live ratio.
     @ObservationIgnored private var puttCoupling: (ratio: Double, backswingMs: Int, downswingMs: Int)?
-    /// The putt settings a running drill found at its start, for `endDrill()`. Nil when none runs.
-    @ObservationIgnored private var drillPuttBefore: Profile?
+    /// The putt settings and the mode a running drill found at its start, for `endDrill()`. Nil when
+    /// none runs.
+    @ObservationIgnored private var drillBefore: (putt: Profile, mode: Mode)?
     /// The followed putt length moved (`setGreen`) while a connected stick was in full swing, where a
     /// reach write would land in the full-swing profile, so the stick's putt length is stale. The next
     /// putt-mode read-back writes the suggestion instead of taking the stick's (`settlePuttReadBack`).
@@ -209,17 +210,18 @@ final class TempoController {
 
     /// Once per install for each: move the stored configurations to putt model 2 (`PuttModelMigration`)
     /// and to the kinematics 3 full swing (`FullModelMigration`), in that order, as the firmware runs its
-    /// version 2 and 3 rules. One save for both, and only if they changed a configuration, so an empty
+    /// version 2 and 3 rules, and add the Wedge shot to a library from before it. One save for both, and only if they changed a configuration, so an empty
     /// first launch writes no file. Each version is recorded once its rules have run.
     private static func migratedToCurrentModels(_ loaded: [Configuration], presets: [PuttPreset], activePresetID: UUID?,
                                                 store: ConfigurationStore, defaults: UserDefaults) -> [Configuration] {
         let puttPending = storedPuttModelVersion(defaults) < PuttDistance.modelVersion
-        let fullPending = storedFullModelVersion(defaults) < FullModelMigration.currentVersion
+        let fullVersion = storedFullModelVersion(defaults)
+        let fullPending = fullVersion < FullModelMigration.currentVersion
         var migrated = loaded
         if puttPending {
             migrated = PuttModelMigration.migrate(configs: migrated, presets: presets, activePresetID: activePresetID)
         }
-        if fullPending { migrated = FullModelMigration.migrate(configs: migrated) }
+        if fullPending { migrated = FullModelMigration.migrate(configs: migrated, from: fullVersion) }
         if migrated != loaded { store.save(migrated) }
         if puttPending { defaults.set(PuttDistance.modelVersion, forKey: Keys.puttModelVersion) }
         if fullPending { defaults.set(FullModelMigration.currentVersion, forKey: Keys.fullModelVersion) }
@@ -610,8 +612,10 @@ final class TempoController {
 
     // MARK: Intents — settings
 
+    /// Switch the stick to `mode`. The Wedge shot needs a stick with …001a: on one without it this
+    /// changes nothing (its configurations say why).
     func setMode(_ mode: Mode) {
-        guard !state.reachDragActive else { return }
+        guard !state.reachDragActive, mode != .wedge || state.wedgeAvailable else { return }
         // Clear per-mode pending synchronously so the read-back isn't dropped by the stale-read guard.
         // Also cancel any sub-33ms throttle so a stale per-mode value can't land on the new profile.
         for p in Param.perModeParams {
@@ -619,7 +623,7 @@ final class TempoController {
             if let t = state.pending[p] { state.inFlightValue[t] = nil; state.pending[p] = nil }
         }
         state.settings.mode = mode
-        rawWrite(.mode, Int(mode.rawValue))
+        writeMode(mode)
         if isDeviceConnected { transport.send(.readPerModeChars) }
         emitHaptic(.selection)
     }
@@ -788,7 +792,7 @@ final class TempoController {
         case .putt:
             puttCoupling = nil
             commit(.backswingMs, tempo.backswingMs, puttDownswing: tempo.downswingMs)
-        case .full:                              // all five values an entry is matched on
+        case .full, .wedge:                      // all five values an entry is matched on
             commit(.backswingMs, tempo.backswingMs, puttDownswing: nil)
             commit(.downswingMs, tempo.downswingMs, puttDownswing: nil)
             commit(.topHoldMs, tempo.topHoldMs, puttDownswing: nil)
@@ -1023,10 +1027,10 @@ final class TempoController {
         return DrillStrokeTempo(backswingMs: p.backswingMs, downswingMs: p.downswingMs)
     }
 
-    /// Take the stick for a drill: remember the putt settings it holds, for `endDrill()` to put back
-    /// when no putt configuration will, and return the golfer's own tempo for "My tempo".
+    /// Take the stick for a drill: remember the putt settings it holds and its mode, for `endDrill()`
+    /// to put back when no configuration will, and return the golfer's own tempo for "My tempo".
     func beginDrill() -> DrillStrokeTempo {
-        drillPuttBefore = state.settings.profiles[Int(Mode.putt.rawValue)]
+        drillBefore = (state.settings.profiles[Int(Mode.putt.rawValue)], state.settings.mode)
         isDrillActive = true
         return ownPuttTempo
     }
@@ -1050,7 +1054,7 @@ final class TempoController {
     private func setPuttModeForDrill() {
         guard state.settings.mode != .putt else { return }
         state.settings.mode = .putt
-        rawWrite(.mode, Int(Mode.putt.rawValue))
+        writeMode(.putt)
     }
 
     /// One per-mode value for a drill, written only when it changes and never into a configuration.
@@ -1069,24 +1073,26 @@ final class TempoController {
     }
 
     /// Hand the stick back after a drill: re-load the active configuration, which the drill's
-    /// tempos and backswing lengths (and perhaps its switch to putt mode) left behind. A full-swing
+    /// tempos and backswing lengths (and perhaps its switch to putt mode) left behind. A swing
     /// configuration, or none, would leave the drill's last putt in the putt settings, so those get
-    /// the backswing, downswing and length they had at `beginDrill()` first.
+    /// the backswing, downswing and length they had at `beginDrill()` first; with none, the stick
+    /// then goes back to the mode it was in then.
     func endDrill() {
         idleForDrill()
         isDrillActive = false
-        let before = drillPuttBefore
-        drillPuttBefore = nil
-        let config = activeConfiguration
+        let before = drillBefore
+        drillBefore = nil
+        // A Wedge configuration on a stick without …001a does not load (`activate` refuses it), so the
+        // mode the drill found is put back as it is with no configuration.
+        let config = activeConfiguration.flatMap { $0.mode != .wedge || state.wedgeAvailable ? $0 : nil }
         if config?.mode != .putt, let before {
-            let mode = state.settings.mode
             setPuttModeForDrill()               // per-mode writes land on the active mode's profile
-            drillWrite(.backswingMs, before.backswingMs)
-            drillWrite(.downswingMs, before.downswingMs)
-            drillWrite(.reachLeds, before.reachLeds)
-            if config == nil, mode != .putt {
-                state.settings.mode = mode
-                rawWrite(.mode, Int(mode.rawValue))
+            drillWrite(.backswingMs, before.putt.backswingMs)
+            drillWrite(.downswingMs, before.putt.downswingMs)
+            drillWrite(.reachLeds, before.putt.reachLeds)
+            if config == nil, before.mode != .putt {
+                state.settings.mode = before.mode
+                writeMode(before.mode)
             }
         }
         if let config { activate(config.id, haptic: false) }
@@ -1126,7 +1132,9 @@ final class TempoController {
     private static let globalParams: [Param] = [.brightness, .getReadyMs, .holdMs, .restMs, .railsLit, .tail, .through, .rollingStart]
 
     /// First-run only (guarded by the caller, which waits for the stick's stroke model `stick`): seed
-    /// Putt + Full swing from the device's current state so the user never starts empty. The `hasSeeded` flag means an
+    /// Putt, Wedge and Full swing from the device's current state so the user never starts empty. The
+    /// stick reports only the mode it is in, so the other two take the app's copy (its defaults until
+    /// the golfer has used that mode). The `hasSeeded` flag means an
     /// intentionally-emptied library is NOT repopulated on the next reconnect.
     /// A stick that has not run the firmware's own settings migration for a stroke yet (its putt
     /// older than kinematics 2, its full swing older than 3) will run it at its next reflash, so the
@@ -1146,12 +1154,14 @@ final class TempoController {
         if stick < StrokeKinematics.fullKinematicsSince {
             fullProfile = FullModelMigration.migrate(fullProfile)
         }
+        let wedgeProfile = state.settings.profiles[Int(Mode.wedge.rawValue)]
         let putt = Configuration(name: "Putt", mode: .putt, profile: puttProfile, global: global, sortIndex: 0)
-        let full = Configuration(name: "Full swing", mode: .full, profile: fullProfile, global: global, sortIndex: 1)
-        configurations = [putt, full]
+        let wedge = Configuration(name: "Wedge", mode: .wedge, profile: wedgeProfile, global: global, sortIndex: 1)
+        let full = Configuration(name: "Full swing", mode: .full, profile: fullProfile, global: global, sortIndex: 2)
+        configurations = [putt, wedge, full]
         defaults.set(true, forKey: Keys.hasSeeded)
         store.save(configurations)
-        let active = state.settings.mode == .putt ? putt : full
+        let active = [putt, wedge, full].first { $0.mode == state.settings.mode } ?? putt
         if active.profile != state.settings.active || active.global != state.settings.global {
             activate(active.id, haptic: false)
         } else {
@@ -1160,31 +1170,36 @@ final class TempoController {
     }
 
     /// New config from firmware defaults for `mode`, activated, returning its id so the
-    /// UI can open the editor to name and tune it.
+    /// UI can open the editor to name and tune it. A Wedge shot on a stick without …001a is created
+    /// and kept, but not activated: the stick cannot play it.
     @discardableResult
     func addConfiguration(mode: Mode) -> UUID {
-        let base = mode == .putt ? "Putt" : "Full swing"
+        let base = VisualizerModel.modeName(mode)
         var config = Configuration.makeDefault(mode: mode, name: uniqueName(base), sortIndex: nextSortIndex())
         if mode == .putt, let preset = activePuttPreset {        // on the length in use, as the stick will be
             config.profile.reachLeds = puttReach(for: preset, tempo: config.profile)
         }
         configurations.append(config)
         store.save(configurations)
-        activate(config.id)
+        if mode != .wedge || state.wedgeAvailable { activate(config.id) }
         return config.id
     }
 
     /// Load a configuration onto the device: mode first, then its per-mode params, then
     /// the globals. Reuses the raw-write path (device is authoritative on read-back).
+    /// A Wedge configuration on a stick without …001a is refused and the stick left as it is
+    /// (`AppState.wedgeReason` says why); the configuration stays active in the library, so its
+    /// edits are still kept and it loads once the stick can play it.
     func activate(_ id: UUID, haptic: Bool = true) {
         guard let config = configurations.first(where: { $0.id == id }) else { return }
+        guard config.mode != .wedge || state.wedgeAvailable else { return }
         drillHooks?.interrupted(.userTransport)     // loading another setup takes the stick from a drill
         for p in Param.perModeParams { writeScheduler.cancelPending(p) }
         state.pending = [:]; state.inFlightValue = [:]
 
         state.settings = config.applied(to: state.settings)
 
-        rawWrite(.mode, Int(config.mode.rawValue))
+        writeMode(config.mode)
         for p in Param.perModeParams { rawWrite(p, config.profile.value(for: p) ?? 0) }
         for p in Self.globalParams { rawWrite(p, config.global.value(for: p) ?? 0) }
 
@@ -1219,10 +1234,15 @@ final class TempoController {
         configurations.removeAll { $0.id == id }
         reindex()
         store.save(configurations)
-        // If we deleted the loaded config, load the replacement so the strip matches the
-        // list (or clear the active state when nothing is left).
+        // If we deleted the loaded config, load the first one the stick can play so the strip matches
+        // the list; a library of only Wedge shots on a stick without …001a marks its first one without
+        // loading it (or clears the active state when nothing is left).
         if wasActive {
-            if let next = configurations.first { activate(next.id) } else { setActiveID(nil) }
+            if let next = configurations.first(where: { $0.mode != .wedge || state.wedgeAvailable }) {
+                activate(next.id)
+            } else {
+                setActiveID(configurations.first?.id)
+            }
         }
     }
 
@@ -1425,6 +1445,17 @@ final class TempoController {
     /// A write with no local reconciliation tracking (device is authoritative on read-back).
     /// No-op when disconnected — the local state has already been updated by the caller,
     /// and it is (re)applied to the device when the active config is next loaded.
+    /// Select `mode` on the stick. A stick with …001a takes every shot there and never hears `000a`
+    /// (whose 1 would mean the full swing, not the Wedge shot); one without it hears `000a`, and
+    /// never for the Wedge shot, which it does not have. Every mode write goes through here.
+    private func writeMode(_ mode: Mode) {
+        if state.wedgeAvailable {
+            rawWrite(.shot, Int(mode.rawValue))
+        } else if mode != .wedge {
+            rawWrite(.mode, Int(mode.legacyValue))
+        }
+    }
+
     private func rawWrite(_ param: Param, _ value: Int) {
         guard canWrite(param) else { return }
         settleOwedPuttReach(by: param)

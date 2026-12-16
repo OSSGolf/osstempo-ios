@@ -18,7 +18,7 @@ nonisolated enum FullSwingIntro {
     /// Shown in a swing mode, never in a putt: the first time (until "Got it"), and whenever it was
     /// reopened from its link.
     static func shouldShow(flag: Bool, reopened: Bool = false, mode: Mode) -> Bool {
-        mode == .full && (reopened || !flag)
+        mode.isSwing && (reopened || !flag)
     }
 
     static let title = "How a swing is drawn"

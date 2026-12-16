@@ -265,8 +265,19 @@ nonisolated enum AppReducer {
             if let c = Control(rawValue: UInt8(v.clamped(to: Param.control.clampRange))) { applyControl(&s, &effects, c) }
             return
         }
+        // The mode comes in two views (docs/swing-model.md, the GATT table): `000a` the legacy one, where
+        // the Wedge shot reads 1 like the full swing, then `001a` the exact one, read right after it and
+        // before any per-mode value. `000a` decides alone on a stick without `001a`; on one with it,
+        // a 1 is taken to agree with a Wedge shot already held, so a late `000a` never turns the Wedge
+        // shot into a full swing, and `001a` settles it.
         if param == .mode {
-            if let m = Mode(rawValue: UInt8(v.clamped(to: Param.mode.clampRange))) { s.settings.mode = m }
+            let legacy = UInt8(v.clamped(to: Param.mode.clampRange))
+            let agrees = !s.unsupportedParams.contains(.shot) && s.settings.mode.legacyValue == legacy
+            if !agrees, let m = Mode(rawValue: legacy) { s.settings.mode = m }
+            return
+        }
+        if param == .shot {
+            if let m = Mode(rawValue: UInt8(v.clamped(to: Param.shot.clampRange))) { s.settings.mode = m }
             return
         }
 

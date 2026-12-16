@@ -58,7 +58,7 @@ nonisolated enum VisualizerModel {
         switch s.mode {
         case .putt:
             return [RefDot(role: .impact, ledFromCenter: 0), top]
-        case .full:
+        case .full, .wedge:
             let extent = Int(StrokeKinematics.half)   // 71
             var dots = [RefDot(role: .impact, ledFromCenter: 0),
                         RefDot(role: .extentNear, ledFromCenter: extent),
@@ -82,7 +82,7 @@ nonisolated enum VisualizerModel {
     /// cycle ends. Only in a full swing with the dot enabled.
     static func aim2Lit(atMs u: Double, _ s: TempoSettings) -> Bool {
         let p = s.active, ready = Double(s.global.getReadyMs)
-        guard s.mode == .full, p.aim2Enabled != 0 else { return false }
+        guard s.mode.isSwing, p.aim2Enabled != 0 else { return false }
         let top = ready + Double(p.backswingMs), down = top + Double(p.topHoldMs), impact = down + Double(p.downswingMs)
         switch p.aim2When {
         case 0:  return u >= ready
@@ -120,6 +120,15 @@ nonisolated enum VisualizerModel {
     /// `flipped` is spoken because the mirror is the one piece of state a VoiceOver user cannot
     /// perceive from the visualizer at all.
     /// The putt names its reach; a full swing its swing length and where the top lands.
+    /// The mode's name as the app says it: "Putt", "Full swing", "Wedge".
+    static func modeName(_ mode: Mode) -> String {
+        switch mode {
+        case .putt:  return "Putt"
+        case .full:  return "Full swing"
+        case .wedge: return "Wedge"
+        }
+    }
+
     static func accessibilitySummary(_ s: TempoSettings, _ control: Control, flipped: Bool = false) -> String {
         let shape: String
         switch s.mode {
@@ -127,11 +136,11 @@ nonisolated enum VisualizerModel {
             let reach = s.active.reachLeds
             let cm = Int((Double(reach) * StrokeKinematics.cmPerLed).rounded())
             shape = "Reach \(reach) LEDs, \(cm) centimeters."
-        case .full:
+        case .full, .wedge:
             let swing = StrokeKinematics.clampSwing(s.active.swingDeg)
             shape = "Swing \(swing) degrees, " + swingTopWords(swing) + "."
         }
-        let modeName = s.mode == .putt ? "Putt" : "Full swing"
+        let modeName = modeName(s.mode)
         let stateText: String
         switch control {
         case .idle:    stateText = "Stopped"

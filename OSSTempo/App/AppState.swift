@@ -31,7 +31,12 @@ nonisolated enum StickKinematics: Equatable, Sendable {
     /// in every mode once it is past the app.
     init(stick: Int?, mode: Mode, app: Int = StrokeKinematics.kinematicsVersion) {
         guard let stick else { self = .unknown; return }
-        let since = mode == .putt ? StrokeKinematics.puttKinematicsSince : StrokeKinematics.fullKinematicsSince
+        let since: Int
+        switch mode {
+        case .putt:  since = StrokeKinematics.puttKinematicsSince
+        case .full:  since = StrokeKinematics.fullKinematicsSince
+        case .wedge: since = StrokeKinematics.wedgeKinematicsSince
+        }
         self = stick > app ? .newer : stick < min(since, app) ? .older : .current
     }
 
@@ -58,8 +63,9 @@ nonisolated enum StickKinematics: Equatable, Sendable {
     /// The inline notice for a stick whose stroke differs from the preview in `mode`, else nil.
     func notice(in mode: Mode) -> String? {
         switch self {
-        case .older where mode == .putt: return "This stick plays the older putt stroke. Reflash it to match the preview."
-        case .older:                     return "This stick plays the older full swing. Reflash it to match the preview."
+        case .older where mode == .putt:  return "This stick plays the older putt stroke. Reflash it to match the preview."
+        case .older where mode == .wedge: return AppState.wedgeUnsupportedReason
+        case .older:                      return "This stick plays the older full swing. Reflash it to match the preview."
         case .newer:                     return "Update the app to match this stick."
         case .unknown, .current:         return nil
         }
@@ -135,6 +141,19 @@ nonisolated struct AppState: Equatable {
 
     static let staleCacheNotice = "This phone has an old copy of the stick's settings list. Turn Bluetooth off and on, then reconnect."
     static let swingUnsupportedReason = "This stick's firmware predates the swing-length setting. Reflash it to change the swing length."
+    static let wedgeUnsupportedReason = "This stick's firmware predates the Wedge shot. Reflash it to use it."
+
+    /// Whether the Wedge shot can be played: always with no stick (a Wedge configuration edits the
+    /// preview and is saved), and on a stick only if it has …001a.
+    var wedgeAvailable: Bool { !unsupportedParams.contains(.shot) }
+
+    /// Why the connected stick cannot take the Wedge shot, or nil when it can: the phone's old copy
+    /// of the characteristic list on a stick new enough to have it, else old firmware.
+    var wedgeReason: String? {
+        guard !wedgeAvailable else { return nil }
+        if let stickKin, stickKin >= StrokeKinematics.wedgeKinematicsSince { return Self.staleCacheNotice }
+        return Self.wedgeUnsupportedReason
+    }
 
     /// A stick new enough to have the swing length that the phone has not seen it on.
     private var seesStaleCharacteristicList: Bool {
