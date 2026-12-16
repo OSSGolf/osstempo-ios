@@ -104,7 +104,8 @@ nonisolated struct WedgeCarry: Equatable, Sendable {
     /// says. Nil (nothing changes) for anything that is not a positive number of yards.
     mutating func askTyped(yards: Double) -> Bool? {
         guard yards > 0, yards.isFinite else { return nil }
-        let whole = Int(yards.jsRounded)
+        let rounded = yards.jsRounded
+        let whole = rounded > Double(Self.carryRange.upperBound) ? Self.carryRange.upperBound + 1 : Int(rounded)
         var next = inputs
         next.carryYd = whole
         let changed = change(to: next, ask: true)

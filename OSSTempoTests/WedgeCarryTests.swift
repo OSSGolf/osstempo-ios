@@ -95,6 +95,23 @@ private enum CarryVectors {
         #expect(card.notice == nil, "the notice lasts until the next change")
     }
 
+    /// A carry typed past what an integer holds ends at 140 yd with the notice, as on the web page;
+    /// anything that is not a positive number of yards changes nothing.
+    @Test func aHugeTypedCarryEndsAtTheStepper() {
+        let us = Locale(identifier: "en_US")
+        for huge in ["1e19", "1e20", String(repeating: "9", count: 19)] {
+            var card = WedgeCarry()
+            let taken = CalibrationEntry.number(huge, locale: us).flatMap { card.askTyped(yards: $0) }
+            #expect(taken == true && card.inputs.carryYd == 140, "\(huge)")
+            #expect(card.notice == "The card goes up to 140 yd.", "\(huge)")
+        }
+        for refused in ["inf", "nan", "-3", ""] {
+            var card = WedgeCarry()
+            let taken = CalibrationEntry.number(refused, locale: us).flatMap { card.askTyped(yards: $0) }
+            #expect(taken == nil && card.inputs == .default, "'\(refused)'")
+        }
+    }
+
     /// A preset hands the card its loft at the standard trajectory and its estimated carry, held to
     /// the stepper: Elite · pitching wedge carries 142 yd, so the stepper shows 140.
     @Test func aPresetSetsTheLoftAndTheCarryStepper() throws {
