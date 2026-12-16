@@ -50,14 +50,13 @@ import Foundation
 
     @Test func swingPositionDirectionAndLevelAreTheSticks() throws {
         let v = try FullVectors.vectors()
-        var samples = 0, near = 0, worst = 0.0, worstWedge = 0.0
+        var samples = 0, near = 0, worst = 0.0
         for c in try swingCases() {
             let s = try settings(c)
             for x in c.samples {
                 let t = Double(x.u) / 1000
                 let led = StrokeKinematics.center + StrokeKinematics.position(at: t, s) * StrokeKinematics.half
                 worst = max(worst, abs(led - x.position))
-                if s.mode == .wedge { worstWedge = max(worstWedge, abs(led - x.position)) }
                 #expect(abs(led - x.position) <= v.positionTol, "\(c.id) at \(x.u) ms: LED \(led), the stick's \(x.position)")
                 samples += 1
                 if x.near { near += 1 }
@@ -68,9 +67,8 @@ import Foundation
             }
         }
         #expect(samples == 72_060)
-        #expect(near > 715, "the full swing's 715 and the Wedge shot's own: \(near)")
+        #expect(near == 936, "the full swing's 715 and the Wedge shot's 221")
         #expect(worst < 1e-4, "worst position error \(worst) LED")
-        print("swing parity: \(samples) samples, \(near) near, worst \(worst) LED, Wedge shot worst \(worstWedge) LED")
     }
 
     // MARK: Settings the tests name explicitly (never the defaults' through style)
