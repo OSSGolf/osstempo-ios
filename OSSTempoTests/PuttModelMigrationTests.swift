@@ -189,8 +189,9 @@ import Foundation
     }
 
     private static func launch(_ defaults: UserDefaults, _ store: ConfigurationStore,
+                               transport: FakeTransport = FakeTransport(scenario: .normal),
                                scheduler: ManualScheduler = ManualScheduler()) -> TempoController {
-        TempoController(transport: FakeTransport(scenario: .normal), scheduler: scheduler, defaults: defaults,
+        TempoController(transport: transport, scheduler: scheduler, defaults: defaults,
                         store: store, testMode: true, now: { scheduler.date })
     }
 
@@ -240,6 +241,63 @@ import Foundation
         #expect(defaults.integer(forKey: TempoController.Keys.fullModelVersion) == FullModelMigration.currentVersion)
         _ = Self.launch(defaults, store)                                                 // a relaunch changes nothing
         #expect(store.saveCount == 1)
+    }
+
+    /// The first connect seeds the Putt configuration from the stick. A stick older than kinematics 2
+    /// (one that reports no version) has not run the firmware's own version 2 rules and will at its next
+    /// reflash, so the seed takes them now (650 / 325 at release 0 becomes 670 / 317, the pendulum the
+    /// tour finish) and, being the active configuration, is applied to the stick, so the reflashed stick
+    /// is never put back on the old values. A kinematics 2 stick's 650 / 325 and pendulum are its
+    /// golfer's: seeded as they are, nothing written.
+    @Test func aPuttSeededFromAStickBeforeKinematicsTwoTakesItsRules() async throws {
+        // (stick, its putt tempo, what the seed holds: back, down, through). The third case moves only
+        // the through-swing, a global setting, which alone still has to reach the stick.
+        let cases: [(FakeTransport.Scenario, back: Int, down: Int, want: [Int])] = [
+            (.missingFlip, 650, 325, [670, 317, 2]), (.kin2NoSwing, 650, 325, [650, 325, 0]),
+            (.missingFlip, 700, 350, [700, 350, 2]),
+        ]
+        for (scenario, back, down, want) in cases {
+            let migrated = want != [back, down, 0]
+            let (defaults, suite) = Self.freshDefaults()
+            defer { defaults.removePersistentDomain(forName: suite) }
+            defaults.set(true, forKey: TempoController.Keys.hasSeeded)            // the first visit seeds nothing
+            let fake = FakeTransport(scenario: scenario)
+            fake.setStored(.backswingMs, back, for: .putt)
+            fake.setStored(.downswingMs, down, for: .putt)
+            let store = FakeConfigurationStore()
+            let c = Self.launch(defaults, store, transport: fake)
+            c.beginScan()
+            await TestSync.drain(c) { !c.state.discovered.isEmpty }
+            c.connect(FakeTransport.deviceID)
+            await TestSync.drain(c) { c.state.connection == .connected }
+            c.commit(.through, StrokeKinematics.throughPendulum)                  // the stick on the pendulum
+            c.disconnect()
+            defaults.removeObject(forKey: TempoController.Keys.hasSeeded)        // now as a first connect
+            let start = fake.receivedCommands.count
+            c.connect(FakeTransport.deviceID)
+            await TestSync.drain(c) { c.state.connection == .connected }
+            if migrated { await TestSync.drainReadBack(c) }
+
+            let putt = try #require(c.configurations.first { $0.mode == .putt }, "\(scenario)")
+            #expect(c.activeConfigID == putt.id, "\(scenario)")
+            let seeded: [Int] = [putt.profile.backswingMs, putt.profile.downswingMs, putt.global.throughMode]
+            let played: [Int] = [c.state.settings.active.backswingMs, c.state.settings.active.downswingMs,
+                                 c.state.settings.global.throughMode]
+            #expect(seeded == want, "\(scenario)")
+            #expect(played == want, "\(scenario): the stick and the preview")
+            #expect(c.configurations.first { $0.mode == .full }?.global.throughMode == want[2], "\(scenario)")
+            let writes = fake.receivedCommands[start...].compactMap { cmd -> String? in
+                if case .write(let p, let v, _) = cmd { return "\(p):\(v)" }
+                return nil
+            }
+            if migrated {
+                #expect(writes.first == "mode:0", "\(scenario)")
+                #expect(["backswingMs:\(want[0])", "downswingMs:\(want[1])", "through:2"].allSatisfy(writes.contains),
+                        "\(writes)")
+            } else {
+                #expect(writes.isEmpty, "\(scenario): \(writes)")
+            }
+        }
     }
 
     @Test func nothingToMoveSavesNothing() {

@@ -135,44 +135,99 @@ import Foundation
         #expect(store.saveCount == 0)
     }
 
+    /// A first connect (fresh install) to a `scenario` stick left in full swing on `back` / `down` /
+    /// `release`: a first visit that seeds nothing puts the stick in full swing, then the library is
+    /// made as a fresh install's. Returns the controller, the stick and where the first connect's
+    /// commands start.
+    private static func firstConnectInFullSwing(_ scenario: FakeTransport.Scenario, _ defaults: UserDefaults,
+                                                _ store: FakeConfigurationStore, back: Int = 800, down: Int = 267,
+                                                release: Int = 55) async -> (TempoController, FakeTransport, Int) {
+        defaults.set(FullModelMigration.currentVersion, forKey: TempoController.Keys.fullModelVersion)
+        defaults.set(true, forKey: TempoController.Keys.hasSeeded)            // the first visit seeds nothing
+        let fake = FakeTransport(scenario: scenario)
+        let c = Self.launch(defaults, store, fake)
+        c.beginScan()
+        await TestSync.drain(c) { !c.state.discovered.isEmpty }
+        c.connect(FakeTransport.deviceID)
+        await TestSync.drain(c) { c.state.connection == .connected }
+        c.setMode(.full)                                                      // leave the stick in full swing
+        await TestSync.drain(c) { c.state.settings.mode == .full }
+        fake.setStored(.backswingMs, back, for: .full)
+        fake.setStored(.downswingMs, down, for: .full)
+        fake.setStored(.release, release, for: .full)
+        c.disconnect()
+        defaults.removeObject(forKey: TempoController.Keys.hasSeeded)        // now as a first connect
+        let start = fake.receivedCommands.count
+        c.connect(FakeTransport.deviceID)
+        await TestSync.drain(c) { c.state.connection == .connected }
+        return (c, fake, start)
+    }
+
+    private static func writes(_ fake: FakeTransport, from start: Int) -> [String] {
+        fake.receivedCommands[start...].compactMap { if case .write(let p, let v, _) = $0 { return "\(p):\(v)" }; return nil }
+    }
+
+    private static func fullValues(_ p: Profile) -> [Int] { [p.backswingMs, p.downswingMs, p.release] }
+
     /// The first connect seeds Putt and Full swing from the stick, the Full swing one from what a stick
     /// in full swing reads back. A stick older than kinematics 3, or one that does not report a
     /// version, still holds the old default and moves it at its next reflash, so the seeded Full swing
-    /// configuration takes the rules; a current stick's values are its own. The stick is not written.
+    /// configuration takes the rules and, being the active one, is applied to the stick at once: the
+    /// stick, the preview, the picker and the configuration agree. A current stick's values are its
+    /// own, and nothing is written.
     @Test func aConfigurationSeededFromAnOlderStickTakesTheRules() async throws {
         let cases: [(FakeTransport.Scenario, migrated: Bool)] = [(.kin2NoSwing, true), (.missingFlip, true), (.normal, false)]
         for (scenario, migrated) in cases {
             let (defaults, suite) = Self.freshDefaults()
             defer { defaults.removePersistentDomain(forName: suite) }
-            defaults.set(FullModelMigration.currentVersion, forKey: TempoController.Keys.fullModelVersion)
-            defaults.set(true, forKey: TempoController.Keys.hasSeeded)        // the first visit seeds nothing
-            let fake = FakeTransport(scenario: scenario)
             let store = FakeConfigurationStore()
-            let c = Self.launch(defaults, store, fake)
-            c.beginScan()
-            await TestSync.drain(c) { !c.state.discovered.isEmpty }
-            c.connect(FakeTransport.deviceID)
-            await TestSync.drain(c) { c.state.connection == .connected }
-            c.setMode(.full)                                                  // leave the stick in full swing
-            await TestSync.drain(c) { c.state.settings.mode == .full }
-            fake.setStored(.backswingMs, 800, for: .full)                    // on the old default
-            fake.setStored(.downswingMs, 267, for: .full)
-            fake.setStored(.release, 55, for: .full)
-            c.disconnect()
-            defaults.removeObject(forKey: TempoController.Keys.hasSeeded)    // now as a first connect
-            let start = fake.receivedCommands.count
-            c.connect(FakeTransport.deviceID)
-            await TestSync.drain(c) { c.state.connection == .connected }
+            let (c, fake, start) = await Self.firstConnectInFullSwing(scenario, defaults, store)
+            if migrated { await TestSync.drainReadBack(c) }
 
-            let stick = c.state.settings.profiles[Int(Mode.full.rawValue)]
-            let read: [Int] = [stick.backswingMs, stick.downswingMs, stick.release]
-            try #require(read == [800, 267, 55], "\(scenario): the stick's own values are read back")
             let seeded = try #require(c.configurations.first { $0.mode == .full }, "\(scenario)")
-            let got: [Int] = [seeded.profile.backswingMs, seeded.profile.downswingMs, seeded.profile.release]
-            #expect(got == (migrated ? [842, 253, 100] : [800, 267, 55]), "\(scenario)")
+            #expect(c.activeConfigID == seeded.id, "\(scenario)")
+            let want = migrated ? [842, 253, 100] : [800, 267, 55]
+            #expect(Self.fullValues(seeded.profile) == want, "\(scenario)")
+            #expect(Self.fullValues(c.state.settings.active) == want, "\(scenario): the stick and the preview")
             #expect(store.saved == c.configurations, "\(scenario)")
-            #expect(!fake.receivedCommands[start...].contains { if case .write = $0 { return true }; return false },
-                    "\(scenario): seeding writes nothing to the stick")
+            let w = Self.writes(fake, from: start)
+            if migrated {
+                #expect(w.first == "mode:1", "\(scenario)")
+                #expect(["backswingMs:842", "downswingMs:253", "release:100"].allSatisfy(w.contains), "\(scenario): \(w)")
+                #expect(!w.contains { $0.hasPrefix("backswingMs:800") || $0 == "release:55" }, "\(scenario): \(w)")
+                #expect(c.selectedProTempo == .eliteDriver, "\(scenario): the picker reads the stick's new values")
+            } else {
+                #expect(w.isEmpty, "\(scenario): \(w)")
+            }
         }
+    }
+
+    /// The sequence that once undid the seed: an old stick in full swing on the old default, a first
+    /// connect, then an unrelated edit. The active configuration keeps the new values through the edit
+    /// and the save, and the same library connected to the reflashed (current) stick writes the new
+    /// values, never the old default.
+    @Test func aSeededConfigurationSurvivesAnEditAndReachesTheReflashedStick() async throws {
+        let (defaults, suite) = Self.freshDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = FakeConfigurationStore()
+        let (c, _, _) = await Self.firstConnectInFullSwing(.kin2NoSwing, defaults, store)
+        await TestSync.drainReadBack(c)
+        c.commit(.brightness, 100)
+        c.flushPendingConfigSave()
+        let edited = try #require(c.configurations.first { $0.mode == .full })
+        #expect(Self.fullValues(edited.profile) == [842, 253, 100])
+        #expect(edited.global.brightness == 100)
+        #expect(store.saved.first { $0.mode == .full }.map { Self.fullValues($0.profile) } == [842, 253, 100])
+
+        let reflashed = FakeTransport(scenario: .normal)
+        let next = Self.launch(defaults, store, reflashed)
+        next.beginScan()
+        await TestSync.drain(next) { !next.state.discovered.isEmpty }
+        next.connect(FakeTransport.deviceID)
+        await TestSync.drain(next) { next.state.connection == .connected }
+        let w = Self.writes(reflashed, from: 0)
+        #expect(w.first == "mode:1")
+        #expect(["backswingMs:842", "downswingMs:253", "release:100"].allSatisfy(w.contains), "\(w)")
+        #expect(!w.contains { $0 == "backswingMs:800" || $0 == "downswingMs:267" || $0 == "release:55" }, "\(w)")
     }
 }

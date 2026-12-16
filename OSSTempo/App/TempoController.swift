@@ -1104,24 +1104,36 @@ final class TempoController {
     /// First-run only (guarded by the caller): seed Putt + Full swing from the device's
     /// current state so the user never starts empty. The `hasSeeded` flag means an
     /// intentionally-emptied library is NOT repopulated on the next reconnect.
-    /// A stick on a full swing older than kinematics 3 (or one that does not say) has not run the
-    /// firmware's version 3 migration yet and will at its next reflash, so the Full swing
-    /// configuration takes the same rules now; otherwise activating it later would write the old
-    /// default back onto the reflashed stick. A newer stick's values are already its own.
+    /// A stick that has not run the firmware's own settings migration for a stroke yet (its putt
+    /// older than kinematics 2, its full swing older than 3) will run it at its next reflash, so the
+    /// seeded configurations take the same rules now; otherwise activating them later would write the
+    /// old defaults back onto the reflashed stick. A newer stick's values are already its own. When
+    /// that changed the configuration made active, it is applied to the stick as an activation is, so
+    /// the stick, the preview, the picker and the stored configuration agree from the start (a stick
+    /// ahead of its reflash then plays the new values on its old model).
     private func seedConfigurations() {
-        let putt = Configuration(name: "Putt", mode: .putt,
-                                 profile: state.settings.profiles[Int(Mode.putt.rawValue)],
-                                 global: state.settings.global, sortIndex: 0)
+        let stick = state.stickKin ?? 1
+        var global = state.settings.global
+        var puttProfile = state.settings.profiles[Int(Mode.putt.rawValue)]
+        if stick < StrokeKinematics.puttKinematicsSince {
+            puttProfile = PuttModelMigration.migratePutt(puttProfile)
+            global = PuttModelMigration.migrate(global)
+        }
         var fullProfile = state.settings.profiles[Int(Mode.full.rawValue)]
-        if (state.stickKin ?? 1) < StrokeKinematics.fullKinematicsSince {
+        if stick < StrokeKinematics.fullKinematicsSince {
             fullProfile = FullModelMigration.migrate(fullProfile)
         }
-        let full = Configuration(name: "Full swing", mode: .full, profile: fullProfile,
-                                 global: state.settings.global, sortIndex: 1)
+        let putt = Configuration(name: "Putt", mode: .putt, profile: puttProfile, global: global, sortIndex: 0)
+        let full = Configuration(name: "Full swing", mode: .full, profile: fullProfile, global: global, sortIndex: 1)
         configurations = [putt, full]
-        setActiveID(state.settings.mode == .putt ? putt.id : full.id)
         defaults.set(true, forKey: Keys.hasSeeded)
         store.save(configurations)
+        let active = state.settings.mode == .putt ? putt : full
+        if active.profile != state.settings.active || active.global != state.settings.global {
+            activate(active.id, haptic: false)
+        } else {
+            setActiveID(active.id)
+        }
     }
 
     /// New config from firmware defaults for `mode`, activated, returning its id so the
