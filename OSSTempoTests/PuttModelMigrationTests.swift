@@ -340,6 +340,66 @@ import Foundation
         #expect(store.saved.first?.global.throughMode == StrokeKinematics.throughPendulum)
     }
 
+    /// The through-swing a stick is sent depends on its stroke model, so a write of it waits for the
+    /// stick's version. The connect's activation of a configuration on the tour finish, in either order
+    /// of version and sync: a stick before kinematics 2 is sent the pendulum and never the 2, the others
+    /// the 2, each exactly once, and every other write is the same in both orders.
+    @Test func theThroughSwingWaitsForTheSticksStrokeModel() async throws {
+        let sticks: [(FakeTransport.Scenario, sent: Int)] = [
+            (.kin1Through, StrokeKinematics.throughPendulum), (.kin2NoSwing, StrokeKinematics.throughTour),
+            (.normal, StrokeKinematics.throughTour),
+        ]
+        for (scenario, sent) in sticks {
+            var traces: [[String]] = []
+            for late in [false, true] {
+                let label: Comment = "\(scenario), version \(late ? "after" : "before") the sync"
+                let defaults = Self.freshDefaults()
+                defaults.set(2, forKey: TempoController.Keys.puttModelVersion)
+                let putt = Configuration.makeDefault(mode: .putt, name: "Putt", sortIndex: 0)
+                defaults.set(putt.id.uuidString, forKey: TempoController.Keys.activeConfigID)
+                let fake = FakeTransport(scenario: scenario, revisionAfterSync: late)
+                let c = Self.launch(defaults, FakeConfigurationStore([putt]), transport: fake)
+                c.beginScan()
+                await TestSync.drain(c) { !c.state.discovered.isEmpty }
+                c.connect(FakeTransport.deviceID)
+                await TestSync.drain(c) { c.state.connection == .connected }
+                await TestSync.drain(c) { c.state.stickKin != nil && c.state.pending.isEmpty }
+                let writes = fake.receivedCommands.compactMap { cmd -> String? in
+                    if case .write(let p, let v, _) = cmd { return "\(p):\(v)" }; return nil
+                }
+                #expect(writes.filter { $0.hasPrefix("through:") } == ["through:\(sent)"], label)
+                #expect(c.state.settings.global.throughMode == StrokeKinematics.throughTour, label)
+                traces.append(writes.filter { !$0.hasPrefix("through:") }.sorted())
+            }
+            #expect(traces[0] == traces[1], "\(scenario)")
+        }
+    }
+
+    /// A through-swing write waiting for the stick's version is dropped with the link: nothing is sent
+    /// on the next one but what that connect sends itself.
+    @Test func aWaitingThroughSwingWriteIsDroppedWithTheLink() async throws {
+        let defaults = Self.freshDefaults()
+        defaults.set(true, forKey: TempoController.Keys.hasSeeded)
+        let fake = FakeTransport(scenario: .kin1Through, revisionAfterSync: true)
+        let c = Self.launch(defaults, FakeConfigurationStore(), transport: fake)
+        c.beginScan()
+        await TestSync.drain(c) { !c.state.discovered.isEmpty }
+        c.connect(FakeTransport.deviceID)
+        await TestSync.drain(c) { c.state.connection == .connected }
+        #expect(c.state.stickKin == nil)
+        c.commit(.through, StrokeKinematics.throughTour)
+        let isThrough = { (cmd: BLECommand) -> Bool in if case .write(.through, _, _) = cmd { return true }; return false }
+        #expect(!fake.receivedCommands.contains(where: isThrough), "it waits")
+        c.disconnect()
+        await TestSync.drain(c) { c.state.connection == .idle }
+        let mark = fake.receivedCommands.count
+        c.connect(FakeTransport.deviceID)
+        await TestSync.drain(c) { c.state.connection == .connected }
+        await TestSync.drain(c) { c.state.stickKin != nil }
+        await TestSync.quiesce()
+        #expect(!fake.receivedCommands[mark...].contains(where: isThrough))
+    }
+
     @Test func nothingToMoveSavesNothing() {
         let defaults = Self.freshDefaults()
         let configs = [Configuration.makeDefault(mode: .putt, name: "Putt", sortIndex: 0)]

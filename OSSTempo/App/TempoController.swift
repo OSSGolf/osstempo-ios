@@ -117,6 +117,10 @@ final class TempoController {
     /// The app's own per-mode profiles as the last sync found them, before it took the stick's values
     /// (`seedConfigurations` puts one back for a stick seen through an old characteristic list).
     @ObservationIgnored private var profilesBeforeSync: [Profile]?
+    /// A through-swing write waiting for the stick's stroke model (`AppState.stickKin`): what it is
+    /// sent depends on it (`ThroughStyle.written`). Sent once the model is resolved, the latest value
+    /// only; dropped with the link.
+    @ObservationIgnored private var throughAwaitingStrokeModel: (value: Int, token: WriteToken)?
 
     private static let connectTimeout: Double = 10
     private static let reconnectBackoff: [Double] = [1, 2, 4]
@@ -352,6 +356,11 @@ final class TempoController {
             else if case .ble(.value(let p, _)) = event, p == Param.perModeParams.last { wedgeCarry.adopt(wedgeProfile) }
         }
         if wasConnected, !isConnected(state) { puttReachOwed = false }
+        if case .ble(.disconnected) = event { throughAwaitingStrokeModel = nil }
+        if let held = throughAwaitingStrokeModel, state.stickKin != nil, isConnected(state) {
+            throughAwaitingStrokeModel = nil
+            transport.send(.write(.through, value: sent(.through, held.value), token: held.token))
+        }
         if case .ble(.connecting(let id)) = event {
             puttReachOwed = false                 // the stick wins at connect
             state.flip = defaults.integer(forKey: Keys.flipPrefix + id.raw.uuidString)
@@ -1617,6 +1626,7 @@ final class TempoController {
     /// sends: read where it put it, as the web page does (the new-client contract, docs/swing-model.md
     /// section 10).
     private func sendEdit(_ param: Param, _ value: Int, _ token: WriteToken) {
+        if param == .through, state.stickKin == nil { throughAwaitingStrokeModel = (value, token); return }
         transport.send(.write(param, value: sent(param, value), token: token))
         guard param == .swingDeg || param == .aim2Led, state.settings.mode.isSwing, canWrite(.aim2Led) else { return }
         state.aimReads.append(state.settings.mode)
@@ -1627,6 +1637,12 @@ final class TempoController {
         guard canWrite(param) else { return }
         if param == .mode || param == .shot { state.modeWrittenOnLink = true }
         settleOwedPuttReach(by: param)
+        if param == .through, state.stickKin == nil {
+            // Tracked like an edit, so the read-back that follows cannot take the stick's old value
+            // over it while it waits.
+            throughAwaitingStrokeModel = (value, mintAndTrack(param, value))
+            return
+        }
         transport.send(.write(param, value: sent(param, value), token: mint()))
     }
 
