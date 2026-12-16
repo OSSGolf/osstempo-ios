@@ -179,6 +179,7 @@ nonisolated enum AppReducer {
             s.pending = [:]
             s.inFlightValue = [:]
             s.aimReads = []
+            s.modeWrittenOnLink = false
             s.unsupportedParams = []        // a fact about a link we no longer have
             s.firmwareVersion = nil; s.firmwareModel = nil   // likewise
             s.stickKin = nil

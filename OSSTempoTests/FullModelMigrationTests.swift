@@ -314,6 +314,55 @@ import Foundation
         }
     }
 
+    /// Through a stale list, a stick left in the Wedge shot serves the Wedge's profile while the app
+    /// shows its own full swing: a per-mode edit is held (nothing sent, the value does not move) until
+    /// the app writes the mode on this link, and global settings still go. The later seed carries the
+    /// stick's own Wedge. Once the app has written the mode, the stick serves that mode's profile and
+    /// edits go to it.
+    @Test func aStaleListHoldsPerModeEditsUntilTheAppWritesTheMode() async throws {
+        let defaults = Self.freshDefaults()
+        let store = FakeConfigurationStore()
+        let fake = FakeTransport(scenario: .staleGattCache)
+        fake.setStoredMode(.wedge)
+        for (p, v) in [(Param.backswingMs, 700), (.downswingMs, 280), (.swingDeg, 181), (.release, 0)] {
+            fake.setStored(p, v, for: .wedge)
+        }
+        let c = Self.launch(defaults, store, fake)
+        c.beginScan()
+        await TestSync.drain(c) { !c.state.discovered.isEmpty }
+        c.connect(FakeTransport.deviceID)
+        await TestSync.drain(c) { c.state.connection == .connected && c.state.stickKin != nil }
+        let shown = c.state.settings.active.release
+        let start = fake.receivedCommands.count
+        c.commit(.release, shown - 5)
+        c.drag(.backswingMs, 900)
+        c.commit(.brightness, 100)
+        #expect(Self.writes(fake, from: start) == ["brightness:100"] as [String], "only the global goes")
+        #expect(c.state.settings.active.release == shown && c.state.settings.active.backswingMs != 900)
+        #expect(fake.stored(.release, for: .wedge) == 0)
+
+        c.disconnect()
+        fake.refreshCharacteristicList()
+        c.connect(FakeTransport.deviceID)
+        await TestSync.drain(c) { !c.configurations.isEmpty }
+        let wedge = try #require(c.configurations.first { $0.mode == .wedge })
+        #expect([wedge.profile.backswingMs, wedge.profile.release] == [700, 0] as [Int], "the stick's own Wedge")
+
+        let next = FakeTransport(scenario: .staleGattCache)
+        next.setStoredMode(.wedge)
+        let d = Self.launch(Self.freshDefaults(), FakeConfigurationStore(), next)
+        d.beginScan()
+        await TestSync.drain(d) { !d.state.discovered.isEmpty }
+        d.connect(FakeTransport.deviceID)
+        await TestSync.drain(d) { d.state.connection == .connected && d.state.stickKin != nil }
+        d.setMode(.full)                                                      // 000a = 1: the stick is in full swing
+        await TestSync.drain(d) { d.state.pending.isEmpty }
+        let mark = next.receivedCommands.count
+        d.commit(.release, 40)
+        #expect(Self.writes(next, from: mark) == ["release:40"] as [String])
+        #expect(next.stored(.release, for: .full) == 40 && next.stored(.release, for: .wedge) == 0)
+    }
+
     /// The sequence that once undid the seed: an old stick in full swing on the old default, a first
     /// connect, then an unrelated edit. The active configuration keeps the new values through the edit
     /// and the save, and the same library connected to the reflashed (current) stick writes the new

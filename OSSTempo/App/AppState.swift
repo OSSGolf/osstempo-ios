@@ -162,9 +162,20 @@ nonisolated struct AppState: Equatable {
     /// saved configuration), and on a stick only if it has …0019.
     var swingSettable: Bool { !unsupportedParams.contains(.swingDeg) }
 
-    /// Whether an edit of `param` may change anything, here or on the stick. Only the swing length is
-    /// held back: a stick without it plays one length, and the app keeps the one it holds.
-    func editable(_ param: Param) -> Bool { param != .swingDeg || swingSettable }
+    /// Whether an edit of `param` may change anything, here or on the stick. The swing length is held
+    /// back on a stick without it, which plays one length, and the app keeps the one it holds. Every
+    /// per-mode value is held while `holdsPerModeEdits`.
+    func editable(_ param: Param) -> Bool {
+        !(param.scope == .perMode && holdsPerModeEdits) && (param != .swingDeg || swingSettable)
+    }
+
+    /// Whether the app has written the mode (`000a` or `001a`) on this link.
+    var modeWrittenOnLink = false
+
+    /// Per-mode values are neither edited nor sent: through a stale characteristic list the stick may
+    /// serve another shot's profile (a Wedge shot reads as the full swing), until the app writes the
+    /// mode on this link. The stale-list notice says what to do.
+    var holdsPerModeEdits: Bool { seesStaleCharacteristicList && !modeWrittenOnLink }
 
     /// Why the swing length cannot be set on the connected stick, or nil when it can.
     var swingReason: String? {

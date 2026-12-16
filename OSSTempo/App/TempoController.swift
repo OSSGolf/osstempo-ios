@@ -777,6 +777,7 @@ final class TempoController {
     /// every write, single or bulk, comes through here, after the mode it is for is set.
     private func canWrite(_ param: Param) -> Bool {
         isDeviceConnected && !state.unsupportedParams.contains(param) && param.isWritten(in: state.settings.mode)
+            && !(param.scope == .perMode && state.holdsPerModeEdits)
     }
 
     // MARK: Tempo (putt ratio coupling, pro presets)
@@ -1624,6 +1625,7 @@ final class TempoController {
 
     private func rawWrite(_ param: Param, _ value: Int) {
         guard canWrite(param) else { return }
+        if param == .mode || param == .shot { state.modeWrittenOnLink = true }
         settleOwedPuttReach(by: param)
         transport.send(.write(param, value: sent(param, value), token: mint()))
     }
