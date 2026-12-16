@@ -96,18 +96,11 @@ nonisolated struct GreenConditions: Equatable, Codable, Sendable {
     func clamped() -> GreenConditions {
         let d = Self.default
         func finite(_ x: Double, _ fallback: Double) -> Double { x.isFinite ? x : fallback }
-        let stimp = (Self.roundHalfUp(finite(stimp, d.stimp) * 2) / 2).clamped(to: Self.stimpRange)
-        let slope = Self.roundHalfUp(finite(slopePct, d.slopePct)).clamped(to: Self.slopeRange)
-        let past = (Self.roundHalfUp(finite(pastIn, d.pastIn) / 6) * 6).clamped(to: Self.pastRange)
+        let stimp = ((finite(stimp, d.stimp) * 2).jsRounded / 2).clamped(to: Self.stimpRange)
+        let slope = finite(slopePct, d.slopePct).jsRounded.clamped(to: Self.slopeRange)
+        let past = ((finite(pastIn, d.pastIn) / 6).jsRounded * 6).clamped(to: Self.pastRange)
         return GreenConditions(stimp: stimp, slopePct: slope, pastIn: past,
                                cal: finite(cal, d.cal).clamped(to: Self.calRange))
-    }
-
-    /// JavaScript's `Math.round` for a finite value: the nearest integer, half-way toward +∞, and
-    /// +0 rather than −0 (`floor(x + 0.5)` is wrong just below a half). For the web page's roundings.
-    static func roundHalfUp(_ x: Double) -> Double {
-        let f = x.rounded(.down)
-        return x - f >= 0.5 ? f + 1 : f + 0                    // + 0 turns −0 into +0
     }
 }
 
