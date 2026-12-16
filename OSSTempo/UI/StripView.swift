@@ -61,14 +61,46 @@ nonisolated enum StripFrame {
     /// The markers drawn at the animation's clock `t` while the stroke runs. A swing mode shows the
     /// stick's frame for that instant, whose time is the start of its 8 ms grid slot, so the purple
     /// aiming dot appears with the comet's frame, never a few ms ahead of it; the putt's are still.
+    /// The rest gap begins on the raw clock, as on the stick, which lights an enabled dot all through it.
     static func markers(at t: TimeInterval, _ s: TempoSettings) -> [RefDot] {
         let cycle = StrokeKinematics.cycleDuration(s)
         guard s.mode.isSwing, cycle > 0 else { return VisualizerModel.referenceDots(s) }
         var tt = t.truncatingRemainder(dividingBy: cycle)
         if tt < 0 { tt += cycle }
+        if Int64((tt * 1e9).rounded()) >= Int64(StrokeKinematics.cycleMs(s)) * 1_000_000 {
+            return VisualizerModel.referenceDots(s)
+        }
+        return VisualizerModel.referenceDots(s, atMs: gridMs(tt))
+    }
+
+    /// What the get-ready countdown shows at the animation's clock `t`.
+    struct Gates: Equatable {
+        var countdown: Bool     // the countdown is on: no comet, apart from the rolling start's
+        var leadIn: Bool        // the rolling start's comet is on its way in: the ball is drawn over it
+        var level: Double       // the green pulse, 0 to 1 and back each second
+    }
+
+    /// The countdown's gates at the animation's clock `t`: in a swing mode at the grid time the comet
+    /// is drawn at, as the stick reads them; in the putt at `t`.
+    static func gates(at t: TimeInterval, _ s: TempoSettings) -> Gates {
+        let cycle = StrokeKinematics.cycleDuration(s)
+        var tt = cycle > 0 ? t.truncatingRemainder(dividingBy: cycle) : 0
+        var at = t
+        if s.mode.isSwing, cycle > 0 {
+            if tt < 0 { tt += cycle }
+            tt = gridMs(tt) / 1000
+            at = tt
+        }
+        return Gates(countdown: tt < StrokeKinematics.getReadyDuration(s),
+                     leadIn: StrokeKinematics.isLeadIn(at: at, s),
+                     level: sin((tt - tt.rounded(.down)) * .pi))
+    }
+
+    /// The start, in ms, of the stick's 8 ms frame slot that holds cycle time `tt` (seconds).
+    private static func gridMs(_ tt: TimeInterval) -> Double {
         let frameNs = Int64(StripGeometry.frameMs) * 1_000_000
         let slot = Int64((tt * 1e9).rounded()) / frameNs              // whole ns, so a slot's start is exact
-        return VisualizerModel.referenceDots(s, atMs: Double(slot * Int64(StripGeometry.frameMs)))
+        return Double(slot * Int64(StripGeometry.frameMs))
     }
 }
 
@@ -245,18 +277,16 @@ struct StripView: View {
         }
 
         // During the get-ready countdown the comet rests at center; pulse the green impact instead.
-        let cycle = StrokeKinematics.cycleDuration(settings)
-        let tt = cycle > 0 ? elapsed.truncatingRemainder(dividingBy: cycle) : 0
-        guard tt < StrokeKinematics.getReadyDuration(settings) else { return }
-        if StrokeKinematics.isLeadIn(at: elapsed, settings) {
+        let gates = StripFrame.gates(at: elapsed, settings)
+        guard gates.countdown else { return }
+        if gates.leadIn {
             // Rolling start: the ball is drawn last and solid, so it stays green as the comet
             // passes through it (the firmware repaints the ball LED over the comet the same way).
             ctx.fill(circle(size.width * 0.5, midY, 5), with: .color(Theme.base))
             ctx.fill(circle(size.width * 0.5, midY, 5), with: .color(Theme.green))
         } else {
-            let level = sin((tt - tt.rounded(.down)) * .pi)   // smooth 0→1→0 each second
             ctx.fill(circle(size.width * 0.5, midY, 5),
-                     with: .color(Theme.green.opacity(0.25 + 0.75 * level)))
+                     with: .color(Theme.green.opacity(0.25 + 0.75 * gates.level)))
         }
     }
 
