@@ -131,8 +131,8 @@ struct GreenCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(A11yID.greenCalibration)
                 Spacer(minLength: 4)
-                rowButton("Calibrate", id: A11yID.greenCalibrate, enabled: block == nil) { calibrating = true }
-                rowButton("Reset", id: A11yID.greenCalibrationReset, enabled: green.cal != GreenConditions.default.cal) {
+                RowButton(title: "Calibrate", id: A11yID.greenCalibrate, enabled: block == nil) { calibrating = true }
+                RowButton(title: "Reset", id: A11yID.greenCalibrationReset, enabled: green.cal != GreenConditions.default.cal) {
                     guard !isDrillActive else { return }
                     controller.resetCalibration()
                 }
@@ -143,22 +143,6 @@ struct GreenCard: View {
                     .accessibilityIdentifier(A11yID.greenCalibrationNote)
             }
         }
-    }
-
-    private func rowButton(_ title: String, id: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(Fonts.label(.footnote, weight: .semibold))
-                .padding(.horizontal, 12)
-                .frame(minWidth: 44, minHeight: 44)
-                .background(Theme.card, in: .rect(cornerRadius: 11))
-                .overlay(RoundedRectangle(cornerRadius: 11).stroke(Theme.hairline, lineWidth: 1))
-                .foregroundStyle(enabled ? Theme.green : Theme.textSecondary)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .accessibilityIdentifier(id)
     }
 
     private func change(_ edit: (inout GreenConditions) -> Void) {
@@ -175,12 +159,12 @@ struct GreenCard: View {
             title("Green speed")
             HStack(spacing: 8) {
                 ForEach(GreenCopy.namedSpeeds, id: \.name) { named in
-                    segment(named.name, selected: green.stimp == named.stimp, id: A11yID.greenSpeed(named.name)) {
+                    SegmentButton(label: named.name, selected: green.stimp == named.stimp, id: A11yID.greenSpeed(named.name)) {
                         change { $0.stimp = named.stimp }
                     }
                 }
             }
-            GreenStepper(text: GreenCopy.stimpText(green.stimp), title: "Green speed",
+            ValueStepper(text: GreenCopy.stimpText(green.stimp), title: "Green speed",
                          spokenValue: GreenCopy.spokenSpeed(green.stimp),
                          decrementLabel: "Slower green", incrementLabel: "Faster green",
                          canDecrement: green.stimp > GreenConditions.stimpRange.lowerBound,
@@ -197,7 +181,7 @@ struct GreenCard: View {
         let steep = GreenCopy.steepText(green)
         return VStack(alignment: .leading, spacing: 8) {
             title("Uphill or downhill")
-            GreenStepper(text: GreenCopy.slopeText(green.slopePct), title: "Uphill or downhill",
+            ValueStepper(text: GreenCopy.slopeText(green.slopePct), title: "Uphill or downhill",
                          spokenValue: [GreenCopy.slopeText(green.slopePct), steep].compactMap { $0 }.joined(separator: ". "),
                          decrementLabel: "More downhill", incrementLabel: "More uphill",
                          canDecrement: green.slopePct > GreenConditions.slopeRange.lowerBound,
@@ -223,7 +207,7 @@ struct GreenCard: View {
             title("Roll past the hole")
             HStack(spacing: 8) {
                 ForEach(choices, id: \.self) { inches in
-                    segment(GreenCopy.pastText(inches), selected: green.pastIn == inches, id: nil) {
+                    SegmentButton(label: GreenCopy.pastText(inches), selected: green.pastIn == inches, id: nil) {
                         change { $0.pastIn = inches }
                     }
                 }
@@ -251,77 +235,5 @@ struct GreenCard: View {
     private func caption(_ text: String) -> some View {
         Text(text).font(.caption2).foregroundStyle(Theme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
-    }
-
-    /// One of the card's own segmented buttons (not a system picker: a green speed off the named
-    /// ones selects none of them).
-    private func segment(_ label: String, selected: Bool, id: String?, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(Fonts.label(.footnote, weight: .semibold))
-                .lineLimit(1).minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(selected ? Theme.green.opacity(0.22) : Theme.card, in: .rect(cornerRadius: 11))
-                .overlay(RoundedRectangle(cornerRadius: 11).stroke(selected ? Theme.green : Theme.hairline, lineWidth: 1))
-                .foregroundStyle(selected ? Theme.green : Theme.textSecondary)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
-        .accessibilityIdentifier(id ?? "")
-    }
-}
-
-/// − readout +, in steps, as one adjustable element for VoiceOver ("Green speed, Stimp 10, medium").
-/// A tap commits one step: the controller writes only when the backswing's LED count changes.
-private struct GreenStepper: View {
-    let text: String
-    let title: String
-    let spokenValue: String
-    let decrementLabel: String
-    let incrementLabel: String
-    let canDecrement: Bool
-    let canIncrement: Bool
-    let id: String
-    let onStep: (_ up: Bool) -> Void
-
-    var body: some View {
-        HStack(spacing: 18) {
-            button("minus", decrementLabel, enabled: canDecrement) { onStep(false) }
-            Text(text)
-                .font(Fonts.readout(20)).monospacedDigit()
-                .foregroundStyle(Theme.textPrimary)
-                .frame(minWidth: 130)
-            button("plus", incrementLabel, enabled: canIncrement) { onStep(true) }
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityValue(spokenValue)
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: if canIncrement { onStep(true) }
-            case .decrement: if canDecrement { onStep(false) }
-            @unknown default: break
-            }
-        }
-        .accessibilityIdentifier(id)
-    }
-
-    private func button(_ systemName: String, _ label: String, enabled: Bool,
-                        action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(Theme.textPrimary)
-                .frame(width: 44, height: 44)
-                .background(Theme.card, in: .circle)
-                .overlay(Circle().stroke(Theme.hairline, lineWidth: 1))
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.4)
-        .accessibilityLabel(label)
     }
 }
