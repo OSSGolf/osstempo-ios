@@ -19,7 +19,7 @@ struct DiagnosticsView: View {
             List {
                 Section("Connection") {
                     row("State", String(describing: state.connection))
-                    row("Mode", state.settings.mode == .putt ? "putt" : "full")
+                    row("Mode", ConfigurationPresentation.spokenMode(state.settings.mode))
                     row("Control", String(describing: state.control))
                     if let id = state.lastConnectedID {
                         row("Last device", id.raw.uuidString)

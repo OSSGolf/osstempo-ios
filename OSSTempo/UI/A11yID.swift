@@ -83,6 +83,14 @@ enum A11yID {
     static let addConfigEmpty = "add-config-empty"        // the empty-state CTA (distinct from the toolbar +)
     static let newPuttConfig = "new-putt-config"
     static let newFullConfig = "new-full-config"
+    static let newWedgeConfig = "new-wedge-config"
+    static func newConfig(_ mode: Mode) -> String {
+        switch mode {
+        case .putt:  return newPuttConfig
+        case .full:  return newFullConfig
+        case .wedge: return newWedgeConfig
+        }
+    }
     static let configRowPrefix = "config-row-"
     static func configRow(_ id: UUID) -> String { configRowPrefix + id.uuidString }
     static let configNameField = "config-name-field"
