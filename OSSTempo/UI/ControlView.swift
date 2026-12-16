@@ -117,6 +117,7 @@ struct ControlView: View {
                                        onReset: { controller.resetActivePuttPresetToSuggested() })
                         GreenCard(controller: controller)
                     }
+                    if s.mode == .wedge { WedgeCarryCard(controller: controller) }
 
                     TempoCard(settings: played,
                               selectedProTempo: controller.selectedProTempo,

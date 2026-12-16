@@ -39,6 +39,12 @@ final class TempoController {
     /// the suggestion with it. Level at every launch (see `init`).
     private(set) var green: GreenConditions = .default
 
+    /// The Carry card (Wedge): the asked carry, loft, trajectory and calibration, stored under
+    /// `Keys.wedgeCarry`, and whether the Wedge swing follows its suggestion. Changed only through the
+    /// card's intents and the stop rules in `commit`, `updateReach`, `applyProTempo`, `activate` and
+    /// the read-back (see `WedgeCarry`).
+    private(set) var wedgeCarry = WedgeCarry()
+
     /// A training drill run exists, from Start to End or Close (a pause and the finished screen
     /// included). The green cannot change meanwhile, so a drill ends on the green it began on.
     private(set) var isDrillActive = false
@@ -172,6 +178,7 @@ final class TempoController {
         puttPresets = presets
         activePuttPresetID = activePresetID
         green = levelGreen
+        wedgeCarry = WedgeCarry.decoded(defaults.data(forKey: Keys.wedgeCarry))
 
         // Locals: reading the @Observable properties here would touch self.
         let migrated = Self.migratedToCurrentModels(storedConfigs, presets: presets, activePresetID: activePresetID,
@@ -210,8 +217,9 @@ final class TempoController {
 
     /// Once per install for each: move the stored configurations to putt model 2 (`PuttModelMigration`)
     /// and to the kinematics 3 full swing (`FullModelMigration`), in that order, as the firmware runs its
-    /// version 2 and 3 rules, and add the Wedge shot to a library from before it. One save for both, and only if they changed a configuration, so an empty
-    /// first launch writes no file. Each version is recorded once its rules have run.
+    /// version 2 and 3 rules, and add the Wedge shot to a library from before it. One save for both,
+    /// and only if they changed a configuration, so an empty first launch writes no file. Each version
+    /// is recorded once its rules have run.
     private static func migratedToCurrentModels(_ loaded: [Configuration], presets: [PuttPreset], activePresetID: UUID?,
                                                 store: ConfigurationStore, defaults: UserDefaults) -> [Configuration] {
         let puttPending = storedPuttModelVersion(defaults) < PuttDistance.modelVersion
@@ -286,6 +294,8 @@ final class TempoController {
         static let fullModelVersion = "fullModelVersion"
         /// The green and the personal calibration, `GreenConditions` as JSON `{ stimp, slopePct, pastIn, cal }`.
         static let greenConditions = "greenConditions.v1"
+        /// The Carry card's inputs, `WedgeCarry` as JSON `{ carryYd, loftDeg, trajectory, cal, model }`.
+        static let wedgeCarry = "wedgeCarry.v1"
     }
 
     func stop() {
@@ -330,6 +340,12 @@ final class TempoController {
         // The putt settings were just read back in putt mode: an owed length is written now.
         if case .ble(.value(.reachLeds, _)) = event, isConnected(state), state.settings.mode == .putt {
             settlePuttReadBack()
+        }
+        // The Wedge values were just read from the stick (at connect, or the read-back's last value):
+        // a followed carry stops if the stick holds another swing. It never starts following here.
+        if isConnected(state), state.settings.mode == .wedge {
+            if !wasConnected { wedgeCarry.adopt(wedgeProfile) }
+            else if case .ble(.value(let p, _)) = event, p == Param.perModeParams.last { wedgeCarry.adopt(wedgeProfile) }
         }
         if wasConnected, !isConnected(state) { puttReachOwed = false }
         if case .ble(.connecting(let id)) = event {
@@ -694,9 +710,12 @@ final class TempoController {
         run(.cancelAutoOff)
     }
 
-    /// Commit a tunable on release (immediate, latest-wins).
+    /// Commit a tunable on release (immediate, latest-wins). In the Wedge shot a hand-set swing length
+    /// or release stops the Carry card following, and a downswing moves a followed swing with it.
     func commit(_ param: Param, _ value: Int) {
+        carryHandEdit(param, value)
         commit(param, value, puttDownswing: coupledPuttDownswing(param, value))
+        if param == .downswingMs, state.settings.mode == .wedge { followCarry() }
     }
 
     /// Commit a tunable. `puttDownswing` is what a putt backswing edit sets the downswing to: the
@@ -733,6 +752,7 @@ final class TempoController {
     /// Live drag of a tunable (throttled trailing-edge).
     func drag(_ param: Param, _ value: Int) {
         guard state.editable(param) else { return }
+        carryHandEdit(param, value)
         let derived = coupledPuttDownswing(param, value)        // from the values BEFORE this tick
         let v = param == .aim2Led ? snapAim2Led(value) : value.clamped(to: param.clampRange)
         state.settings.apply(v, for: param)
@@ -793,11 +813,17 @@ final class TempoController {
             puttCoupling = nil
             commit(.backswingMs, tempo.backswingMs, puttDownswing: tempo.downswingMs)
         case .full, .wedge:                      // all five values an entry is matched on
+            // A followed carry stops before the preset's downswing is committed, so nothing re-suggests
+            // over the preset's swing and release.
+            if tempo.mode == .wedge { wedgeCarry.stop() }
             commit(.backswingMs, tempo.backswingMs, puttDownswing: nil)
             commit(.downswingMs, tempo.downswingMs, puttDownswing: nil)
             commit(.topHoldMs, tempo.topHoldMs, puttDownswing: nil)
             commit(.swingDeg, tempo.swingDeg, puttDownswing: nil)
             commit(.release, tempo.release, puttDownswing: nil)
+            // Then the card takes the preset's club: its loft, and its estimated carry on the stepper.
+            if tempo.mode == .wedge, let loft = tempo.loftDeg,
+               wedgeCarry.pickedPreset(loftDeg: loft, played: wedgeProfile) { storeCarry() }
         }
     }
 
@@ -897,6 +923,118 @@ final class TempoController {
         savePuttPresets()
         emitHaptic(.selection)
         if state.settings.mode == .putt { commit(.reachLeds, suggestedPuttReach(for: puttPresets[index])) }
+    }
+
+    // MARK: The Carry card (Wedge)
+
+    private var wedgeProfile: Profile { state.settings.profiles[Int(Mode.wedge.rawValue)] }
+
+    /// The card's suggestion for the asked carry, at the Wedge downswing.
+    var carrySuggestion: WedgeDistance.Suggestion { wedgeCarry.suggestion(downswingMs: wedgeProfile.downswingMs) }
+
+    /// What the Wedge swing on show carries.
+    var carryEstimate: WedgeDistance.Carry { wedgeCarry.estimate(wedgeProfile) }
+
+    /// The most a full swing reaches at the Wedge downswing, for the out-of-reach line.
+    var carryAboutYd: Int { wedgeCarry.aboutYd(downswingMs: wedgeProfile.downswingMs) }
+
+    /// The last Wedge preset picked, while the Wedge profile still plays its numbers.
+    var pickedWedgePreset: ProTempo? {
+        guard let t = lastPickedProTempo[.wedge], t.matches(wedgeProfile) else { return nil }
+        return t
+    }
+
+    /// Change the card's inputs: the loft, the trajectory, the calibration, or (`ask`) a carry, which
+    /// follows again. A followed carry moves the Wedge swing with it. Only in the Wedge shot.
+    func setCarry(_ next: WedgeCarry.Inputs, ask: Bool = false) {
+        guard state.settings.mode == .wedge else { return }
+        if wedgeCarry.change(to: next, ask: ask) { storeCarry() }
+        followCarry()
+    }
+
+    /// The carry stepper, one yard.
+    func stepCarry(up: Bool) {
+        var next = wedgeCarry.inputs
+        next.carryYd += up ? 1 : -1
+        setCarry(next, ask: true)
+    }
+
+    /// The loft stepper, one degree.
+    func stepLoft(up: Bool) {
+        var next = wedgeCarry.inputs
+        next.loftDeg += up ? 1 : -1
+        setCarry(next)
+    }
+
+    func setTrajectory(_ trajectory: WedgeDistance.Trajectory) {
+        var next = wedgeCarry.inputs
+        next.trajectory = trajectory
+        setCarry(next)
+    }
+
+    /// "Suggest again": follow the asked carry once more.
+    func suggestCarryAgain() { setCarry(wedgeCarry.inputs, ask: true) }
+
+    /// A typed carry, held to the stepper's range (the card says so). False, and nothing changes, for
+    /// anything that is not a positive number of yards.
+    @discardableResult
+    func setCarryTyped(yards: Double) -> Bool {
+        guard state.settings.mode == .wedge, let changed = wedgeCarry.askTyped(yards: yards) else { return false }
+        if changed { storeCarry() }
+        followCarry()
+        return true
+    }
+
+    /// Whether Calibrate is unavailable: the card follows a carry out of reach, so no swing shows.
+    var carryCalibrationBlocked: Bool { wedgeCarry.calibrationBlocked(downswingMs: wedgeProfile.downswingMs) }
+
+    /// The calibration a carry of `carriedYd` (whole yards, 10...160) would give the swing on show, or
+    /// nil for any other carry.
+    func carryCalibration(carriedYd: Double) -> WedgeDistance.Calibration? {
+        guard carriedYd.isFinite, !carryCalibrationBlocked else { return nil }
+        let p = wedgeProfile, c = wedgeCarry.inputs
+        return WedgeDistance.calibrate(swing: p.swingDeg, release: p.release, downswingMs: p.downswingMs,
+                                       loftDeg: Double(c.loftDeg), trajectory: c.trajectory,
+                                       carriedYd: carriedYd.jsRounded)
+    }
+
+    /// Apply that calibration: it replaces the old factor, and a followed carry moves with it.
+    @discardableResult
+    func applyCarryCalibration(carriedYd: Double) -> WedgeDistance.Calibration? {
+        guard let result = carryCalibration(carriedYd: carriedYd) else { return nil }
+        var next = wedgeCarry.inputs
+        next.cal = result.cal
+        setCarry(next)
+        return result
+    }
+
+    func resetCarryCalibration() {
+        var next = wedgeCarry.inputs
+        next.cal = 1
+        setCarry(next)
+    }
+
+    /// The golfer set the Wedge swing length or release by hand: following stops.
+    private func carryHandEdit(_ param: Param, _ value: Int) {
+        guard state.settings.mode == .wedge, param == .swingDeg || param == .release,
+              value.clamped(to: param.clampRange) != state.settings.active.value(for: param) else { return }
+        wedgeCarry.handEdit()
+    }
+
+    /// A followed carry's suggestion onto the Wedge profile, written as ordinary edits (a swing length
+    /// that moves the amber re-snaps the aiming dot). Out of reach nothing changes and nothing is
+    /// written; nor on a stick that cannot set the swing length, where a release alone would play
+    /// another swing than the card says.
+    private func followCarry() {
+        guard wedgeCarry.source == .following, state.settings.mode == .wedge, state.swingSettable else { return }
+        let s = carrySuggestion
+        guard let swing = s.swing, let release = s.release else { return }
+        if wedgeProfile.swingDeg != swing { commit(.swingDeg, swing, puttDownswing: nil) }
+        if wedgeProfile.release != release { commit(.release, release, puttDownswing: nil) }
+    }
+
+    private func storeCarry() {
+        if let data = wedgeCarry.encoded() { defaults.set(data, forKey: Keys.wedgeCarry) }
     }
 
     // MARK: The green and the personal calibration
@@ -1198,6 +1336,7 @@ final class TempoController {
         state.pending = [:]; state.inFlightValue = [:]
 
         state.settings = config.applied(to: state.settings)
+        if config.mode == .wedge { wedgeCarry.adopt(wedgeProfile) }   // follows on only on its suggestion
 
         writeMode(config.mode)
         for p in Param.perModeParams { rawWrite(p, config.profile.value(for: p) ?? 0) }
@@ -1329,6 +1468,7 @@ final class TempoController {
 
         state.settings.global = globalsDefault
         state.settings.active = activeDefault
+        if state.settings.mode == .wedge { wedgeCarry.adopt(wedgeProfile) }
         state.lastConfirmed = [:]
         if isDeviceConnected { transport.send(.readActiveState) }
     }
@@ -1388,6 +1528,7 @@ final class TempoController {
     func updateReach(_ value: Int) {
         guard state.reachDragActive, state.editable(dragParam) else { return }
         let p = dragParam
+        carryHandEdit(p, value)
         let v = value.clamped(to: p.clampRange)
         lastReachDrag = v
         state.settings.active.setValue(v, for: p)

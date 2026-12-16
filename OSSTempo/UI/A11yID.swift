@@ -68,6 +68,21 @@ enum A11yID {
     static let greenCalibrate = "green-calibrate"
     static let greenCalibrationReset = "green-calibration-reset"
     static let greenCalibrationNote = "green-calibration-note"   // why Calibrate is unavailable
+
+    // The Carry card (Wedge).
+    static let carryStepper = "carry-stepper"             // adjustable: "51 yards"
+    static let carryField = "carry-field"                 // a typed carry, yards
+    static let carrySet = "carry-set"
+    static let carryLoft = "carry-loft"                   // adjustable: "56 degrees"
+    static func carryTrajectory(_ name: String) -> String { "carry-trajectory-\(name)" }   // low / standard / high
+    static let carryResult = "carry-result"               // the suggestion, or what the swing carries
+    static let carryAgain = "carry-suggest-again"
+    static let carryCalibration = "carry-calibration"     // "Not calibrated"
+    static let carryCalibrate = "carry-calibrate"
+    static let carryCalibrationReset = "carry-calibration-reset"
+    static let carryCalibrationNote = "carry-calibration-note"   // why Calibrate is unavailable
+    static let carryCalibrationField = "carry-calibration-field"
+    static let carryCalibrationApply = "carry-calibration-apply"
     static let calibrationRoll = "calibration-roll"
     static let calibrationMessage = "calibration-message"
     static let calibrationApply = "calibration-apply"
