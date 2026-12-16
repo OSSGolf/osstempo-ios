@@ -310,7 +310,7 @@ struct ControlView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Rolling start").font(Fonts.label(.subheadline, weight: .medium))
                 Text(unsupported ? "This stick's firmware is older than this setting. Reflash it to use a rolling start."
-                                 : Param.rollingStart.caption)
+                                 : Param.rollingStart.caption(in: s.mode))
                     .font(.caption2).foregroundStyle(Theme.textSecondary)
             }
         }
@@ -320,7 +320,7 @@ struct ControlView: View {
         .opacity(unsupported ? 0.55 : 1)
         .accessibilityIdentifier(A11yID.rollingStartToggle)
         .accessibilityLabel("Rolling start")
-        .accessibilityHint(unsupported ? "Not available on this stick's firmware" : Param.rollingStart.caption)
+        .accessibilityHint(unsupported ? "Not available on this stick's firmware" : Param.rollingStart.caption(in: s.mode))
     }
 
     /// The tail the connected stick is actually drawing. A stick whose firmware predates the tail
@@ -404,13 +404,13 @@ struct ControlView: View {
     private func paramRow(_ p: Param, _ title: String, _ value: Int,
                           _ range: ClosedRange<Int>, unit: String = "", divisor: Int = 1) -> some View {
         ParamRow(param: p, title: title, value: value, range: range, unit: unit, step: p.step,
-                 displayDivisor: divisor, caption: p.caption, glyph: glyph(p), endLabels: p.endLabels,
+                 displayDivisor: divisor, caption: p.caption(in: s.mode), glyph: glyph(p), endLabels: p.endLabels,
                  onDrag: { controller.drag(p, $0) }, onCommit: { controller.commit(p, $0) })
     }
 
     private func glyph(_ p: Param) -> StripGlyph {
         StripGlyph(aspect: p.glyphAspect,
-                   amberFrac: StripGlyph.amberFrac(reachLeds: s.active.reachLeds),
+                   amberFrac: StripGlyph.amberFrac(amberLed: VisualizerModel.amberLed(s)),
                    // The finish hold rests where the stroke ends: on the ball with no follow-through.
                    finishFrac: s.active.followMs > 0 ? StripGlyph.finishFrac(state.playedSettings) : 0.5,
                    flipped: state.flip != 0,

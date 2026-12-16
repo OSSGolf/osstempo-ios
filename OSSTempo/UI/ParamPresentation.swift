@@ -18,7 +18,8 @@ extension Param {
         case .downswingMs: return "Time from the top down to impact. This sets your tempo."
         case .followMs:    return "Carry on past the ball to the finish, leaving at the speed the stroke had at impact."
         case .reachLeds:   return "Backswing length, how far the aim dot sits from the ball."
-        case .release:     return "Shapes how the downswing gathers speed, from a smooth pendulum to a late lag that snaps through impact. Tempo stays the same."
+        case .release:     return "How the downswing gathers speed at the same tempo. 0 builds it evenly; 100 is the shape "
+                                + "fitted to elite full swings, which arrives turning about 12% faster."
         case .topHoldMs:   return "Measured swings show no pause at the top; some players, like Matsuyama, hold one. "
                                 + "Add one to rehearse the transition."
         case .getReadyMs:  return "Countdown before each rep. The ball pulses once a second."
@@ -37,6 +38,18 @@ extension Param {
         case .swingDeg:    return "How far the club turns back: 90 is the shaft parallel to the ground, 180 the shaft pointing up. "
                                 + "The default, 268, fits measured elite driver timing (a model, not a measurement)."
         case .control, .mode, .shot: return ""
+        }
+    }
+
+    /// The caption in `mode`, where a swing mode reads differently (the web page's words): the
+    /// follow-through, which there slows and holds at the finish whichever style is chosen, and the
+    /// rolling start, which there is a drill. Every other value reads the same in every mode.
+    func caption(in mode: Mode) -> String {
+        guard mode == .full else { return caption }
+        switch self {
+        case .followMs:     return "Carries on past the ball and holds at the finish; the choice below sets how it slows."
+        case .rollingStart: return caption + " In a full swing or a wedge shot this is a drill: the backswing's shape is not the measured one."
+        default:            return caption
         }
     }
 
@@ -61,10 +74,10 @@ extension Param {
         }
     }
 
-    /// Extreme labels for a 0...100 feel value (only Release uses them).
+    /// Extreme labels for a 0...100 feel value (only Release uses them, shown in a full swing).
     var endLabels: (String, String)? {
         switch self {
-        case .release: return ("Smooth pendulum", "Late lag")
+        case .release: return ("Even", "Elite full swing")
         default:       return nil
         }
     }

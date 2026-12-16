@@ -6,9 +6,11 @@
 //  picker sits on top, listing the current mode's pro tempos (applied exactly; full swing's in two
 //  sections). A ratio readout sits under the downswing. In putt mode the downswing follows backswing
 //  edits at that ratio; in full swing the two are independent.
-//  Follow-through is an on/off, not a time: the comet leaves the ball at the speed it had at
-//  impact and then coasts and slows to the tour finish, mirrors the downswing (pendulum) or holds
-//  that speed (constant), so its duration follows from the downswing
+//  Follow-through is an on/off, not a time. In a putt the comet leaves the ball at the speed it had
+//  at impact and then coasts and slows to the tour finish, mirrors the downswing's time (pendulum) or
+//  holds that speed (constant). In a full swing it slows as the club meets the ball and carries on as
+//  far as the backswing went, out to shaft parallel at most, and holds there (the measured finish),
+//  or keeps its speed (constant). Either way its duration follows from the downswing
 //  (StrokeKinematics.followDurationMs). The row shows that derived time so the number is still visible,
 //  except on a stick whose stroke model differs from the preview: there a notice says so instead.
 //
@@ -22,8 +24,9 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
     case tour = 2, pendulum = 0, constant = 1        // raw values are the characteristic's
     var id: Int { rawValue }
 
-    /// The putt offers all three, the tour finish first. The full swing offers two: it already
-    /// finishes at the strip end, so it plays a 2 as the pendulum and has no tour finish of its own.
+    /// The putt offers all three, the tour finish first. The full swing offers two, its measured finish
+    /// (value 0, shown as `.pendulum`) and constant speed: it plays a 2 as its measured finish and has
+    /// no tour finish of its own.
     static func choices(for mode: Mode) -> [ThroughStyle] {
         mode == .putt ? [.tour, .pendulum, .constant] : [.pendulum, .constant]
     }
@@ -34,8 +37,8 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
         return mode == .full && style == .tour ? .pendulum : style
     }
 
-    /// The value a pick writes. A full-swing Pendulum writes 2, which the full swing plays as the
-    /// pendulum, so the putt, which shares this one setting, keeps its tour finish. `stick` is the
+    /// The value a pick writes. A full-swing Measured finish writes 2, which the full swing plays as
+    /// its measured finish, so the putt, which shares this one setting, keeps its tour finish. `stick` is the
     /// stick's putt stroke against the preview's: a stick older there may be firmware that predates
     /// value 2 and clamps it to constant speed, so there it writes 0, which every firmware with …0016
     /// plays as the pendulum. A stick whose version is not read yet (`.unknown`, a short window at
@@ -63,16 +66,19 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
     /// The caption under the picker, the web page's words.
     static func pickerCaption(_ s: TempoSettings) -> String {
         let style = shown(throughMode: s.global.throughMode, mode: s.mode)
+        if s.mode == .full { return fullPickerHint + " " + style.caption(in: .full) }   // the web page's order
         let shortened = finishShortened(s) ? " At this backswing the finish is shortened to stay on the strip." : ""
-        return style.caption(in: s.mode) + shortened + " Same stroke up to impact in every style."
+        return style.caption + shortened + " Same stroke up to impact in every style."
     }
 
     /// The picker's VoiceOver hint: what the styles on offer in `mode` do.
     @MainActor static func pickerHint(mode: Mode) -> String {
-        guard mode == .full else { return Param.through.caption }
-        return "After the ball: a pendulum finish that slows to a stop at the far end, or constant speed. "
-            + "The stroke is the same up to impact."
+        mode == .full ? fullPickerHint : Param.through.caption
     }
+
+    /// What the full swing's two styles do; the picker's hint there and the start of its caption.
+    static let fullPickerHint = "After the ball: the measured finish, or constant speed. The stroke is the same up to impact."
+
 
     var label: String {
         switch self {
@@ -82,7 +88,12 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// What the style does, shown under the choice.
+    /// The choice's name in `mode`: the full swing's value-0 finish is its measured finish.
+    func title(in mode: Mode) -> String {
+        mode == .full && self == .pendulum ? "Measured finish" : label
+    }
+
+    /// What the style does in a putt, shown under the choice.
     var caption: String {
         switch self {
         case .tour:     return "Coasts through the ball, then slows to a stop about 1.8× the backswing past it, taking about 1.6× the downswing. The tour average."
@@ -91,11 +102,19 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The caption in `mode`: the full swing's pendulum mirrors only the downswing's last leg (far
-    /// end → ball), so its time is that leg's (the web page's THROUGH_CAP_FULL_PENDULUM).
+    /// What the style does in `mode`. The full swing's two (docs/swing-model.md 3.4): the measured
+    /// finish (value 0, and the 2 it plays as that) and constant speed. The tour finish is putt only.
     func caption(in mode: Mode) -> String {
-        guard mode == .full, self == .pendulum else { return caption }
-        return "The downswing's last leg mirrored through the ball, slowing to a stop at the far end in the same time as that leg."
+        guard mode == .full else { return caption }
+        switch self {
+        case .tour, .pendulum:
+            return "Slows as the club meets the ball, then carries on as far as the backswing went, out to shaft parallel "
+                + "for a full swing, and holds there. The time after impact is set from a 5-iron study of skilled amateurs "
+                + "(about 70 ms); at the default tempo it is 84 ms."
+        case .constant:
+            return "Keeps the speed the light had just before impact, so it gets out sooner. A full swing still slows at "
+                + "the end as the club rises; a short swing stops sharply."
+        }
     }
 }
 
@@ -220,7 +239,7 @@ struct TempoCard: View {
 
     // MARK: Through-swing style
 
-    /// Tour finish / pendulum / constant speed after the ball (pendulum / constant in full swing).
+    /// Tour finish / pendulum / constant speed after the ball (measured finish / constant in full swing).
     /// Hidden while the follow-through is off (there is nothing to style) and disabled on a stick whose
     /// firmware has no such setting.
     private var throughStyleRow: some View {
@@ -231,7 +250,7 @@ struct TempoCard: View {
                 get: { style },
                 set: { onPickThrough($0) }
             )) {
-                ForEach(ThroughStyle.choices(for: mode)) { Text($0.label).tag($0) }
+                ForEach(ThroughStyle.choices(for: mode)) { Text($0.title(in: mode)).tag($0) }
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier(A11yID.throughPicker)
@@ -258,7 +277,7 @@ struct TempoCard: View {
                             .monospacedDigit()
                     }
                 }
-                Text(Param.followMs.caption)
+                Text(Param.followMs.caption(in: settings.mode))
                     .font(.caption2).foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 glyph(.followMs).frame(maxWidth: 170)
@@ -271,7 +290,7 @@ struct TempoCard: View {
 
     private func row(_ p: Param, _ title: String, _ value: Int, _ range: ClosedRange<Int>) -> some View {
         ParamRow(param: p, title: title, value: value, range: range, unit: "ms", step: p.step,
-                 caption: p.caption, glyph: glyph(p),
+                 caption: p.caption(in: settings.mode), glyph: glyph(p),
                  onDrag: { onDrag(p, $0) }, onCommit: { onCommit(p, $0) })
     }
 
@@ -281,7 +300,7 @@ struct TempoCard: View {
 
     private func glyph(_ p: Param) -> StripGlyph {
         StripGlyph(aspect: p.glyphAspect,
-                   amberFrac: StripGlyph.amberFrac(reachLeds: settings.active.reachLeds),
+                   amberFrac: StripGlyph.amberFrac(amberLed: VisualizerModel.amberLed(settings)),
                    finishFrac: StripGlyph.finishFrac(settings),
                    flipped: flipped,
                    showExtent: settings.mode == .full)

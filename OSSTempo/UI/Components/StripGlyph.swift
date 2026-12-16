@@ -29,7 +29,7 @@ nonisolated enum StripAspect: Equatable {
 
 struct StripGlyph: View {
     let aspect: StripAspect
-    /// Amber (top-of-backswing) position as a fraction of the strip width, from center + reach.
+    /// Amber (top-of-backswing) position as a fraction of the strip width (`amberFrac(amberLed:)`).
     var amberFrac: Double = 0.80
     /// Where the through-swing comes to rest, as a fraction of the strip width (`finishFrac(_:)`).
     var finishFrac: Double = 0.20
@@ -44,17 +44,22 @@ struct StripGlyph: View {
 
     private static let bedDots = 31
 
-    /// Amber's unmirrored position for a reach, shared by every caller so the mapping is written
-    /// once. Kept clear of the very ends so the marker stays visible at extreme reach.
-    static func amberFrac(reachLeds: Int) -> Double {
-        min(max(StripGeometry(flipped: false).xFrac(ledFromCenter: Double(reachLeds)), 0.5), 0.97)
+    /// Amber's unmirrored position for its absolute LED (`VisualizerModel.amberLed`: the reach behind
+    /// the ball in a putt, the swing's top in a full swing, which can sit past the ball), drawn where
+    /// the hero strip draws the amber dot. Shared by every caller so the mapping is written once, and
+    /// kept clear of the very ends so the marker stays visible at a strip end.
+    static func amberFrac(amberLed: Int) -> Double {
+        let ball = StrokeKinematics.ledCount / 2
+        return min(max(StripGeometry(flipped: false).xFrac(ledFromCenter: Double(amberLed - ball)), 0.03), 0.97)
     }
 
-    /// The finish's unmirrored position, where the stroke's own kinematics put it: the far strip end
-    /// for a full swing, `puttFinishLeds` past the ball for a putt (the tour finish 1.78× the reach,
+    /// The finish's unmirrored position, where the stroke's own kinematics put it: for a full swing the
+    /// shaft's turn after impact, B = min(90, S), so `W·sin B` past the ball (the far strip end from
+    /// shaft parallel on); for a putt `puttFinishLeds` past the ball (the tour finish 1.78× the reach,
     /// on LED 0 once shortened; the reach for the other styles). Kept clear of the very end, as amber is.
     static func finishFrac(_ s: TempoSettings) -> Double {
-        let leds = s.mode == .full ? StrokeKinematics.center : StrokeKinematics.puttFinishLeds(s)
+        let b = Double(min(90, StrokeKinematics.clampSwing(s.active.swingDeg)))
+        let leds = s.mode == .full ? StrokeKinematics.swingW * sin(b * .pi / 180) : StrokeKinematics.puttFinishLeds(s)
         return min(max(StripGeometry(flipped: false).xFrac(ledFromCenter: -leds), 0.03), 0.5)
     }
 
