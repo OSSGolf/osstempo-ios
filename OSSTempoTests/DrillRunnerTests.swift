@@ -22,7 +22,7 @@ private final class RecordingCues: DrillCues {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct DrillRunnerTests {
+@Suite(.throwawayDefaults, .timeLimit(.minutes(1))) struct DrillRunnerTests {
 
     // MARK: Harness
 
@@ -38,9 +38,7 @@ private final class RecordingCues: DrillCues {
     private func makeRig(_ scenario: FakeTransport.Scenario = .normal) -> Rig {
         let fake = FakeTransport(scenario: scenario)
         let scheduler = ManualScheduler()
-        let suite = "drill-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = ThrowawayDefaults.make()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         // One virtual clock for timers and dates alike, so a phase's end is exact and moves only
         // with `advance(by:)`.
@@ -230,13 +228,38 @@ private final class RecordingCues: DrillCues {
         var mode = Mode.putt
         var puttWrites: [Param: Int] = [:]
         for (p, v) in writes(rig.fake, from: mark) {
-            if p == .mode { mode = Mode(rawValue: UInt8(v)) ?? mode }
+            if p == .mode || p == .shot { mode = Mode(rawValue: UInt8(v)) ?? mode }   // a current stick hears 001a
             else if mode == .putt { puttWrites[p] = v }
         }
         #expect(puttWrites[.backswingMs] == puttBefore.backswingMs)
         #expect(puttWrites[.downswingMs] == puttBefore.downswingMs)
         #expect(puttWrites[.reachLeds] == puttBefore.reachLeds)
-        #expect(lastWrite(rig.fake, .mode) == Int(Mode.full.rawValue))
+        #expect(lastWrite(rig.fake, .shot) == Int(Mode.full.rawValue))
+        #expect(lastWrite(rig.fake, .mode) == nil, "a stick with 001a never hears 000a")
+    }
+
+    /// With no configuration, a drill started in the Wedge shot hands the stick back in it: the
+    /// last mode the stick hears is the shot.
+    @Test func endPutsTheWedgeShotBackWithNoConfiguration() async {
+        let rig = await connectedRig()
+        for config in rig.controller.configurations {
+            rig.controller.deleteConfiguration(config.id)                  // each loads the next one
+            if rig.controller.activeConfigID != nil { await TestSync.drainReadBack(rig.controller) }
+        }
+        #expect(rig.controller.activeConfigID == nil)
+        rig.fake.setStored(.aim2When, 2, for: .wedge)                       // so the read-back is seen to land
+        rig.controller.setMode(.wedge)
+        await TestSync.drain(rig.controller) {
+            rig.controller.state.settings.active.aim2When == 2 && rig.controller.state.pending.isEmpty
+        }
+        rig.runner.start()
+        await tick(rig)
+        await strokeDone(rig)
+        #expect(lastWrite(rig.fake, .shot) == Int(Mode.putt.rawValue), "the drill plays putts")
+        rig.runner.end()
+        #expect(rig.controller.state.settings.mode == .wedge)
+        #expect(lastWrite(rig.fake, .shot) == Int(Mode.wedge.rawValue))
+        #expect(lastWrite(rig.fake, .mode) == nil)
     }
 
     @Test func eachPuttPlaysItsDistancesTempoAndTheLadderSwitchesAtTenFeet() async {

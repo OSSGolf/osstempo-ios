@@ -140,12 +140,12 @@ nonisolated enum AppReducer {
         case .firmware(let version, let model):
             if let version {
                 s.firmwareVersion = version
-                s.kinematics = StickKinematics(revision: version)
+                s.stickKin = StickKinematics.stickVersion(revision: version)
             }
             if let model { s.firmwareModel = model }        // says nothing about the stroke model
 
         case .firmwareUnreported:
-            s.kinematics = StickKinematics(revision: nil)
+            s.stickKin = StickKinematics.stickVersion(revision: nil)
 
         case .writeAck(let token):
             guard case .connected = s.connection else { s.inFlightValue[token] = nil; break }
@@ -178,9 +178,11 @@ nonisolated enum AppReducer {
         case .disconnected:
             s.pending = [:]
             s.inFlightValue = [:]
+            s.aimReads = []
+            s.modeWrittenOnLink = false
             s.unsupportedParams = []        // a fact about a link we no longer have
             s.firmwareVersion = nil; s.firmwareModel = nil   // likewise
-            s.kinematics = .unknown
+            s.stickKin = nil
             loseSightOfPower(&s, &effects)
             // NOTE: `s.set` is deliberately NOT cleared on a link drop. A formed set outlives
             // the phone (plan §1.0-b); while the app↔leader link is down it is BLIND, and
@@ -265,11 +267,29 @@ nonisolated enum AppReducer {
             if let c = Control(rawValue: UInt8(v.clamped(to: Param.control.clampRange))) { applyControl(&s, &effects, c) }
             return
         }
+        // The mode comes in two views (docs/swing-model.md, the GATT table): `000a` the legacy one, where
+        // the Wedge shot reads 1 like the full swing, then `001a` the exact one, read right after it and
+        // before any per-mode value. `000a` decides alone on a stick without `001a`; on one with it,
+        // a 1 is taken to agree with a Wedge shot already held, so a late `000a` never turns the Wedge
+        // shot into a full swing, and `001a` settles it.
         if param == .mode {
-            if let m = Mode(rawValue: UInt8(v.clamped(to: Param.mode.clampRange))) { s.settings.mode = m }
+            let legacy = UInt8(v.clamped(to: Param.mode.clampRange))
+            let agrees = !s.unsupportedParams.contains(.shot) && s.settings.mode.legacyValue == legacy
+            if !agrees, let m = Mode(rawValue: legacy) { s.settings.mode = m }
+            return
+        }
+        if param == .shot {
+            if let m = Mode(rawValue: UInt8(v.clamped(to: Param.shot.clampRange))) { s.settings.mode = m }
             return
         }
 
+        // A stick before kinematics 2 is sent the pendulum for a tour finish (`ThroughStyle.written`): its
+        // 0 agrees with the 2 held, which the configuration keeps for the reflashed stick.
+        let held = s.settings.global.throughMode
+        if param == .through, held != v, ThroughStyle.written(held, stickKin: s.stickKin) == v {
+            if s.pending[param] == nil { s.lastConfirmed[param] = held }
+            return
+        }
         if case .syncing = s.connection {
             if param.scope == .perMode {
                 s.syncBuffer[param] = v             // hold until mode lands (flushed at syncComplete)
@@ -278,6 +298,8 @@ nonisolated enum AppReducer {
                 s.lastConfirmed[param] = v
             }
         } else {                                    // connected
+            // The answer to an aiming-dot read sent in a mode the app has since left (`aimReads`).
+            if param == .aim2Led, !s.aimReads.isEmpty, s.aimReads.removeFirst() != s.settings.mode { return }
             if s.pending[param] != nil { return }   // stale-read guard: a read can't clobber a fresh edit
             applyConfirmed(&s, &effects, param, v)
             s.lastConfirmed[param] = v

@@ -11,7 +11,7 @@ import Foundation
 @testable import OSSTempo
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct TempoControllerTests {
+@Suite(.throwawayDefaults, .timeLimit(.minutes(1))) struct TempoControllerTests {
 
     // MARK: Harness
 
@@ -26,9 +26,7 @@ import Foundation
         -> (TempoController, FakeTransport, ManualScheduler, FakeConfigurationStore) {
         let fake = FakeTransport(scenario: scenario)
         let scheduler = ManualScheduler()
-        let suite = "test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = ThrowawayDefaults.make()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         let c = TempoController(transport: fake, scheduler: scheduler, defaults: defaults,
                                 store: store, testMode: true, now: { scheduler.date })
@@ -168,6 +166,240 @@ import Foundation
         #expect(c.state.reachDragActive == false)
     }
 
+    // MARK: A stick without the swing length (…0019)
+
+    private static let noSwingSticks: [FakeTransport.Scenario] = [.kin2NoSwing, .staleGattCache]
+
+    @Test func aStickWithoutTheSwingLengthNeitherTakesNorChangesIt() async {
+        for scenario in Self.noSwingSticks {
+            let (c, fake, _) = await connectedInFull(scenario)
+            let start = fake.receivedCommands.count
+            c.commit(.swingDeg, 200)
+            c.drag(.swingDeg, 210)
+            c.stepStripHandle(up: true)
+            c.beginStripDrag()
+            #expect(!c.state.reachDragActive, "\(scenario): the strip's handle does not drag")
+            #expect(c.state.settings.active.swingDeg == 268, "\(scenario): the app keeps its swing")
+            #expect(writeTrace(fake.receivedCommands[start...]) == [], "\(scenario): nothing is sent")
+            c.commit(.release, 40)                                        // every other value still edits
+            #expect(writeTrace(fake.receivedCommands[start...]) == ["release:40"], "\(scenario)")
+        }
+    }
+
+    @Test func aPresetOnSuchAStickSetsItsOtherValuesAndStillShowsAsPicked() async {
+        for scenario in Self.noSwingSticks {
+            let (c, fake, _) = await connectedInFull(scenario)
+            let start = fake.receivedCommands.count
+            c.applyProTempo(.eliteWedge)                                  // 777 / 266, 247°, release 100
+            #expect(writeTrace(fake.receivedCommands[start...])
+                    == ["backswingMs:777", "downswingMs:266", "topHoldMs:0", "release:100"], "\(scenario)")
+            #expect(c.state.settings.active.swingDeg == 268, "\(scenario)")
+            #expect(c.selectedProTempo == .eliteWedge, "\(scenario): matched without the swing")
+        }
+    }
+
+    /// A saved configuration with its own swing length keeps it, and the preview, the aim dot's free
+    /// LEDs and the pro-tempo match all use the length the stick plays.
+    @Test func aConfigurationsOwnSwingIsKeptAndTheStickIsPreviewedAtTheDefault() async {
+        for scenario in Self.noSwingSticks {
+            var config = Configuration.makeDefault(mode: .full, name: "Pitching wedge", sortIndex: 9)
+            config.profile.backswingMs = 777; config.profile.downswingMs = 266; config.profile.swingDeg = 247
+            let (c, fake, _, _) = makeControllerWithStore(scenario, store: FakeConfigurationStore([config]))
+            c.beginScan()
+            await TestSync.drain(c) { !c.state.discovered.isEmpty }
+            c.connect(FakeTransport.deviceID)
+            await TestSync.drain(c) { c.state.connection == .connected }
+            let start = fake.receivedCommands.count
+            c.activate(config.id)
+            await TestSync.drain(c) { c.state.settings.mode == .full && c.state.pending.isEmpty }
+            let trace = writeTrace(fake.receivedCommands[start...])
+            #expect(!trace.contains { $0.hasPrefix("swingDeg:") || $0.hasPrefix("reachLeds:") }, "\(scenario)")
+            #expect(c.state.settings.active.swingDeg == 247, "\(scenario): the configuration's own")
+            #expect(c.state.playedSettings.active.swingDeg == 268, "\(scenario): what the stick plays")
+            #expect(c.selectedProTempo == .eliteWedge, "\(scenario)")
+            c.commit(.aim2Led, 46)                                        // the 268° top: the stick's amber
+            #expect(c.state.settings.active.aim2Led != 46, "\(scenario): snapped off the amber the stick shows")
+        }
+    }
+
+    @Test func aStaleCharacteristicListIsNamedInEveryMode() async {
+        let (c, _, _) = await connect(.staleGattCache)
+        await TestSync.drain(c) { c.state.stickKin != nil }
+        let stale = "This phone has an old copy of the stick's settings list. Turn Bluetooth off and on, then reconnect."
+        #expect(c.state.notice(in: .putt) == stale && c.state.notice(in: .full) == stale)
+        #expect(c.state.swingReason == stale)
+        let (k, _, _) = await connect(.kin2NoSwing)
+        await TestSync.drain(k) { k.state.stickKin != nil }
+        #expect(k.state.notice(in: .putt) == nil)
+        #expect(k.state.swingReason == "This stick's firmware predates the swing-length setting. Reflash it to change the swing length.")
+    }
+
+    @Test func withNoStickTheSwingLengthEditsThePreview() async {
+        let (c, fake, _) = makeController()
+        c.setMode(.full)
+        c.commit(.swingDeg, 200)
+        #expect(c.state.settings.active.swingDeg == 200 && c.state.playedSettings.active.swingDeg == 200)
+        c.applyProTempo(.eliteWedge)
+        #expect(c.state.settings.active.swingDeg == 247)
+        #expect(!fake.receivedCommands.contains { if case .write = $0 { return true } else { return false } })
+    }
+
+    /// The bulk writes that change mode send each value for the mode they set: an activation of a
+    /// putt configuration sends no swing length, one of a full swing no reach.
+    @Test func anActivationSendsOnlyTheValuesItsModeUses() async {
+        let (c, fake, _, _) = await connectWithStore()
+        for config in c.configurations {
+            let start = fake.receivedCommands.count
+            c.activate(config.id)
+            let trace = writeTrace(fake.receivedCommands[start...])
+            let unused = config.mode == .putt ? "swingDeg:" : "reachLeds:"
+            let used = config.mode == .putt ? "reachLeds:" : "swingDeg:"
+            #expect(!trace.contains { $0.hasPrefix(unused) }, "\(config.name)")
+            #expect(trace.contains { $0.hasPrefix(used) }, "\(config.name)")
+            await TestSync.drain(c) { c.state.pending.isEmpty }
+        }
+    }
+
+    // MARK: The strip's handle in a swing mode: the swing length (docs/swing-model.md 3.9)
+
+    /// Where a drag at absolute LED `led` lands, as a fraction of an unmirrored strip's width.
+    private static func xFrac(led: Int) -> Double { StripGeometry(flipped: false).handleXFrac(amberLed: led) }
+
+    private func connectedInFull(_ scenario: FakeTransport.Scenario = .normal)
+        async -> (TempoController, FakeTransport, ManualScheduler) {
+        let (c, fake, sch) = await connect(scenario)
+        c.setMode(.full)
+        await TestSync.drain(c) { c.state.settings.active.swingDeg == 268 && c.state.pending.isEmpty }
+        return (c, fake, sch)
+    }
+
+    @Test func aSwingDragPreviewsTheSwingLengthThenRestores() async {
+        let (c, fake, _) = await connectedInFull()
+        let start = fake.receivedCommands.count
+        c.beginStripDrag()
+        #expect(c.state.reachDragActive && c.state.previewActive && c.state.control == .preview)
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 120))
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 99))                        // the top over LED 99: 175°
+        #expect(c.state.settings.active.swingDeg == 175, "on screen at once")
+        #expect(c.state.pending[.swingDeg] != nil, "throttled to the stick")
+        c.endReachPreview()
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(trace == ["control:3", "swingDeg:175", "control:1"])         // preview, the final swing, restore
+        #expect(c.state.settings.active.reachLeds == 60, "the reach is not what a swing drag sets")
+        #expect(!c.state.reachDragActive && !c.state.previewActive && c.state.settings.active.swingDeg == 175)
+    }
+
+    @Test func aSwingDragsThrottledWritesAreAckedOrCancelled() async {
+        let (c, fake, scheduler) = await connectedInFull()
+        c.beginStripDrag()
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 120)); c.moveStripDrag(toXFrac: Self.xFrac(led: 110))
+        await TestSync.fire(scheduler, .writeThrottle)                       // the trailing write goes out and is acked
+        await TestSync.drain(c) { c.state.pending[.swingDeg] == nil }
+        let sent = writeTrace(fake.receivedCommands[...]).filter { $0.hasPrefix("swingDeg:") }
+        #expect(sent.last == "swingDeg:\(c.state.settings.active.swingDeg)")
+        // A cancelled drag (gesture cancel, background, disconnect) sends nothing more.
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 130))
+        await TestSync.until("the drag's write is on the clock") { scheduler.remaining([.writeThrottle]) != nil }
+        let before = fake.receivedCommands.count
+        c.forceClearPreview()
+        await TestSync.until("the cancel takes it off") { scheduler.remaining([.writeThrottle]) == nil }
+        scheduler.advance(by: 1)
+        await TestSync.quiesce()
+        #expect(!writeTrace(fake.receivedCommands[before...]).contains { $0.hasPrefix("swingDeg:") })
+        #expect(!c.state.reachDragActive)
+    }
+
+    /// The drag keeps to the branch it started on: from 268° it stays at or above shaft parallel all
+    /// the way to the strip end; from 60° it stays below it.
+    @Test func aSwingDragKeepsToItsBranch() async {
+        let (c, _, _) = await connectedInFull()
+        c.beginStripDrag()
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 143))
+        #expect(c.state.settings.active.swingDeg == 90)
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 110))
+        #expect(c.state.settings.active.swingDeg > 90, "still above shaft parallel: \(c.state.settings.active.swingDeg)")
+        c.endReachPreview()
+        c.commit(.swingDeg, 60)
+        c.beginStripDrag()
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 110))
+        #expect(c.state.settings.active.swingDeg < 90, "below shaft parallel: \(c.state.settings.active.swingDeg)")
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 20))
+        #expect(c.state.settings.active.swingDeg == 1)
+        c.endReachPreview()
+    }
+
+    @Test func aSwingPastTwoSeventyDoesNotDrag() async {
+        let (c, fake, _) = await connectedInFull()
+        c.commit(.swingDeg, 280)
+        let start = fake.receivedCommands.count
+        c.beginStripDrag()
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 99))
+        c.endReachPreview()
+        #expect(!c.state.reachDragActive && c.state.settings.active.swingDeg == 280)
+        #expect(writeTrace(fake.receivedCommands[start...]).isEmpty)
+    }
+
+    @Test func aSwingDragOnAMirroredStripReadsTheMirroredPosition() async {
+        let (c, _, _) = await connectedInFull()
+        c.setFlip(true)
+        await TestSync.drain(c) { c.state.flip == 1 }
+        c.beginStripDrag()
+        c.moveStripDrag(toXFrac: StripGeometry(flipped: true).handleXFrac(amberLed: 99))
+        #expect(c.state.settings.active.swingDeg == 175)
+        c.endReachPreview()
+    }
+
+    @Test func aSwingDragWithNoStickEditsLocally() async {
+        let (c, fake, _, _) = makeControllerWithStore()
+        _ = c.addConfiguration(mode: .full)
+        c.beginStripDrag()
+        #expect(c.state.reachDragActive && !c.state.previewActive)
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 99))
+        c.endReachPreview()
+        #expect(c.state.settings.active.swingDeg == 175 && c.activeConfiguration?.profile.swingDeg == 175)
+        #expect(!hasWrites(fake))
+    }
+
+    @Test func aSwingDragOnAStickThatIsOffDoesNotWakeIt() async {
+        let (c, fake, _) = await connectedInFull()
+        c.setPower(false)
+        let start = fake.receivedCommands.count
+        c.beginStripDrag()
+        #expect(c.state.reachDragActive && !c.state.previewActive)
+        c.moveStripDrag(toXFrac: Self.xFrac(led: 99))
+        c.endReachPreview()
+        await TestSync.quiesce()
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(!trace.contains { $0.hasPrefix("control:") })
+        #expect(trace.contains("swingDeg:175"))
+        #expect(c.state.control == .off)
+    }
+
+    /// VoiceOver's step on the strip: the swing by 5 in a swing mode, the reach by 1 in a putt, each
+    /// one ordinary commit with no preview.
+    @Test func theStripsStepCommitsTheHandlesValue() async {
+        let (c, fake, _) = await connect()
+        var start = fake.receivedCommands.count
+        c.stepStripHandle(up: false)
+        #expect(writeTrace(fake.receivedCommands[start...]) == ["reachLeds:22"])
+        c.setMode(.full)
+        await TestSync.drain(c) { c.state.settings.active.swingDeg == 268 && c.state.pending.isEmpty }
+        start = fake.receivedCommands.count
+        c.stepStripHandle(up: true)
+        #expect(writeTrace(fake.receivedCommands[start...]) == ["swingDeg:273"])
+        #expect(!c.state.previewActive && c.state.control != .preview)
+    }
+
+    /// The putt's drag through the same intents is the reach, as before.
+    @Test func aPuttsStripDragIsTheReach() async {
+        let (c, fake, _) = await connect()
+        let start = fake.receivedCommands.count
+        c.beginStripDrag()
+        c.moveStripDrag(toXFrac: StripGeometry(flipped: false).handleXFrac(reachLeds: 40))
+        c.endReachPreview()
+        #expect(writeTrace(fake.receivedCommands[start...]) == ["control:3", "reachLeds:40", "control:1"])
+    }
+
     @Test func completeStrokeDrivesSingleToIdle() async {
         let (c, fake, _) = await connect()
         c.setControl(.single)
@@ -222,7 +454,21 @@ import Foundation
         #expect(trace == [
             "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1", "tail:0", "through:2", "rollingStart:0",
             "backswingMs:670", "downswingMs:317", "reachLeds:23", "topHoldMs:0", "release:0", "followMs:350",
-            "aim2Enabled:0", "aim2Led:70", "aim2When:1",
+            "aim2Enabled:0", "aim2Led:70", "aim2When:1",             // no swing length: it moves nothing in a putt
+            "readActiveState",
+        ])
+    }
+
+    /// In a swing mode a reset sends the swing length and not the reach, which moves nothing there.
+    @Test func aResetInFullSwingSendsTheSwingLengthAndNotTheReach() async {
+        let (c, fake, _) = await connectedInFull()
+        let start = fake.receivedCommands.count
+        c.resetToDefaults()
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(trace == [
+            "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1", "tail:0", "through:2", "rollingStart:0",
+            "backswingMs:842", "downswingMs:253", "topHoldMs:0", "release:100", "followMs:300",
+            "swingDeg:268", "aim2Enabled:0", "aim2Led:70", "aim2When:1",
             "readActiveState",
         ])
     }
@@ -366,10 +612,12 @@ import Foundation
     @Test func theNormalFakeIsACurrentStickWithNoNotice() async {
         let (c, _, _) = await connect()
         #expect(c.state.firmwareVersion == FakeTransport.firmwareVersion)
-        #expect(c.state.kinematics == .current)
-        #expect(c.state.kinematics.notice == nil)
+        for mode in Mode.allCases {
+            #expect(c.state.kinematics(in: mode) == .current)
+            #expect(c.state.notice(in: mode) == nil)
+        }
         c.disconnect()
-        await TestSync.drain(c) { c.state.kinematics == .unknown }
+        await TestSync.drain(c) { c.state.stickKin == nil }
     }
 
     @Test func aStickThatReportsNoFirmwareIsOlderAndPreviewedAsItPlays() async {
@@ -377,8 +625,9 @@ import Foundation
         // and, with no through-swing setting, always holds impact speed after the ball.
         let (c, _, _) = await connect(.missingTail)
         #expect(c.state.firmwareVersion == nil)
-        #expect(c.state.kinematics == .older)
-        #expect(c.state.kinematics.notice != nil)
+        #expect(c.state.stickKin == 1)
+        #expect(c.state.kinematics(in: .putt) == .older && c.state.kinematics(in: .full) == .older)
+        #expect(c.state.notice(in: .putt) != nil && c.state.notice(in: .full) != nil)
         #expect(c.state.settings.global.throughMode == StrokeKinematics.throughTour)          // what the app holds
         #expect(c.state.playedSettings.global.throughMode == StrokeKinematics.throughConstant) // what it previews
     }
@@ -531,18 +780,21 @@ import Foundation
 
     // MARK: Full-swing pro tempos
 
-    @Test func applyingAFullProTempoWritesBackDownAndNoPause() async throws {
+    @Test func applyingAFullProTempoWritesItsFiveValuesAndNoPause() async throws {
         let (c, fake, _, _) = await connectWithStore()
         let id = c.addConfiguration(mode: .full)                  // a fresh full-swing configuration, active
         c.commit(.topHoldMs, 150)                                 // a pause to clear
         c.commit(.release, 70)
+        c.commit(.swingDeg, 200)
         let before = c.state.settings.active
         let start = fake.receivedCommands.count
         c.applyProTempo(.conners)                                 // 937 / 262: off the 10 ms step
-        #expect(writeTrace(fake.receivedCommands[start...]) == ["backswingMs:937", "downswingMs:262", "topHoldMs:0"])
+        #expect(writeTrace(fake.receivedCommands[start...])
+                == ["backswingMs:937", "downswingMs:262", "topHoldMs:0", "swingDeg:268", "release:100"])
         var expected = before
         expected.backswingMs = 937; expected.downswingMs = 262; expected.topHoldMs = 0
-        #expect(c.state.settings.active == expected)              // release, reach, follow-through untouched
+        expected.swingDeg = 268; expected.release = 100
+        #expect(c.state.settings.active == expected)              // reach, follow-through and aim dot untouched
         #expect(c.selectedProTempo == .conners)
         // The active saved configuration follows, as it does for a slider edit.
         let active = try #require(c.configurations.first { $0.id == id })
@@ -555,7 +807,48 @@ import Foundation
         c.applyProTempo(.tempo24)
         let start = fake.receivedCommands.count
         c.applyProTempo(.tempo24)                                 // picking it again re-sends it
-        #expect(writeTrace(fake.receivedCommands[start...]) == ["backswingMs:800", "downswingMs:267", "topHoldMs:0"])
+        #expect(writeTrace(fake.receivedCommands[start...])
+                == ["backswingMs:800", "downswingMs:267", "topHoldMs:0", "swingDeg:268", "release:100"])
+    }
+
+    /// Every full-swing entry writes the firmware's preset, five values in this order, and then reads
+    /// as itself in the picker.
+    @Test func everyFullProTempoWritesTheFirmwaresPreset() async throws {
+        let (c, fake, _) = await connect(.bootFull)
+        let shared = try FullVectors.vectors().presets.filter { $0.mode == 1 }     // the Wedge shot's are mode 2
+        try #require(shared.count == ProTempo.entries(for: .full).count)
+        for v in shared {
+            let tempo = try #require(ProTempo(rawValue: v.id), "\(v.id)")
+            let start = fake.receivedCommands.count
+            c.applyProTempo(tempo)
+            #expect(writeTrace(fake.receivedCommands[start...])
+                    == ["backswingMs:\(v.backswingMs)", "downswingMs:\(v.downswingMs)", "topHoldMs:\(v.topHoldMs)",
+                        "swingDeg:\(v.swingDeg)", "release:\(v.release)"], "\(v.id)")
+            #expect(c.selectedProTempo == tempo, "\(v.id)")
+        }
+    }
+
+    /// A putt entry still writes only the tempo: the putt's swing length and release are left alone.
+    @Test func aPuttProTempoWritesNoSwingOrRelease() async {
+        let (c, fake, _) = await connect()
+        let start = fake.receivedCommands.count
+        c.applyProTempo(.roberts)
+        let trace = writeTrace(fake.receivedCommands[start...])
+        #expect(!trace.contains { $0.hasPrefix("swingDeg:") || $0.hasPrefix("release:") || $0.hasPrefix("topHoldMs:") })
+        #expect(trace.starts(with: ["backswingMs:977", "downswingMs:444"]))
+    }
+
+    /// After a pick, a nudge to the swing length or the release reads as Custom, as a tempo nudge does.
+    @Test func aSwingOrReleaseEditAfterAFullPickReadsAsCustom() async {
+        let (c, _, _) = await connect(.bootFull)
+        c.applyProTempo(.eliteDriver)
+        #expect(c.selectedProTempo == .eliteDriver)
+        c.commit(.swingDeg, 260)
+        #expect(c.selectedProTempo == nil)
+        c.commit(.swingDeg, 268)
+        #expect(c.selectedProTempo == .eliteDriver)
+        c.commit(.release, 55)
+        #expect(c.selectedProTempo == nil)
     }
 
     @Test func aReportedFullProTempoWritesItsOwnTopPause() async throws {
@@ -563,7 +856,8 @@ import Foundation
         let id = c.addConfiguration(mode: .full)
         let start = fake.receivedCommands.count
         c.applyProTempo(.matsuyama)                               // 1015 / 240 with a 200 ms pause
-        #expect(writeTrace(fake.receivedCommands[start...]) == ["backswingMs:1015", "downswingMs:240", "topHoldMs:200"])
+        #expect(writeTrace(fake.receivedCommands[start...])
+                == ["backswingMs:1015", "downswingMs:240", "topHoldMs:200", "swingDeg:268", "release:100"])
         #expect(c.state.settings.active.topHoldMs == 200)
         #expect(c.selectedProTempo == .matsuyama)
         let active = try #require(c.configurations.first { $0.id == id })
@@ -574,7 +868,7 @@ import Foundation
 
     @Test func fullSwingDownswingLeavesTheBackswingAlone() async {
         let (c, fake, _) = await connect(.bootFull)               // 950 / 280
-        c.applyProTempo(.eliteDriver)                             // 769 / 253
+        c.applyProTempo(.eliteDriver)                             // 842 / 253
         let start = fake.receivedCommands.count
         c.commit(.backswingMs, 900)
         c.drag(.backswingMs, 910)
@@ -590,7 +884,7 @@ import Foundation
     /// loading each writes its own.
     @Test func theThroughStyleReachesTheStickAndItsConfiguration() async throws {
         let (c, fake, _, _) = await connectWithStore()
-        #expect(c.configurations.map(\.global.throughMode) == [2, 2])
+        #expect(c.configurations.map(\.global.throughMode) == [2, 2, 2])
         let start = fake.receivedCommands.count
         c.commit(.through, StrokeKinematics.throughPendulum)
         #expect(c.state.settings.global.throughMode == 0)
@@ -600,7 +894,7 @@ import Foundation
         let putt = try #require(c.configurations.first { $0.id == c.activeConfigID })
         #expect(putt.global.throughMode == 0)
         // Away to the other configuration and back: each writes its own style.
-        let full = try #require(c.configurations.first { $0.id != putt.id })
+        let full = try #require(c.configurations.first { $0.mode == .full })
         #expect(full.global.throughMode == 2)
         let away = fake.receivedCommands.count
         c.activate(full.id)
@@ -685,9 +979,7 @@ import Foundation
     }
 
     @Test func puttLengthsSurviveARelaunch() {
-        let suite = "test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = ThrowawayDefaults.make()
         func launch() -> TempoController {
             TempoController(transport: FakeTransport(scenario: .normal), scheduler: ManualScheduler(),
                             defaults: defaults, store: FakeConfigurationStore(), testMode: true)
@@ -699,7 +991,6 @@ import Foundation
         #expect(second.puttPresets.map(\.feet) == [5, 8, 10, 15, 20, 30])
         #expect(second.activePuttPreset?.feet == 8)
         #expect(second.activePuttPreset?.savedReachLeds == 31)
-        defaults.removePersistentDomain(forName: suite)
     }
 
     @Test func followThroughTogglesBetweenOffAndTheModeDefault() async {
@@ -725,31 +1016,89 @@ import Foundation
     @Test func aim2LedSnapsOffOccupiedLeds() async {
         let (c, _, _) = await connect()
         c.setMode(.full)
-        await TestSync.drain(c) { c.state.settings.active.reachLeds == 60 }
-        // impact (LED 72) and amber (72 + reach 60 = 132) are occupied; asking for them snaps away.
+        await TestSync.drain(c) { c.state.settings.active.swingDeg == 268 }
+        // impact (LED 72) and amber (the 268° top, LED 46) are occupied; asking for them snaps away.
+        #expect(VisualizerModel.amberLed(c.state.settings) == 46)
         c.commit(.aim2Led, 72)
         #expect(c.state.settings.active.aim2Led != 72)
+        c.commit(.aim2Led, 46)
+        #expect(c.state.settings.active.aim2Led != 46)
+        // a free LED is kept exactly, the old reach-based amber (72 + 60) included.
         c.commit(.aim2Led, 132)
-        #expect(c.state.settings.active.aim2Led != 132)
-        // a free LED is kept exactly.
+        #expect(c.state.settings.active.aim2Led == 132)
         c.commit(.aim2Led, 40)
         #expect(c.state.settings.active.aim2Led == 40)
     }
 
+    /// A swing length whose top lands on the purple dot moves the dot one LED up, written after the
+    /// swing, as the stick moves its own copy; on or off, since the stick does not ask.
+    @Test func aSwingLengthOntoTheAimDotMovesTheDot() async {
+        for enabled in [1, 0] {
+            let (c, fake, _) = await connect(.bootFull)
+            c.commit(.aim2Enabled, enabled)
+            c.commit(.swingDeg, 268)
+            c.commit(.aim2Led, 114)                                   // free under a 268° top (LED 46)
+            #expect(c.state.settings.active.aim2Led == 114)
+            let start = fake.receivedCommands.count
+            c.commit(.swingDeg, 156)                                  // its top is LED 114
+            #expect(writeTrace(fake.receivedCommands[start...]) == ["swingDeg:156", "aim2Led:115"], "enabled \(enabled)")
+            #expect(c.state.settings.active.aim2Led == 115)
+            // A swing that leaves the dot free writes the swing alone.
+            let again = fake.receivedCommands.count
+            c.commit(.swingDeg, 181)                                  // LED 94
+            #expect(writeTrace(fake.receivedCommands[again...]) == ["swingDeg:181"])
+        }
+    }
+
+    /// The reach no longer places a full swing's amber, so it never moves the dot there; and a putt
+    /// has no aiming dot, so its swing length (stored, unused) moves nothing.
+    @Test func neitherTheFullReachNorThePuttSwingMovesTheAimDot() async {
+        let (c, fake, _) = await connect(.bootFull)
+        c.commit(.aim2Enabled, 1)
+        c.commit(.aim2Led, 130)
+        let start = fake.receivedCommands.count
+        c.commit(.reachLeds, 58)                                      // 72 + 58 = 130, the old amber
+        #expect(writeTrace(fake.receivedCommands[start...]) == [], "the reach moves nothing in a swing mode")
+        #expect(c.state.settings.active.aim2Led == 130)
+
+        let (p, pFake, _) = await connect()                           // putt, reach 23: amber LED 95
+        p.commit(.aim2Led, 96)
+        p.commit(.reachLeds, 24)                                      // amber onto the putt's dot, LED 96
+        #expect(p.state.settings.active.aim2Led == 96)
+        let pStart = pFake.receivedCommands.count
+        p.commit(.swingDeg, 156)
+        #expect(writeTrace(pFake.receivedCommands[pStart...]) == [], "the swing length moves nothing in a putt")
+        #expect(p.state.settings.active.swingDeg == 156, "it is still held, for the configuration")
+        #expect(p.state.settings.active.aim2Led == 96)
+    }
+
+    /// A preset's swing length re-snaps the dot as a hand edit does.
+    @Test func aFullPresetsSwingLengthMovesTheAimDotOffItsTop() async {
+        let (c, fake, _) = await connect(.bootFull)
+        c.commit(.aim2Enabled, 1)
+        c.commit(.aim2Led, 50)                                        // the 247° top
+        let start = fake.receivedCommands.count
+        c.applyProTempo(.eliteWedge)
+        #expect(writeTrace(fake.receivedCommands[start...])
+                == ["backswingMs:777", "downswingMs:266", "topHoldMs:0", "swingDeg:247", "aim2Led:51", "release:100"])
+    }
+
     // MARK: Saved configurations
 
-    @Test func seedsTwoConfigsOnFirstConnect() async {
+    @Test func aFreshInstallSeedsPuttWedgeAndFullSwing() async {
         let (c, _, _, store) = await connectWithStore()
-        #expect(c.configurations.map(\.name) == ["Putt", "Full swing"])
-        #expect(c.configurations.map(\.mode) == [.putt, .full])
+        #expect(c.configurations.map(\.name) == ["Putt", "Wedge", "Full swing"])
+        #expect(c.configurations.map(\.mode) == [.putt, .wedge, .full])
+        #expect(c.configurations.map(\.sortIndex) == [0, 1, 2])
+        #expect(c.configurations[1].profile == .wedgeDefault)
         #expect(c.activeConfigID == c.configurations.first?.id)   // device connects in putt
-        #expect(store.saved.count == 2)
+        #expect(store.saved.count == 3)
     }
 
     @Test func doesNotReseedWhenLibraryExists() async {
         let existing = [Configuration.makeDefault(mode: .full, name: "Mine", sortIndex: 0)]
         let (c, _, _, _) = await connectWithStore(store: FakeConfigurationStore(existing))
-        #expect(c.configurations.map(\.name) == ["Mine"])
+        #expect(c.configurations.map(\.name) == ["Mine", "Wedge"])     // a library from before the Wedge shot gains one
     }
 
     @Test func addConfigurationActivatesAndWritesFullSnapshot() async {
@@ -759,9 +1108,9 @@ import Foundation
         #expect(c.activeConfigID == id)
         let trace = writeTrace(fake.receivedCommands[start...])
         #expect(trace == [
-            "mode:1",
-            "backswingMs:800", "downswingMs:267", "reachLeds:60", "topHoldMs:0", "release:55", "followMs:300",
-            "aim2Enabled:0", "aim2Led:70", "aim2When:1",
+            "shot:1",                                                   // a stick with 001a never hears 000a
+            "backswingMs:842", "downswingMs:253", "topHoldMs:0", "release:100", "followMs:300",   // no reach in a swing mode
+            "swingDeg:268", "aim2Enabled:0", "aim2Led:70", "aim2When:1",
             "brightness:40", "getReadyMs:1000", "holdMs:600", "restMs:3000", "railsLit:1", "tail:0", "through:2", "rollingStart:0",
             "readActiveState",
         ])
@@ -774,11 +1123,11 @@ import Foundation
         #expect(c.configurations[0].name == "Practice green")
 
         let dupID = c.duplicateConfiguration(puttID)
-        #expect(c.configurations.count == 3)
+        #expect(c.configurations.count == 4)
         #expect(c.configurations.contains { $0.id == dupID && $0.name == "Practice green 2" })
 
         c.deleteConfiguration(dupID!)
-        #expect(c.configurations.count == 2)
+        #expect(c.configurations.count == 3)
         #expect(store.saved.count == c.configurations.count)   // persisted after each mutation
     }
 
@@ -802,10 +1151,10 @@ import Foundation
     }
 
     @Test func reorderRenumbersSortIndex() async {
-        let (c, _, _, _) = await connectWithStore()   // [Putt(0), Full swing(1)]
-        c.moveConfigurations(fromOffsets: IndexSet(integer: 1), toOffset: 0)
-        #expect(c.configurations.map(\.name) == ["Full swing", "Putt"])
-        #expect(c.configurations.map(\.sortIndex) == [0, 1])
+        let (c, _, _, _) = await connectWithStore()   // [Putt(0), Wedge(1), Full swing(2)]
+        c.moveConfigurations(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        #expect(c.configurations.map(\.name) == ["Full swing", "Putt", "Wedge"])
+        #expect(c.configurations.map(\.sortIndex) == [0, 1, 2])
     }
 
     @Test func editingSyncsIntoActiveConfig() async {
@@ -816,16 +1165,16 @@ import Foundation
     }
 
     @Test func deletingActiveLoadsReplacement() async {
-        let (c, fake, _, _) = await connectWithStore()   // [Putt(active), Full swing]
+        let (c, fake, _, _) = await connectWithStore()   // [Putt(active), Wedge, Full swing]
         let start = fake.receivedCommands.count
         c.deleteConfiguration(c.activeConfigID!)
         let trace = writeTrace(fake.receivedCommands[start...])
-        #expect(trace.contains("mode:1"))                 // replacement (Full) activated onto the device
+        #expect(trace.contains("shot:2"))                 // the replacement (the Wedge shot) loaded onto the stick
         #expect(c.activeConfigID == c.configurations.first?.id)
     }
 
     @Test func emptiedLibraryIsNotReseededOnReconnect() async {
-        let (c, fake, sch, _) = await connectWithStore()  // seeds 2
+        let (c, fake, sch, _) = await connectWithStore()  // seeds 3
         for cfg in c.configurations { c.deleteConfiguration(cfg.id) }
         #expect(c.configurations.isEmpty)
         fake.dropLink()

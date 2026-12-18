@@ -16,20 +16,34 @@ nonisolated enum ConnectionState: Equatable {
     case reconnecting(attempt: Int)     // 1...3
 }
 
-/// The connected stick's stroke model against the one this app previews
-/// (`StrokeKinematics.kinematicsVersion`), from the `kin<N>` word in its Firmware Revision.
+/// The connected stick's stroke model against the one this app previews in one mode, from the
+/// `kin<N>` word in its Firmware Revision.
 nonisolated enum StickKinematics: Equatable, Sendable {
     case unknown        // not answered yet, or no stick
-    case older          // plays an older stroke than the preview: reflash it
+    case older          // plays an older stroke than the preview in this mode: reflash it
     case current
     case newer          // plays a stroke this app does not know: update the app
 
-    /// The stick named by `revision`, its Firmware Revision string. A string without a `kin<N>`
-    /// word, or none at all (no Device Information Service, or no Firmware Revision), is model 1.
-    init(revision: String?) {
-        let stick = revision.flatMap(Self.version(inRevision:)) ?? 1
-        let app = StrokeKinematics.kinematicsVersion
-        self = stick < app ? .older : stick > app ? .newer : .current
+    /// A stick on kinematics `stick` (nil: it has not answered) seen from `mode`. It is older there
+    /// when it predates the mode's current stroke (`StrokeKinematics.puttKinematicsSince` /
+    /// `fullKinematicsSince`), or the app's own version if that is earlier: a kinematics 2 stick
+    /// plays the putt this app previews, and its full swing too while the app is on 2. It is newer
+    /// in every mode once it is past the app.
+    init(stick: Int?, mode: Mode, app: Int = StrokeKinematics.kinematicsVersion) {
+        guard let stick else { self = .unknown; return }
+        let since: Int
+        switch mode {
+        case .putt:  since = StrokeKinematics.puttKinematicsSince
+        case .full:  since = StrokeKinematics.fullKinematicsSince
+        case .wedge: since = StrokeKinematics.wedgeKinematicsSince
+        }
+        self = stick > app ? .newer : stick < min(since, app) ? .older : .current
+    }
+
+    /// The kinematics version a Firmware Revision names. A string without a `kin<N>` word, or none
+    /// at all (no Device Information Service, or no Firmware Revision), is version 1.
+    static func stickVersion(revision: String?) -> Int {
+        revision.flatMap(version(inRevision:)) ?? 1
     }
 
     /// N from the first whitespace-delimited word `kin<N>` (N ASCII digits) in `revision`, or nil.
@@ -46,18 +60,20 @@ nonisolated enum StickKinematics: Equatable, Sendable {
 
     private static let asciiDigits: ClosedRange<Unicode.Scalar> = "0"..."9"
 
-    /// The inline notice for a stick whose stroke differs from the preview, else nil.
-    var notice: String? {
+    /// The inline notice for a stick whose stroke differs from the preview in `mode`, else nil.
+    func notice(in mode: Mode) -> String? {
         switch self {
-        case .older:            return "This stick plays the older putt stroke. Reflash it to match the preview."
-        case .newer:            return "Update the app to match this stick."
-        case .unknown, .current: return nil
+        case .older where mode == .putt:  return "This stick plays the older putt stroke. Reflash it to match the preview."
+        case .older where mode == .wedge: return AppState.wedgeUnsupportedReason
+        case .older:                      return "This stick plays the older full swing. Reflash it to match the preview."
+        case .newer:                     return "Update the app to match this stick."
+        case .unknown, .current:         return nil
         }
     }
 
     /// Whether the app's derived times (the follow-through) are the stick's. Not for a stick on
     /// another stroke model, whose times this app cannot compute.
-    var timesMatchPreview: Bool { notice == nil }
+    var timesMatchPreview: Bool { self == .unknown || self == .current }
 }
 
 nonisolated struct AppState: Equatable {
@@ -99,9 +115,80 @@ nonisolated struct AppState: Equatable {
     var firmwareVersion: String?
     var firmwareModel: String?
 
-    /// The connected stick's stroke model against the preview's, from `firmwareVersion` (or its
-    /// absence: `.firmwareUnreported`). Unknown until the stick answers; cleared on disconnect.
-    var kinematics: StickKinematics = .unknown
+    /// The connected stick's kinematics version, once its stroke model is resolved: its Firmware
+    /// Revision has been read (`.firmware`), or the transport has established there is none to read
+    /// (`.firmwareUnreported`: no Device Information Service, no revision in it, or a read that failed
+    /// or came back empty, all of which is firmware on kinematics 1). Nil means NOT RESOLVED YET, never
+    /// "kinematics 1": the read is independent of the sync and can land either side of it, so nothing
+    /// that depends on the stick's model may decide while it is nil. Cleared on disconnect.
+    var stickKin: Int?
+
+    /// The connected stick's stroke model against the preview's in `mode`.
+    func kinematics(in mode: Mode) -> StickKinematics { StickKinematics(stick: stickKin, mode: mode) }
+
+    /// The inline notice for a stick whose stroke in `mode` differs from the preview, else nil. A stick
+    /// on kinematics 3 or later without the swing length is seen through the phone's old copy of its
+    /// characteristic list (it has one since kinematics 3), which says so in every mode.
+    func notice(in mode: Mode) -> String? {
+        let k = kinematics(in: mode)
+        if k == .newer { return k.notice(in: mode) }
+        if seesStaleCharacteristicList { return Self.staleCacheNotice }
+        return k.notice(in: mode)
+    }
+
+    static let staleCacheNotice = "This phone has an old copy of the stick's settings list. Turn Bluetooth off and on, then reconnect."
+    static let swingUnsupportedReason = "This stick's firmware predates the swing-length setting. Reflash it to change the swing length."
+    static let wedgeUnsupportedReason = "This stick's firmware predates the Wedge shot. Reflash it to use it."
+
+    /// Whether the Wedge shot can be played: always with no stick (a Wedge configuration edits the
+    /// preview and is saved), and on a stick only if it has …001a.
+    var wedgeAvailable: Bool { !unsupportedParams.contains(.shot) }
+
+    /// Why the connected stick cannot take the Wedge shot, or nil when it can: the phone's old copy
+    /// of the characteristic list on a stick new enough to have it, else old firmware.
+    var wedgeReason: String? {
+        guard !wedgeAvailable else { return nil }
+        if let stickKin, stickKin >= StrokeKinematics.wedgeKinematicsSince { return Self.staleCacheNotice }
+        return Self.wedgeUnsupportedReason
+    }
+
+    /// A stick new enough to have the swing length that the phone has not seen it on.
+    var seesStaleCharacteristicList: Bool {
+        guard let stickKin else { return false }
+        return stickKin >= StrokeKinematics.fullKinematicsSince && unsupportedParams.contains(.swingDeg)
+    }
+
+    /// Whether the swing length can be set: always with no stick (an edit changes the preview and the
+    /// saved configuration), and on a stick only if it has …0019.
+    var swingSettable: Bool { !unsupportedParams.contains(.swingDeg) }
+
+    /// Whether an edit of `param` may change anything, here or on the stick. The swing length is held
+    /// back on a stick without it, which plays one length, and the app keeps the one it holds. Every
+    /// per-mode value is held while `holdsPerModeEdits`.
+    func editable(_ param: Param) -> Bool {
+        !(param.scope == .perMode && holdsPerModeEdits) && (param != .swingDeg || swingSettable)
+    }
+
+    /// Whether the app has written the mode (`000a` or `001a`) on this link.
+    var modeWrittenOnLink = false
+
+    /// Per-mode values are neither edited nor sent: through a stale characteristic list the stick may
+    /// serve another shot's profile (a Wedge shot reads as the full swing), until the app writes the
+    /// mode on this link. The stale-list notice says what to do.
+    var holdsPerModeEdits: Bool { seesStaleCharacteristicList && !modeWrittenOnLink }
+
+    /// Why the swing length cannot be set on the connected stick, or nil when it can.
+    var swingReason: String? {
+        guard !swingSettable else { return nil }
+        return seesStaleCharacteristicList ? Self.staleCacheNotice : Self.swingUnsupportedReason
+    }
+
+    /// Whether the follow-through time the app computes is the one the stick plays in `mode`: not on a
+    /// stick on another stroke model, nor in a swing mode on one without the swing length (its swing
+    /// is not the one the app holds).
+    func followTimeKnown(in mode: Mode) -> Bool {
+        kinematics(in: mode).timesMatchPreview && !(mode.isSwing && !swingSettable)
+    }
 
     var discovered: [DiscoveredDevice]
     var previewActive: Bool
@@ -113,6 +200,10 @@ nonisolated struct AppState: Equatable {
     var inFlightValue: [WriteToken: Int]    // value carried per token (writeAck → lastConfirmed)
     var lastConfirmed: [Param: Int]
     var syncBuffer: [Param: Int]            // per-mode values received before `mode` during sync
+    /// The aiming-dot reads sent after a swing-length or dot write in a swing mode, oldest first, each
+    /// with the mode it was sent in: an answer that lands after the mode changed is that mode's, not
+    /// this one's (the reducer drops it).
+    var aimReads: [Mode] = []
 
     var lastConnectedID: PeripheralID?      // for the reconnect ladder / persistence
 
@@ -137,14 +228,22 @@ nonisolated struct AppState: Equatable {
         )
     }
 
-    /// `settings` as the connected stick plays them, for everything that previews the stroke (the
-    /// strips, the glyphs, the derived follow-through time). Firmware without …0016 always holds
-    /// impact speed after the ball, whatever the app holds, so it is previewed as constant speed.
-    /// Edits still read and write `settings`.
+    /// `settings` as the connected stick plays them, for everything that describes the stroke (the
+    /// strips, the glyphs, the derived follow-through time, the aiming dot's free LEDs, the strip
+    /// handle, the pro-tempo match). Firmware without …0016 always holds impact speed after the ball,
+    /// whatever the app holds, so it is previewed as constant speed; firmware before kinematics 2 plays
+    /// a tour finish held as the pendulum it is sent (`ThroughStyle.written`); firmware without …0019 plays
+    /// one swing length, the full-swing default, whatever a configuration holds. Edits still read and
+    /// write `settings`, so a configuration keeps its own values for a stick that has them.
     var playedSettings: TempoSettings {
-        guard unsupportedParams.contains(.through) else { return settings }
         var s = settings
-        s.global.throughMode = StrokeKinematics.throughConstant
+        if unsupportedParams.contains(.through) { s.global.throughMode = StrokeKinematics.throughConstant }
+        else { s.global.throughMode = ThroughStyle.written(s.global.throughMode, stickKin: stickKin) }
+        if !swingSettable {
+            for mode in Mode.allCases where mode.isSwing {
+                s.profiles[Int(mode.rawValue)].swingDeg = Profile.fullDefault.swingDeg
+            }
+        }
         return s
     }
 

@@ -7,15 +7,29 @@ reason in the code, never because of the machine, the clock or the order it ran 
 
 | Command | Runs | Wall time | When |
 |---|---|---|---|
-| `Tools/test.sh` | unit tests (`OSSTempoTests`, Swift Testing) | ~20 s (tests: ~0.5 s) | the inner loop, after every change |
-| `Tools/test.sh ui` | the three UI journeys (`OSSTempoUITests`) | ~70 s | after a change to a screen's wiring |
-| `Tools/test.sh all` | both, one build and one simulator boot | ~95 s | before every commit and every TestFlight upload |
+| `Tools/test.sh` | unit tests (`OSSTempoTests`, Swift Testing) | ~20 s of testing (the tests themselves ~6 s), plus the build | the inner loop, after every change |
+| `Tools/test.sh ui` | the three UI journeys (`OSSTempoUITests`) | ~75 s | after a change to a screen's wiring |
+| `Tools/test.sh all` | both, one build and one simulator boot, plus the full swing's two cross sweeps (`OSSTEMPO_FULL_SWEEPS`) | ~130 s of testing (unit ~39 s with the sweeps' ~34 s, UI ~75 s), plus the build | before every commit and every TestFlight upload |
 | `REPEAT=50 Tools/test.sh -only-testing:OSSTempoTests/<Suite>` | one suite 50 times, stops at the first failure | seconds | before committing a new or changed async test |
 
 Almost all of the wall time is the build and the simulator boot, not the tests. Always go through
 `Tools/test.sh`, never a bare `xcodebuild test`: the wrapper keeps the simulator from leaking disk,
 turns off parallel clones (which raced), fails any XCTest that runs past 60 s instead of hanging,
 and skips the index store to build faster.
+
+### Installing an older build
+
+Going back to a build from before the swing length (kinematics 3) keeps the library but not every
+field of it: the older build reads the saved configurations, ignores each one's swing length, and
+its next save, which is any edit, writes them back without it. Back on a current build, every Full
+swing configuration then reads the default 268 degrees (a pitching wedge saved at 247 comes back at
+268). Tempo, release and everything else survive. Accepted for a dev-only app: after a round trip
+through an older build, check the swing length of each Full configuration.
+
+The released build has no Wedge shot either. It reads a Wedge configuration as a Full swing with the
+Wedge's numbers, and its next save drops the shot, so back on a current build that configuration is
+a Full swing for good, at 268 degrees; the Wedge configuration a current build adds to an older
+library is added only once. After such a round trip, add the Wedge configurations again.
 
 ## Two layers, and what belongs in each
 
@@ -28,7 +42,7 @@ and skips the index store to build faster.
 | Time | `ManualScheduler`: virtual time that moves only when the test moves it; every timer is named (`TimerID`) |
 | Wall-clock dates | `ManualScheduler.date`, injected as the runner's `now` |
 | Randomness | a seeded generator passed to `Drill.queue(using:)` |
-| Storage | a fresh `UserDefaults(suiteName: UUID)` and `FakeConfigurationStore` per test |
+| Storage | a `ThrowawayDefaults` (a fresh suite; the suite's `.throwawayDefaults` trait removes it from disk when the test ends) and a `FakeConfigurationStore` per test |
 
 Values a preset writes, sync formation and failure, firmware fallbacks, drill sequencing and timing,
 encoding: all of it is asserted here, where a test takes milliseconds.
@@ -58,7 +72,7 @@ which no in-process test can see. A UI test costs 20 to 25 s, so:
      later assertion;
    - `TestSync.until("what") { condition }` for anything else, and `TestSync.quiesce()` only to
      assert that something does NOT happen (it can only ever cause a false pass, never a flake).
-3. **Every test builds its own world.** A fresh rig, `UserDefaults` suite and store per test; no
+3. **Every test builds its own world.** A fresh rig, `ThrowawayDefaults` and store per test; no
    statics, no shared singletons, no reliance on test order.
 4. **Hangs fail, they do not stall.** Async suites carry `.timeLimit(.minutes(1))`; XCTest runs with
    a 60 s execution allowance. A hang shows up as a named failure.

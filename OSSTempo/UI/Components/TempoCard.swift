@@ -6,41 +6,37 @@
 //  picker sits on top, listing the current mode's pro tempos (applied exactly; full swing's in two
 //  sections). A ratio readout sits under the downswing. In putt mode the downswing follows backswing
 //  edits at that ratio; in full swing the two are independent.
-//  Follow-through is an on/off, not a time: the comet leaves the ball at the speed it had at
-//  impact and then coasts and slows to the tour finish, mirrors the downswing (pendulum) or holds
-//  that speed (constant), so its duration follows from the downswing
+//  Follow-through is an on/off, not a time. In a putt the comet leaves the ball at the speed it had
+//  at impact and then coasts and slows to the tour finish, mirrors the downswing's time (pendulum) or
+//  holds that speed (constant). In a full swing it slows as the club meets the ball and carries on as
+//  far as the backswing went, out to shaft parallel at most, and holds there (the measured finish),
+//  or keeps its speed (constant). Either way its duration follows from the downswing
 //  (StrokeKinematics.followDurationMs). The row shows that derived time so the number is still visible,
 //  except on a stick whose stroke model differs from the preview: there a notice says so instead.
 //
 
 import SwiftUI
 
-/// The through-swing picker (…0016): which styles each mode offers, in order, which one shows as
-/// selected for a stored value, and what a pick writes. Pure, so the rules are unit-tested; the same
-/// rules as the web page's `shownThrough` and its picker handler.
-nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
-    case tour = 2, pendulum = 0, constant = 1        // raw values are the characteristic's
-    var id: Int { rawValue }
-
-    /// The putt offers all three, the tour finish first. The full swing offers two: it already
-    /// finishes at the strip end, so it plays a 2 as the pendulum and has no tour finish of its own.
-    static func choices(for mode: Mode) -> [ThroughStyle] {
-        mode == .putt ? [.tour, .pendulum, .constant] : [.pendulum, .constant]
-    }
-
-    /// The style shown selected for the stored value: what the stick plays in `mode`.
-    static func shown(throughMode: Int, mode: Mode) -> ThroughStyle {
-        let style = ThroughStyle(rawValue: throughMode) ?? .pendulum
-        return mode == .full && style == .tour ? .pendulum : style
-    }
-
-    /// The value a pick writes. A full-swing Pendulum writes 2, which the full swing plays as the
-    /// pendulum, so the putt, which shares this one setting, keeps its tour finish. An older stick
-    /// may be firmware that predates value 2 and clamps it to constant speed, so there it writes 0,
-    /// which every firmware with …0016 plays as the pendulum.
+/// The through-swing picker: what a pick writes, and the picker's words. The same rules as the web
+/// page's picker handler.
+nonisolated extension ThroughStyle {
+    /// The value a pick writes. A full-swing Measured finish writes 2, which the full swing plays as
+    /// its measured finish, so the putt, which shares this one setting, keeps its tour finish. `stick` is the
+    /// stick's putt stroke against the preview's: a stick older there may be firmware that predates
+    /// value 2 and clamps it to constant speed, so there it writes 0, which every firmware with …0016
+    /// plays as the pendulum. A stick whose version is not read yet (`.unknown`, a short window at
+    /// connect) is given 2: the write waits for the version and is sent as `written` says, while 0 on
+    /// a current stick would cost the putt its tour finish for good.
     static func value(picking style: ThroughStyle, mode: Mode, stick: StickKinematics) -> Int {
-        guard mode == .full, style == .pendulum else { return style.rawValue }
+        guard mode.isSwing, style == .pendulum else { return style.rawValue }
         return stick == .older ? ThroughStyle.pendulum.rawValue : ThroughStyle.tour.rawValue
+    }
+
+    /// The value a pick writes for the app as it stands: in the mode shown, judged by the stick's PUTT
+    /// stroke whatever the mode, since the putt shares this one setting. What the picker calls, so the
+    /// view has nothing to choose.
+    static func value(picking style: ThroughStyle, for state: AppState) -> Int {
+        value(picking: style, mode: state.settings.mode, stick: state.kinematics(in: .putt))
     }
 
     /// True when the tour finish shows and is shortened, length and time together, to stay on the
@@ -53,16 +49,22 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
     /// The caption under the picker, the web page's words.
     static func pickerCaption(_ s: TempoSettings) -> String {
         let style = shown(throughMode: s.global.throughMode, mode: s.mode)
+        if s.mode.isSwing { return swingPickerHint(s.mode) + " " + style.caption(in: s.mode) }   // the web page's order
         let shortened = finishShortened(s) ? " At this backswing the finish is shortened to stay on the strip." : ""
-        return style.caption(in: s.mode) + shortened + " Same stroke up to impact in every style."
+        return style.caption + shortened + " Same stroke up to impact in every style."
     }
 
     /// The picker's VoiceOver hint: what the styles on offer in `mode` do.
     @MainActor static func pickerHint(mode: Mode) -> String {
-        guard mode == .full else { return Param.through.caption }
-        return "After the ball: a pendulum finish that slows to a stop at the far end, or constant speed. "
-            + "The stroke is the same up to impact."
+        mode.isSwing ? swingPickerHint(mode) : Param.through.caption
     }
+
+    /// What a swing mode's two styles do; the picker's hint there and the start of its caption.
+    static func swingPickerHint(_ mode: Mode) -> String {
+        mode == .wedge ? "After the ball: the wedge finish, or constant speed. The stroke is the same up to impact."
+                       : "After the ball: the measured finish, or constant speed. The stroke is the same up to impact."
+    }
+
 
     var label: String {
         switch self {
@@ -72,7 +74,18 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// What the style does, shown under the choice.
+    /// The choice's name in `mode`: a swing mode's value-0 finish is its measured finish, which the
+    /// Wedge shot calls the wedge finish.
+    func title(in mode: Mode) -> String {
+        guard self == .pendulum else { return label }
+        switch mode {
+        case .putt:  return label
+        case .full:  return "Measured finish"
+        case .wedge: return "Wedge finish"
+        }
+    }
+
+    /// What the style does in a putt, shown under the choice.
     var caption: String {
         switch self {
         case .tour:     return "Coasts through the ball, then slows to a stop about 1.8× the backswing past it, taking about 1.6× the downswing. The tour average."
@@ -81,11 +94,24 @@ nonisolated enum ThroughStyle: Int, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The caption in `mode`: the full swing's pendulum mirrors only the downswing's last leg (far
-    /// end → ball), so its time is that leg's (the web page's THROUGH_CAP_FULL_PENDULUM).
+    /// What the style does in `mode`. A swing mode's two (docs/swing-model.md 3.4): the measured
+    /// finish (value 0, and the 2 it plays as that) and constant speed. The tour finish is putt only.
     func caption(in mode: Mode) -> String {
-        guard mode == .full, self == .pendulum else { return caption }
-        return "The downswing's last leg mirrored through the ball, slowing to a stop at the far end in the same time as that leg."
+        guard mode.isSwing else { return caption }
+        if mode == .wedge, self != .constant {
+            return "Slows as the club meets the ball, then carries on as far as the backswing went and holds there. "
+                + "The time after impact is set from a 5-iron study of skilled amateurs and adjusted for how much speed "
+                + "a wedge keeps through the ball (a model); at the Wedge default it is 112 ms."
+        }
+        switch self {
+        case .tour, .pendulum:
+            return "Slows as the club meets the ball, then carries on as far as the backswing went, out to shaft parallel "
+                + "for a full swing, and holds there. The time after impact is set from a 5-iron study of skilled amateurs "
+                + "(about 70 ms); at the default tempo it is 84 ms."
+        case .constant:
+            return "Keeps the speed the light had just before impact, so it gets out sooner. A full swing still slows at "
+                + "the end as the club rises; a short swing stops sharply."
+        }
     }
 }
 
@@ -94,9 +120,12 @@ struct TempoCard: View {
     let selectedProTempo: ProTempo?    // the entry the profile holds, ties broken by the last pick; nil = Custom
     let flipped: Bool                  // mirror the mini strip glyphs with the hero strip
     let throughSupported: Bool         // false on firmware older than the through-swing setting (…0016)
-    let kinematics: StickKinematics    // the connected stick's stroke model against the preview's
+    let notice: String?                // AppState.notice(in:) for the mode shown: the stick plays another stroke
+    let followTimeKnown: Bool          // AppState.followTimeKnown(in:): the derived follow time is the stick's
+    let swingSettable: Bool            // AppState.swingSettable: presets and Custom name the swing length
     let onDrag: (Param, Int) -> Void
     let onCommit: (Param, Int) -> Void
+    let onPickThrough: (ThroughStyle) -> Void
     let onSetFollowThrough: (Bool) -> Void
     let onSelectProTempo: (ProTempo) -> Void
 
@@ -129,7 +158,7 @@ struct TempoCard: View {
             rowDivider
             followThroughRow
             if settings.active.followMs > 0 { throughStyleRow }
-            if let notice = kinematics.notice { KinematicsNotice(text: notice) }   // in both modes, follow-through or not
+            if let notice { KinematicsNotice(text: notice) }   // follow-through or not
         }
     }
 
@@ -137,7 +166,9 @@ struct TempoCard: View {
 
     /// The picker's selection is derived from the active profile: an exact match (in full swing, with the
     /// entry's own top pause) shows that pro, anything else shows Custom with the live numbers.
-    private var proTempoLabel: String { ProTempo.pickerLabel(settings, preferring: selectedProTempo) }
+    private var proTempoLabel: String {
+        ProTempo.pickerLabel(settings, preferring: selectedProTempo, withSwing: swingSettable)
+    }
 
     /// A quick-set of pro tempos for the current mode. Choosing one applies it straight away.
     private var proTempoRow: some View {
@@ -209,7 +240,7 @@ struct TempoCard: View {
 
     // MARK: Through-swing style
 
-    /// Tour finish / pendulum / constant speed after the ball (pendulum / constant in full swing).
+    /// Tour finish / pendulum / constant speed after the ball (measured finish / constant in full swing).
     /// Hidden while the follow-through is off (there is nothing to style) and disabled on a stick whose
     /// firmware has no such setting.
     private var throughStyleRow: some View {
@@ -218,9 +249,9 @@ struct TempoCard: View {
         return VStack(alignment: .leading, spacing: 6) {
             Picker("Through-swing", selection: Binding(
                 get: { style },
-                set: { onCommit(.through, ThroughStyle.value(picking: $0, mode: mode, stick: kinematics)) }
+                set: { onPickThrough($0) }
             )) {
-                ForEach(ThroughStyle.choices(for: mode)) { Text($0.label).tag($0) }
+                ForEach(ThroughStyle.choices(for: mode)) { Text($0.title(in: mode)).tag($0) }
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier(A11yID.throughPicker)
@@ -240,14 +271,14 @@ struct TempoCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Follow-through").font(Fonts.label(.subheadline, weight: .medium))
-                    if on, kinematics.timesMatchPreview {   // another stroke model's time is not this one
+                    if on, followTimeKnown {   // another stroke model's time, or another swing's, is not this one
                         Text("\(StrokeKinematics.followDurationMs(settings)) ms")
                             .font(Fonts.readoutRegular(13))
                             .foregroundStyle(Theme.textSecondary)
                             .monospacedDigit()
                     }
                 }
-                Text(Param.followMs.caption)
+                Text(Param.followMs.caption(in: settings.mode))
                     .font(.caption2).foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 glyph(.followMs).frame(maxWidth: 170)
@@ -260,7 +291,7 @@ struct TempoCard: View {
 
     private func row(_ p: Param, _ title: String, _ value: Int, _ range: ClosedRange<Int>) -> some View {
         ParamRow(param: p, title: title, value: value, range: range, unit: "ms", step: p.step,
-                 caption: p.caption, glyph: glyph(p),
+                 caption: p.caption(in: settings.mode), glyph: glyph(p),
                  onDrag: { onDrag(p, $0) }, onCommit: { onCommit(p, $0) })
     }
 
@@ -270,14 +301,14 @@ struct TempoCard: View {
 
     private func glyph(_ p: Param) -> StripGlyph {
         StripGlyph(aspect: p.glyphAspect,
-                   amberFrac: StripGlyph.amberFrac(reachLeds: settings.active.reachLeds),
+                   amberFrac: StripGlyph.amberFrac(amberLed: VisualizerModel.amberLed(settings)),
                    finishFrac: StripGlyph.finishFrac(settings),
                    flipped: flipped,
-                   showExtent: settings.mode == .full)
+                   showExtent: settings.mode.isSwing)
     }
 }
 
-/// The inline notice for a stick whose stroke model differs from the preview (`StickKinematics.notice`):
+/// The inline notice for a stick whose stroke model differs from the preview (`StickKinematics.notice(in:)`):
 /// under the through-swing picker and on the Training setup card. Plain text, never a toast, so it
 /// stays for as long as it is true and VoiceOver reads it in place.
 struct KinematicsNotice: View {

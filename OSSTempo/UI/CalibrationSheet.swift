@@ -24,9 +24,10 @@ nonisolated enum CalibrationEntry {
             + "a few times, matching the light. How far did the ball roll, on average?"
     }
 
-    /// The roll typed, in feet, read with `locale`'s decimal separator ("9.5", or "9,5" in German),
-    /// or nil when the field holds anything but one number. The range is `PuttDistance.calibrate`'s.
-    static func roll(_ text: String, locale: Locale) -> Double? {
+    /// The number typed (the roll in feet here, the Carry card's yards too), read with `locale`'s
+    /// decimal separator ("9.5", or "9,5" in German), or nil when the field holds anything but one
+    /// number. The range is the caller's (`PuttDistance.calibrate`'s for the roll).
+    static func number(_ text: String, locale: Locale) -> Double? {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
         let f = NumberFormatter()
@@ -59,7 +60,7 @@ struct CalibrationSheet: View {
     @FocusState private var focused: Bool
 
     private var result: PuttDistance.Calibration? {
-        CalibrationEntry.roll(text, locale: locale).flatMap { controller.calibration(rollFt: $0) }
+        CalibrationEntry.number(text, locale: locale).flatMap { controller.calibration(rollFt: $0) }
     }
 
     var body: some View {
@@ -110,7 +111,7 @@ struct CalibrationSheet: View {
 
     /// Apply the roll in the field; anything that is not a roll applies nothing and says so.
     private func apply() {
-        guard let roll = CalibrationEntry.roll(text, locale: locale),
+        guard let roll = CalibrationEntry.number(text, locale: locale),
               controller.applyCalibration(rollFt: roll) != nil else {
             insist = true
             return

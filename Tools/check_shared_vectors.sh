@@ -19,6 +19,9 @@ set -eu
 SHARED='
 OSSTempoTests/putt_kinematics_golden.csv=firmware_tests/putt_kinematics_golden.csv
 OSSTempoTests/putt_distance_vectors.json=web/putt_distance_vectors.json
+OSSTempoTests/wedge_distance_vectors.json=web/wedge_distance_vectors.json
+OSSTempoTests/full_kinematics_golden.csv=firmware_tests/full_kinematics_golden.csv
+OSSTempoTests/full_vectors.json=firmware_tests/full_vectors.json
 '
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

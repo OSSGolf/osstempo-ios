@@ -96,6 +96,24 @@ import Foundation
         #expect(p.aim2Enabled == 0 && p.aim2Led == 70 && p.aim2When == 1)
     }
 
+    /// A full-swing configuration saved before the swing length existed loads at 268, the firmware's
+    /// default, and keeps every other field; saved again, it carries the swing and reads back the same.
+    @Test func aConfigurationSavedWithoutASwingLengthLoadsAt268() throws {
+        let json = #"{"id":"7B1D4B1A-0000-4000-8000-000000000001","name":"Driver","mode":1,"sortIndex":1,"#
+            + #""profile":{"backswingMs":800,"downswingMs":267,"reachLeds":60,"topHoldMs":0,"release":55,"#
+            + #""followMs":300,"aim2Enabled":1,"aim2Led":40,"aim2When":2},"#
+            + #""global":{"brightness":40,"getReadyMs":1000,"holdMs":600,"restMs":3000,"railsLit":1}}"#
+        let old = try JSONDecoder().decode(Configuration.self, from: Data(json.utf8))
+        #expect(old.mode == .full)
+        #expect(old.profile == Profile(800, 267, 60, 0, 55, 300, 1, 40, 2, 268))
+        let data = try JSONEncoder().encode(old)
+        let fields = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect((fields["profile"] as? [String: Any])?["swingDeg"] as? Int == 268)
+        #expect(try JSONDecoder().decode(Configuration.self, from: data) == old)
+        var chosen = old; chosen.profile.swingDeg = 181
+        #expect(try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(chosen)).profile.swingDeg == 181)
+    }
+
     @Test func storeWritesVersionedEnvelope() throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cfg-\(UUID().uuidString)")
         let url = dir.appendingPathComponent("c.json")

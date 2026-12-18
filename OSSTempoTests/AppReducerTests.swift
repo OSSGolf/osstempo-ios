@@ -250,53 +250,65 @@ import Foundation
     }
 
     @Test func theStrokeModelIsUnknownUntilTheStickAnswers() {
-        #expect(AppState.initial(hasPrimed: true, lastPeripheralID: nil).kinematics == .unknown)
-        #expect(base(.connected).kinematics == .unknown)
+        #expect(AppState.initial(hasPrimed: true, lastPeripheralID: nil).stickKin == nil)
+        #expect(base(.connected).stickKin == nil)
+        for mode in Mode.allCases { #expect(base(.connected).kinematics(in: mode) == .unknown) }
     }
 
     @Test func aCurrentRevisionIsCurrent() {
         let s = reduced(base(.connected), .firmware(version: "abc1234 kin\(StrokeKinematics.kinematicsVersion) Dec 14 2026 10:00:00", model: nil))
-        #expect(s.kinematics == .current)
-        #expect(s.kinematics.notice == nil)
+        #expect(s.stickKin == StrokeKinematics.kinematicsVersion)
+        for mode in Mode.allCases {
+            #expect(s.kinematics(in: mode) == .current)
+            #expect(s.notice(in: mode) == nil)
+        }
     }
 
     @Test func aRevisionWithoutTheTokenIsOlder() {
         let s = reduced(base(.connected), .firmware(version: "abc1234 Nov 16 2026 14:23:28", model: nil))
-        #expect(s.kinematics == .older)
-        #expect(s.kinematics.notice == "This stick plays the older putt stroke. Reflash it to match the preview.")
+        #expect(s.stickKin == 1)
+        #expect(s.kinematics(in: .putt) == .older && s.kinematics(in: .full) == .older)
+        #expect(s.notice(in: .putt) == "This stick plays the older putt stroke. Reflash it to match the preview.")
+        #expect(s.notice(in: .full) == "This stick plays the older full swing. Reflash it to match the preview.")
     }
 
     @Test func aLowerTokenIsOlder() {
-        #expect(reduced(base(.connected), .firmware(version: "abc1234 kin1 Dec 14 2026 10:00:00", model: nil)).kinematics == .older)
+        let s = reduced(base(.connected), .firmware(version: "abc1234 kin1 Dec 14 2026 10:00:00", model: nil))
+        #expect(s.stickKin == 1)
+        #expect(s.kinematics(in: .putt) == .older)
     }
 
     @Test func noFirmwareRevisionIsOlder() {
         let s = reduced(base(.connecting(id)), .firmwareUnreported)
-        #expect(s.kinematics == .older)
+        #expect(s.stickKin == 1)
+        #expect(s.kinematics(in: .putt) == .older)
         #expect(s.firmwareVersion == nil)                              // nothing to show in Diagnostics either
     }
 
     @Test func aHigherTokenAsksForTheAppToBeUpdated() {
         let s = reduced(base(.connected), .firmware(version: "abc1234 kin\(StrokeKinematics.kinematicsVersion + 1) Jan  2 2027 09:00:00", model: nil))
-        #expect(s.kinematics == .newer)
-        #expect(s.kinematics.notice == "Update the app to match this stick.")
+        for mode in Mode.allCases {
+            #expect(s.kinematics(in: mode) == .newer)
+            #expect(s.notice(in: mode) == "Update the app to match this stick.")
+        }
     }
 
     @Test func aModelNumberAloneLeavesTheStrokeModelUnknown() {
         let s = reduced(base(.connected), .firmware(version: nil, model: "generic-esp32"))
-        #expect(s.kinematics == .unknown)
+        #expect(s.stickKin == nil)
+        #expect(s.kinematics(in: .putt) == .unknown)
         // ...and does not undo a revision already read.
         let both = reduced(base(.connected), .firmware(version: "abc1234 kin1 x", model: nil),
                            .firmware(version: nil, model: "generic-esp32"))
-        #expect(both.kinematics == .older)
+        #expect(both.stickKin == 1)
     }
 
     @Test func theStrokeModelIsClearedOnDisconnect() {
         for answer in [BLEEvent.firmwareUnreported, .firmware(version: "abc1234 kin\(StrokeKinematics.kinematicsVersion) x", model: nil),
                        .firmware(version: "abc1234 kin99 x", model: nil)] {
             let s = reduced(base(.connected), answer, .disconnected(reason: nil))
-            #expect(s.kinematics == .unknown, "\(answer)")
-            #expect(s.kinematics.notice == nil)
+            #expect(s.stickKin == nil, "\(answer)")
+            for mode in Mode.allCases { #expect(s.notice(in: mode) == nil) }
         }
     }
 }

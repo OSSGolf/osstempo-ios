@@ -4,7 +4,7 @@
 //
 //  The GATT parameter registry — the single source of truth mapping each tunable
 //  to its characteristic UUID, byte width, scope, clamp range, and NOTIFY flag.
-//  Mirrored from the firmware (`tempo_trainer.ino`), verified 21/21.
+//  Mirrored from the firmware (`tempo_trainer.ino`): 23 tunables.
 //
 
 import Foundation
@@ -12,7 +12,7 @@ import Foundation
 nonisolated enum Param: CaseIterable, Sendable {
     case backswingMs, downswingMs, reachLeds, brightness, control,
          getReadyMs, holdMs, restMs, mode, topHoldMs, release, followMs, railsLit,
-         aim2Enabled, aim2Led, aim2When, flip, tail, through, autoOff, rollingStart
+         aim2Enabled, aim2Led, aim2When, flip, tail, through, autoOff, rollingStart, swingDeg, shot
 
     enum Width: Sendable { case u8, u16 }
 
@@ -25,16 +25,17 @@ nonisolated enum Param: CaseIterable, Sendable {
     /// newer than the rest of the table, so an un-reflashed stick must still connect and work — it
     /// just cannot be reoriented, or have its comet tail or through-swing style changed. `autoOff`
     /// (0017) is newer again, and doubles as the marker for firmware that has an off state at all
-    /// (`Control.off`). `rollingStart` (0018) is the newest: without it the countdown is always the
-    /// standing one. Keeping the gate at "all required present" rather
-    /// than "all present" is what stops one new tunable from turning every older stick into an
-    /// "incompatible device".
-    static let optionalParams: Set<Param> = [.flip, .tail, .through, .autoOff, .rollingStart]
+    /// (`Control.off`). `rollingStart` (0018) came next: without it the countdown is always the
+    /// standing one. `swingDeg` (0019) and `shot` (001a) are the newest, from kinematics 3: without
+    /// them the swing length cannot be set and the Wedge shot cannot be selected. Keeping the gate at
+    /// "all required present" rather than "all present" is what stops one new tunable from turning
+    /// every older stick into an "incompatible device".
+    static let optionalParams: Set<Param> = [.flip, .tail, .through, .autoOff, .rollingStart, .swingDeg, .shot]
     static let requiredParams: [Param] = allCases.filter { !optionalParams.contains($0) }
 
     /// Per-mode characteristics that `refreshModeChars()` rewrites on a mode switch.
     static let perModeParams: [Param] = [.backswingMs, .downswingMs, .reachLeds, .topHoldMs, .release, .followMs,
-                                         .aim2Enabled, .aim2Led, .aim2When]
+                                         .swingDeg, .aim2Enabled, .aim2Led, .aim2When]
 
     /// UUID tail digits (`6e40<tail>-…`).
     var tail: String {
@@ -60,6 +61,8 @@ nonisolated enum Param: CaseIterable, Sendable {
         case .through:     return "0016"
         case .autoOff:     return "0017"
         case .rollingStart: return "0018"
+        case .swingDeg:    return "0019"
+        case .shot:        return "001a"
         }
     }
 
@@ -69,16 +72,18 @@ nonisolated enum Param: CaseIterable, Sendable {
     var width: Width {
         switch self {
         case .reachLeds, .brightness, .control, .mode, .release, .railsLit,
-             .aim2Enabled, .aim2Led, .aim2When, .flip, .tail, .through, .rollingStart: return .u8
-        case .backswingMs, .downswingMs, .getReadyMs, .holdMs, .restMs, .topHoldMs, .followMs, .autoOff: return .u16
+             .aim2Enabled, .aim2Led, .aim2When, .flip, .tail, .through, .rollingStart, .shot: return .u8
+        case .backswingMs, .downswingMs, .getReadyMs, .holdMs, .restMs, .topHoldMs, .followMs, .autoOff,
+             .swingDeg: return .u16
         }
     }
 
     var scope: Scope {
         switch self {
-        case .backswingMs, .downswingMs, .reachLeds, .topHoldMs, .release, .followMs,
+        case .backswingMs, .downswingMs, .reachLeds, .topHoldMs, .release, .followMs, .swingDeg,
              .aim2Enabled, .aim2Led, .aim2When: return .perMode
-        case .brightness, .getReadyMs, .holdMs, .restMs, .mode, .railsLit, .flip, .tail, .through, .rollingStart: return .global
+        case .brightness, .getReadyMs, .holdMs, .restMs, .mode, .railsLit, .flip, .tail, .through, .rollingStart,
+             .shot: return .global
         case .control, .autoOff: return .runtime
         }
     }
@@ -90,7 +95,8 @@ nonisolated enum Param: CaseIterable, Sendable {
         case .getReadyMs: return 1000
         case .backswingMs, .downswingMs, .holdMs, .restMs, .topHoldMs, .followMs: return 10
         case .reachLeds, .brightness, .release, .mode, .control, .railsLit,
-             .aim2Enabled, .aim2Led, .aim2When, .flip, .tail, .through, .autoOff, .rollingStart: return 1
+             .aim2Enabled, .aim2Led, .aim2When, .flip, .tail, .through, .autoOff, .rollingStart,
+             .swingDeg, .shot: return 1
         }
     }
 
@@ -117,6 +123,19 @@ nonisolated enum Param: CaseIterable, Sendable {
         case .through:     return 0...2           // through-swing: 0 pendulum (mirrors the downswing) / 1 constant speed / 2 tour finish (putt only; the default)
         case .rollingStart: return 0...1          // countdown: 0 standing (comet appears on the ball) / 1 rolling start
         case .autoOff:     return 0...600         // minutes until the stick turns itself off; 0 = not armed
+        case .swingDeg:    return 1...300         // swing length: the club's on-plane angle at the top, degrees (firmware clampSwing)
+        case .shot:        return 0...2           // the mode as 001a carries it: 0 putt / 1 full swing / 2 wedge shot
+        }
+    }
+
+    /// Whether the app sends this value to a stick in `mode`. The swing length moves nothing in a putt
+    /// and the reach nothing in a swing mode: the stick stores either and ignores it, so neither is
+    /// sent there. Every write path (an edit, a drag, a reset, an activation) goes through this.
+    func isWritten(in mode: Mode) -> Bool {
+        switch self {
+        case .swingDeg:  return mode.isSwing
+        case .reachLeds: return !mode.isSwing
+        default:         return true
         }
     }
 

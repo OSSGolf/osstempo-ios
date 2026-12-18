@@ -58,6 +58,17 @@ import Foundation
         }
     }
 
+    /// Firmware before kinematics 2 has no tour finish and stores a 2 as constant speed: such a stick
+    /// is sent the pendulum for it, and every other value as it is. A stick not answered yet is sent
+    /// the value as it is.
+    @Test func aStickBeforeKinematicsTwoIsNeverSentTheTourFinish() {
+        #expect(ThroughStyle.written(Self.tour, stickKin: 1) == Self.pendulum)
+        for stored in [Self.pendulum, Self.constant] { #expect(ThroughStyle.written(stored, stickKin: 1) == stored) }
+        for stick in [nil, 2, 3, 4] as [Int?] {
+            for stored in 0...2 { #expect(ThroughStyle.written(stored, stickKin: stick) == stored, "\(String(describing: stick))") }
+        }
+    }
+
     @Test func aFullSwingPendulumWritesTheTourFinishSoThePuttKeepsIt() {
         for stick in [StickKinematics.unknown, .current, .newer] {
             #expect(ThroughStyle.value(picking: .pendulum, mode: .full, stick: stick) == Self.tour, "\(stick)")
@@ -68,6 +79,31 @@ import Foundation
             #expect(ThroughStyle.value(picking: .pendulum, mode: .putt, stick: stick) == Self.pendulum, "\(stick)")
             #expect(ThroughStyle.value(picking: .constant, mode: .putt, stick: stick) == Self.constant, "\(stick)")
         }
+    }
+
+    /// The pick reads the stick's putt stroke: a kinematics 2 stick plays the current putt, so it
+    /// knows value 2 and keeps the putt's tour finish, although its full swing is the older one.
+    @Test func aKinematicsTwoStickKeepsThePuttsTourFinish() {
+        let putt = StickKinematics(stick: 2, mode: .putt), full = StickKinematics(stick: 2, mode: .full)
+        #expect(putt == .current && full == .older)
+        #expect(ThroughStyle.value(picking: .pendulum, mode: .full, stick: putt) == Self.tour)
+        // A stick with no version token predates value 2, in the putt as well.
+        #expect(ThroughStyle.value(picking: .pendulum, mode: .full, stick: StickKinematics(stick: 1, mode: .putt)) == Self.pendulum)
+    }
+
+    /// What the picker writes for the app's state reads the stick's putt stroke in every mode: a Full
+    /// Pendulum on a kinematics 2 stick (whose full swing is the older one) keeps the putt's tour
+    /// finish; on a stick with no version token it writes the pendulum; in a putt each style writes
+    /// itself.
+    @Test func thePickForTheAppsStateReadsThePuttStroke() {
+        var s = AppState.initial(hasPrimed: true, lastPeripheralID: nil); s.settings.mode = .full
+        for (stick, pendulum) in [(nil, Self.tour), (1, Self.pendulum), (2, Self.tour), (3, Self.tour), (4, Self.tour)] {
+            s.stickKin = stick
+            #expect(ThroughStyle.value(picking: .pendulum, for: s) == pendulum, "kinematics \(String(describing: stick))")
+            #expect(ThroughStyle.value(picking: .constant, for: s) == Self.constant)
+        }
+        s.settings.mode = .putt; s.stickKin = 2
+        #expect(ThroughStyle.allCases.allSatisfy { ThroughStyle.value(picking: $0, for: s) == $0.rawValue })
     }
 
     @Test func onAnOlderStickAFullSwingPendulumWritesThePendulum() {
@@ -89,26 +125,47 @@ import Foundation
                 "Holds impact speed all the way to the finish, so it finishes sooner." + suffix)
     }
 
-    /// The full swing's pendulum mirrors only the downswing's last leg, to the far end: the web page's
-    /// THROUGH_CAP_FULL_PENDULUM, for a 0 and for the 2 it plays as the pendulum.
-    @Test func theFullSwingPendulumCaptionNamesTheLastLeg() {
-        let full = "The downswing's last leg mirrored through the ball, slowing to a stop at the far end in the same time as that leg."
-        let suffix = " Same stroke up to impact in every style."
-        #expect(ThroughStyle.pickerCaption(settings(.full, through: Self.pendulum)) == full + suffix)
-        #expect(ThroughStyle.pickerCaption(settings(.full, through: Self.tour)) == full + suffix)
-        #expect(ThroughStyle.pickerCaption(settings(.full, through: Self.constant))
-                == "Holds impact speed all the way to the finish, so it finishes sooner." + suffix)
-        #expect(ThroughStyle.pendulum.caption(in: .putt) == ThroughStyle.pendulum.caption)
+    /// The full swing's two styles (docs/swing-model.md 3.4), in the web page's words: the hint, then
+    /// the shown choice's caption. Its measured finish shows for a 0 and for the 2 it plays as that.
+    static let fullHint = "After the ball: the measured finish, or constant speed. The stroke is the same up to impact."
+    static let fullMeasured = "Slows as the club meets the ball, then carries on as far as the backswing went, out to shaft "
+        + "parallel for a full swing, and holds there. The time after impact is set from a 5-iron study of skilled "
+        + "amateurs (about 70 ms); at the default tempo it is 84 ms."
+    static let fullConstant = "Keeps the speed the light had just before impact, so it gets out sooner. A full swing "
+        + "still slows at the end as the club rises; a short swing stops sharply."
+
+    @Test func theFullSwingCaptionIsTheHintThenTheShownStyle() {
+        #expect(ThroughStyle.pickerCaption(settings(.full, through: Self.pendulum)) == Self.fullHint + " " + Self.fullMeasured)
+        #expect(ThroughStyle.pickerCaption(settings(.full, through: Self.tour)) == Self.fullHint + " " + Self.fullMeasured)
+        #expect(ThroughStyle.pickerCaption(settings(.full, through: Self.constant)) == Self.fullHint + " " + Self.fullConstant)
+        for style in ThroughStyle.allCases {
+            #expect(style.caption(in: .putt) == style.caption)                // the putt's are unchanged
+        }
     }
 
-    /// The picker's VoiceOver hint says what this mode offers: no tour finish in full swing.
+    /// The picker's choices are named for what the mode plays: no tour finish, and no pendulum, in a full swing.
+    @Test func theFullSwingsChoicesAreTheMeasuredFinishAndConstantSpeed() {
+        #expect(ThroughStyle.choices(for: .full).map { $0.title(in: .full) } == ["Measured finish", "Constant speed"])
+        #expect(ThroughStyle.choices(for: .putt).map { $0.title(in: .putt) } == ["Tour finish", "Pendulum", "Constant speed"])
+    }
+
+    /// The picker's VoiceOver hint says what this mode offers.
     @Test func theHintDescribesTheModesChoices() {
         #expect(ThroughStyle.pickerHint(mode: .putt) == Param.through.caption)
-        let full = ThroughStyle.pickerHint(mode: .full)
-        #expect(!full.localizedCaseInsensitiveContains("tour"))
-        #expect(full.localizedCaseInsensitiveContains("pendulum") && full.localizedCaseInsensitiveContains("constant speed"))
-        #expect(full == "After the ball: a pendulum finish that slows to a stop at the far end, or constant speed. "
-                + "The stroke is the same up to impact.")
+        #expect(ThroughStyle.pickerHint(mode: .full) == Self.fullHint)
+    }
+
+    /// The follow-through row's caption: in a full swing it holds at the finish whichever style is chosen.
+    @Test func theFollowThroughCaptionReadsForTheMode() {
+        #expect(Param.followMs.caption(in: .full)
+                == "Carries on past the ball and holds at the finish; the choice below sets how it slows.")
+        #expect(Param.followMs.caption(in: .putt) == Param.followMs.caption)
+        #expect(Param.rollingStart.caption(in: .full) == Param.rollingStart.caption
+                + " In a full swing or a wedge shot this is a drill: the backswing's shape is not the measured one.")
+        #expect(Param.rollingStart.caption(in: .putt) == Param.rollingStart.caption)
+        #expect(Param.release.caption == "How the downswing gathers speed at the same tempo. 0 builds it evenly; "
+                + "100 is the shape fitted to elite full swings, which arrives turning about 12% faster.")
+        #expect(Param.release.endLabels(in: .full)?.0 == "Even" && Param.release.endLabels(in: .full)?.1 == "Elite full swing")
     }
 
     @Test func theShortenedTourFinishSaysSoPastFortyLeds() {
@@ -122,8 +179,7 @@ import Foundation
         // the strip end at any reach (the full default reach is 60).
         #expect(!ThroughStyle.finishShortened(settings(.putt, through: Self.pendulum, reach: 60)))
         #expect(!ThroughStyle.finishShortened(settings(.full, through: Self.tour, reach: 60)))
-        #expect(ThroughStyle.pickerCaption(settings(.full, through: Self.tour, reach: 60)) ==
-                ThroughStyle.pendulum.caption(in: .full) + " Same stroke up to impact in every style.")
+        #expect(ThroughStyle.pickerCaption(settings(.full, through: Self.tour, reach: 60)) == Self.fullHint + " " + Self.fullMeasured)
     }
 
     @Test func noCaptionStillCallsItTheLongFinish() {
@@ -164,8 +220,32 @@ import Foundation
         #expect(StripGlyph.finishFrac(tour) < StripGlyph.finishFrac(pendulum))                     // further out
         // Shortened, the tour finish lands on LED 0: the strip end, kept clear of the edge as amber is.
         #expect(StripGlyph.finishFrac(settings(.putt, through: Self.tour, reach: 41)) == 0.03)
-        // A full swing finishes at the far strip end whatever its reach and style.
-        #expect(StripGlyph.finishFrac(settings(.full, through: Self.pendulum, reach: 30)) == 0.03)
+        // A full swing finishes where the shaft has turned B = min(90, S) past the ball, W·sin B, whatever
+        // its reach and style: the far strip end from shaft parallel on, kept clear of the edge.
+        #expect(StripGlyph.finishFrac(settings(.full, through: Self.pendulum, reach: 30)) == 0.03)   // 268°
         #expect(StripGlyph.finishFrac(settings(.full, through: Self.constant, reach: 60)) == 0.03)
+        for (deg, frac) in [(90, 0.03), (120, 0.03), (30, 0.5 - 35.75 / span), (60, 0.5 - 71.5 * sin(Double.pi / 3) / span)] {
+            var s = settings(.full, through: Self.pendulum); s.apply(deg, for: .swingDeg)
+            #expect(abs(StripGlyph.finishFrac(s) - frac) < 1e-9, "swing \(deg)")
+        }
+    }
+
+    /// Amber sits where the hero strip draws it: the reach behind the ball in a putt (as before), the
+    /// swing's top in a full swing, past the ball for a long swing, kept clear of both ends.
+    @Test func theGlyphsAmberIsTheTopOfTheBackswing() {
+        let span = Double(StrokeKinematics.ledCount - 1)
+        for reach in [0, 1, 23, 60, 71] {
+            let s = settings(.putt, through: Self.tour, reach: reach)
+            let before = min(max(0.5 + Double(reach) / span, 0.5), 0.97)          // the putt's old mapping
+            #expect(StripGlyph.amberFrac(amberLed: VisualizerModel.amberLed(s)) == before, "reach \(reach)")
+        }
+        for (deg, led) in [(268, 46), (156, 114), (207, 73), (90, 143)] {
+            var s = settings(.full, through: Self.pendulum); s.apply(deg, for: .swingDeg)
+            #expect(VisualizerModel.amberLed(s) == led, "swing \(deg)")
+        }
+        #expect(StripGlyph.amberFrac(amberLed: 46) == 0.5 + (46 - 72) / span)    // past the ball
+        #expect(StripGlyph.amberFrac(amberLed: 114) == 0.5 + (114 - 72) / span)
+        #expect(StripGlyph.amberFrac(amberLed: 143) == 0.97)
+        #expect(StripGlyph.amberFrac(amberLed: 0) == 0.03)
     }
 }

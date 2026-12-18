@@ -178,11 +178,11 @@ import Foundation
 
     @Test func theRollIsReadWithTheLocalesDecimalSeparator() {
         let us = Locale(identifier: "en_US"), de = Locale(identifier: "de_DE")
-        #expect(CalibrationEntry.roll("9.5", locale: us) == 9.5)
-        #expect(CalibrationEntry.roll(" 12 ", locale: us) == 12)
-        #expect(CalibrationEntry.roll("9,5", locale: de) == 9.5)
+        #expect(CalibrationEntry.number("9.5", locale: us) == 9.5)
+        #expect(CalibrationEntry.number(" 12 ", locale: us) == 12)
+        #expect(CalibrationEntry.number("9,5", locale: de) == 9.5)
         for junk in ["", "   ", "abc", "9 ft", "9.5.1", "--3"] {
-            #expect(CalibrationEntry.roll(junk, locale: us) == nil, "'\(junk)'")
+            #expect(CalibrationEntry.number(junk, locale: us) == nil, "'\(junk)'")
         }
     }
 
@@ -220,7 +220,7 @@ private final class SilentCues: DrillCues {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct GreenControllerTests {
+@Suite(.throwawayDefaults, .timeLimit(.minutes(1))) struct GreenControllerTests {
 
     // MARK: Harness
 
@@ -232,9 +232,7 @@ private final class SilentCues: DrillCues {
 
     /// A fresh install, or one with `configs` stored (on putt model 2) and `active` loaded.
     private func world(_ configs: [Configuration] = [], active: UUID? = nil) -> World {
-        let suite = "green-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = ThrowawayDefaults.make()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
         if !configs.isEmpty {
             defaults.set(PuttDistance.modelVersion, forKey: TempoController.Keys.puttModelVersion)

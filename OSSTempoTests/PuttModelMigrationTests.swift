@@ -168,14 +168,15 @@ import Foundation
 
 /// The launch gate in `TempoController`.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct PuttModelMigrationLaunchTests {
+@Suite(.throwawayDefaults, .timeLimit(.minutes(1))) struct PuttModelMigrationLaunchTests {
 
-    private static func freshDefaults() -> (UserDefaults, String) {
-        let suite = "test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+    /// A throwaway suite on putt model 1 whose full-swing model is already current, so only the putt
+    /// migration runs (the full-swing one has its own tests, and the combined case below sets both).
+    private static func freshDefaults() -> UserDefaults {
+        let defaults = ThrowawayDefaults.make()
         defaults.set(true, forKey: TempoController.Keys.hasPrimed)
-        return (defaults, suite)
+        defaults.set(FullModelMigration.currentVersion, forKey: TempoController.Keys.fullModelVersion)
+        return defaults
     }
 
     /// The standard presets stored, with `feet` as the active length, as a model 1 install has them.
@@ -186,14 +187,14 @@ import Foundation
     }
 
     private static func launch(_ defaults: UserDefaults, _ store: ConfigurationStore,
+                               transport: FakeTransport = FakeTransport(scenario: .normal),
                                scheduler: ManualScheduler = ManualScheduler()) -> TempoController {
-        TempoController(transport: FakeTransport(scenario: .normal), scheduler: scheduler, defaults: defaults,
+        TempoController(transport: transport, scheduler: scheduler, defaults: defaults,
                         store: store, testMode: true, now: { scheduler.date })
     }
 
     @Test func itRunsOnceAndSavesOnlyItsChange() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         Self.storePresets(defaults, active: 10)
         let putt = PuttModelMigrationTests.putt(650, 325, reach: 33)
         let full = PuttModelMigrationTests.full(through: 0)
@@ -212,9 +213,195 @@ import Foundation
         #expect(store.saveCount == 1)
     }
 
+    /// Both migrations pending at one launch: the putt rules and the full-swing rules each move their
+    /// own configuration, in one save, and both versions are recorded. Read by mode, not by position or
+    /// count, so a configuration added to the library at the same launch does not move it.
+    @Test func bothMigrationsAtOneLaunchSaveOnce() throws {
+        let defaults = Self.freshDefaults()
+        defaults.removeObject(forKey: TempoController.Keys.fullModelVersion)            // full model 2 as well
+        Self.storePresets(defaults, active: 10)
+        var full = PuttModelMigrationTests.full(through: 0)                               // 800 / 267
+        full.profile.release = 55
+        let store = FakeConfigurationStore([PuttModelMigrationTests.putt(650, 325, reach: 33), full])
+
+        let c = Self.launch(defaults, store)
+        let putt = try #require(c.configurations.first { $0.mode == .putt })
+        let swing = try #require(c.configurations.first { $0.mode == .full })
+        let puttMoved: [Int] = [putt.profile.backswingMs, putt.profile.downswingMs, putt.profile.reachLeds]
+        let fullMoved: [Int] = [swing.profile.backswingMs, swing.profile.downswingMs, swing.profile.release]
+        #expect(puttMoved == [670, 317, 31])
+        #expect(fullMoved == [842, 253, 100])
+        #expect(putt.global.throughMode == 2 && swing.global.throughMode == 2)
+        #expect(store.saveCount == 1 && store.saved == c.configurations)
+        #expect(defaults.integer(forKey: TempoController.Keys.puttModelVersion) == PuttDistance.modelVersion)
+        #expect(defaults.integer(forKey: TempoController.Keys.fullModelVersion) == FullModelMigration.currentVersion)
+        _ = Self.launch(defaults, store)                                                 // a relaunch changes nothing
+        #expect(store.saveCount == 1)
+    }
+
+    /// The first connect seeds the Putt configuration from the stick. A stick older than kinematics 2
+    /// (the first firmware with …0016 names no kin word) has not run the firmware's own version 2 rules
+    /// and will at its next reflash, so the seed takes them now (650 / 325 at release 0 becomes
+    /// 670 / 317, the pendulum the tour finish) and, being the active configuration, is applied to the
+    /// stick, so the reflashed stick is never put back on the old values. That firmware has no tour
+    /// finish and would store a 2 as constant speed, so it is sent the pendulum it plays now. A
+    /// kinematics 2 stick's 650 / 325 and pendulum are its golfer's: seeded as they are, nothing written.
+    @Test func aPuttSeededFromAStickBeforeKinematicsTwoTakesItsRules() async throws {
+        // (stick, its putt tempo, what the seed holds: back, down, through; the through the stick then
+        // plays). The third case moves only the through-swing, a global setting, which alone still has
+        // to reach the stick.
+        let cases: [(FakeTransport.Scenario, back: Int, down: Int, want: [Int], plays: Int)] = [
+            (.kin1Through, 650, 325, [670, 317, 2], 0), (.kin2NoSwing, 650, 325, [650, 325, 0], 0),
+            (.kin1Through, 700, 350, [700, 350, 2], 0),
+        ]
+        for (scenario, back, down, want, plays) in cases {
+            let migrated = want != [back, down, 0]
+            let defaults = Self.freshDefaults()
+            defaults.set(true, forKey: TempoController.Keys.hasSeeded)            // the first visit seeds nothing
+            let fake = FakeTransport(scenario: scenario)
+            fake.setStored(.backswingMs, back, for: .putt)
+            fake.setStored(.downswingMs, down, for: .putt)
+            let store = FakeConfigurationStore()
+            let c = Self.launch(defaults, store, transport: fake)
+            c.beginScan()
+            await TestSync.drain(c) { !c.state.discovered.isEmpty }
+            c.connect(FakeTransport.deviceID)
+            await TestSync.drain(c) { c.state.connection == .connected }
+            c.commit(.through, StrokeKinematics.throughPendulum)                  // the stick on the pendulum
+            c.disconnect()
+            defaults.removeObject(forKey: TempoController.Keys.hasSeeded)        // now as a first connect
+            let start = fake.receivedCommands.count
+            c.connect(FakeTransport.deviceID)
+            await TestSync.drain(c) { c.state.connection == .connected }
+            if migrated { await TestSync.drainReadBack(c) }
+
+            let putt = try #require(c.configurations.first { $0.mode == .putt }, "\(scenario)")
+            #expect(c.activeConfigID == putt.id, "\(scenario)")
+            let seeded: [Int] = [putt.profile.backswingMs, putt.profile.downswingMs, putt.global.throughMode]
+            let played: [Int] = [c.state.settings.active.backswingMs, c.state.settings.active.downswingMs,
+                                 c.state.playedSettings.global.throughMode]
+            #expect(seeded == want, "\(scenario)")
+            #expect(played == [want[0], want[1], plays], "\(scenario): the stick and the preview")
+            #expect(c.configurations.first { $0.mode == .full }?.global.throughMode == want[2], "\(scenario)")
+            let writes = fake.receivedCommands[start...].compactMap { cmd -> String? in
+                if case .write(let p, let v, _) = cmd { return "\(p):\(v)" }
+                return nil
+            }
+            if migrated {
+                #expect(writes.first == "mode:0", "\(scenario)")
+                #expect(["backswingMs:\(want[0])", "downswingMs:\(want[1])", "through:0"].allSatisfy(writes.contains),
+                        "\(writes)")
+                #expect(!writes.contains("through:2"), "\(writes)")
+            } else {
+                #expect(writes.isEmpty, "\(scenario): \(writes)")
+            }
+        }
+    }
+
+    /// A stick before kinematics 2 is sent the pendulum for the tour finish and reads it back. That 0
+    /// agrees with the 2 held: the preview shows the pendulum the stick plays, an unrelated edit saves
+    /// the configuration still on 2, and the same library sends 2 to the reflashed stick. A Pendulum
+    /// the golfer picks is theirs, and is saved as 0.
+    @Test func aTourFinishHeldForAStickBeforeKinematicsTwoSurvivesItsReadBack() async throws {
+        let defaults = Self.freshDefaults()
+        defaults.set(2, forKey: TempoController.Keys.puttModelVersion)
+        let putt = Configuration.makeDefault(mode: .putt, name: "Putt", sortIndex: 0)
+        #expect(putt.global.throughMode == StrokeKinematics.throughTour)
+        defaults.set(putt.id.uuidString, forKey: TempoController.Keys.activeConfigID)
+        let store = FakeConfigurationStore([putt])
+        let connected = { (fake: FakeTransport) async -> TempoController in
+            let c = Self.launch(defaults, store, transport: fake)
+            c.beginScan()
+            await TestSync.drain(c) { !c.state.discovered.isEmpty }
+            c.connect(FakeTransport.deviceID)
+            await TestSync.drain(c) { c.state.connection == .connected }
+            await TestSync.drainReadBack(c)
+            return c
+        }
+        let old = FakeTransport(scenario: .kin1Through)
+        let c = await connected(old)
+        #expect(old.receivedCommands.contains { if case .write(.through, 0, _) = $0 { return true }; return false })
+        #expect(c.state.settings.global.throughMode == StrokeKinematics.throughTour)
+        #expect(c.state.playedSettings.global.throughMode == StrokeKinematics.throughPendulum, "what the stick plays")
+        c.commit(.brightness, 100)
+        c.flushPendingConfigSave()
+        #expect(store.saved.first?.global.throughMode == StrokeKinematics.throughTour)
+
+        let reflashed = FakeTransport(scenario: .normal)
+        _ = await connected(reflashed)
+        let through = reflashed.receivedCommands.compactMap { cmd -> Int? in
+            if case .write(.through, let v, _) = cmd { return v }; return nil
+        }
+        #expect(through == [StrokeKinematics.throughTour])
+
+        let picked = await connected(FakeTransport(scenario: .kin1Through))
+        picked.commit(.through, ThroughStyle.value(picking: .pendulum, for: picked.state))
+        picked.flushPendingConfigSave()
+        #expect(store.saved.first?.global.throughMode == StrokeKinematics.throughPendulum)
+    }
+
+    /// The through-swing a stick is sent depends on its stroke model, so a write of it waits for the
+    /// stick's version. The connect's activation of a configuration on the tour finish, in either order
+    /// of version and sync: a stick before kinematics 2 is sent the pendulum and never the 2, the others
+    /// the 2, each exactly once, and every other write is the same in both orders.
+    @Test func theThroughSwingWaitsForTheSticksStrokeModel() async throws {
+        let sticks: [(FakeTransport.Scenario, sent: Int)] = [
+            (.kin1Through, StrokeKinematics.throughPendulum), (.kin2NoSwing, StrokeKinematics.throughTour),
+            (.normal, StrokeKinematics.throughTour),
+        ]
+        for (scenario, sent) in sticks {
+            var traces: [[String]] = []
+            for late in [false, true] {
+                let label: Comment = "\(scenario), version \(late ? "after" : "before") the sync"
+                let defaults = Self.freshDefaults()
+                defaults.set(2, forKey: TempoController.Keys.puttModelVersion)
+                let putt = Configuration.makeDefault(mode: .putt, name: "Putt", sortIndex: 0)
+                defaults.set(putt.id.uuidString, forKey: TempoController.Keys.activeConfigID)
+                let fake = FakeTransport(scenario: scenario, revisionAfterSync: late)
+                let c = Self.launch(defaults, FakeConfigurationStore([putt]), transport: fake)
+                c.beginScan()
+                await TestSync.drain(c) { !c.state.discovered.isEmpty }
+                c.connect(FakeTransport.deviceID)
+                await TestSync.drain(c) { c.state.connection == .connected }
+                await TestSync.drain(c) { c.state.stickKin != nil && c.state.pending.isEmpty }
+                let writes = fake.receivedCommands.compactMap { cmd -> String? in
+                    if case .write(let p, let v, _) = cmd { return "\(p):\(v)" }; return nil
+                }
+                #expect(writes.filter { $0.hasPrefix("through:") } == ["through:\(sent)"], label)
+                #expect(c.state.settings.global.throughMode == StrokeKinematics.throughTour, label)
+                traces.append(writes.filter { !$0.hasPrefix("through:") }.sorted())
+            }
+            #expect(traces[0] == traces[1], "\(scenario)")
+        }
+    }
+
+    /// A through-swing write waiting for the stick's version is dropped with the link: nothing is sent
+    /// on the next one but what that connect sends itself.
+    @Test func aWaitingThroughSwingWriteIsDroppedWithTheLink() async throws {
+        let defaults = Self.freshDefaults()
+        defaults.set(true, forKey: TempoController.Keys.hasSeeded)
+        let fake = FakeTransport(scenario: .kin1Through, revisionAfterSync: true)
+        let c = Self.launch(defaults, FakeConfigurationStore(), transport: fake)
+        c.beginScan()
+        await TestSync.drain(c) { !c.state.discovered.isEmpty }
+        c.connect(FakeTransport.deviceID)
+        await TestSync.drain(c) { c.state.connection == .connected }
+        #expect(c.state.stickKin == nil)
+        c.commit(.through, StrokeKinematics.throughTour)
+        let isThrough = { (cmd: BLECommand) -> Bool in if case .write(.through, _, _) = cmd { return true }; return false }
+        #expect(!fake.receivedCommands.contains(where: isThrough), "it waits")
+        c.disconnect()
+        await TestSync.drain(c) { c.state.connection == .idle }
+        let mark = fake.receivedCommands.count
+        c.connect(FakeTransport.deviceID)
+        await TestSync.drain(c) { c.state.connection == .connected }
+        await TestSync.drain(c) { c.state.stickKin != nil }
+        await TestSync.quiesce()
+        #expect(!fake.receivedCommands[mark...].contains(where: isThrough))
+    }
+
     @Test func nothingToMoveSavesNothing() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         let configs = [Configuration.makeDefault(mode: .putt, name: "Putt", sortIndex: 0)]
         let store = FakeConfigurationStore(configs)
         let c = Self.launch(defaults, store)
@@ -223,8 +410,7 @@ import Foundation
     }
 
     @Test func anInstallAlreadyOnModelTwoIsNotMigrated() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         defaults.set(2, forKey: TempoController.Keys.puttModelVersion)
         let chosen = [PuttModelMigrationTests.putt(650, 325, reach: 33)]       // chosen on model 2
         let store = FakeConfigurationStore(chosen)
@@ -234,8 +420,7 @@ import Foundation
 
     /// Pendulum (and 650 / 325) chosen after the migration are the golfer's: a relaunch keeps them.
     @Test func aPendulumChosenAfterTheMigrationSurvivesARelaunch() async {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         Self.storePresets(defaults, active: 10)
         let store = FakeConfigurationStore([PuttModelMigrationTests.putt(650, 325, reach: 33)])
         let scheduler = ManualScheduler()
@@ -271,8 +456,7 @@ import Foundation
     /// so the migration moves that follower to model 2's 10 ft at its new tempo, and the list is
     /// stored so the length survives the next launch too.
     @Test func anUpgradeWithNoStoredLengthsFindsTheFollowedLengthAndMigratesIt() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         let putt = PuttModelMigrationTests.putt(650, 325, reach: 33)
         let full = PuttModelMigrationTests.full(through: 0)
         Self.storeLostActiveLength(defaults, activeConfig: putt.id)
@@ -296,8 +480,7 @@ import Foundation
 
     /// A full-swing configuration active: the first putt configuration says which length was followed.
     @Test func withAFullSwingActiveTheFirstPuttConfigurationNamesTheLength() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         let full = PuttModelMigrationTests.full(through: 0)
         let putt = PuttModelMigrationTests.putt(650, 325, reach: 41, sortIndex: 1)   // model 1's 15 ft
         #expect(PuttDistance.legacySuggestedReachLeds(feet: 15, downswingMs: 325) == 41)
@@ -311,8 +494,7 @@ import Foundation
 
     /// A length that is no standard length's model 1 suggestion was the golfer's own: it stays, on 5 ft.
     @Test func anUpgradeWhoseLengthMatchesNoStandardLengthIsLeftAlone() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         #expect(!PuttDistance.standardFeet.contains { PuttDistance.legacySuggestedReachLeds(feet: $0, downswingMs: 325) == 36 })
         let putt = PuttModelMigrationTests.putt(650, 325, reach: 36)
         Self.storeLostActiveLength(defaults, activeConfig: putt.id)
@@ -330,8 +512,7 @@ import Foundation
     }
 
     @Test func anEmptyFirstLaunchWritesNoFile() {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         let dir = Self.scratchDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("configurations.json")
@@ -345,8 +526,7 @@ import Foundation
     /// A configuration saved before the through-swing style existed played constant speed: it decodes
     /// as 1, the migration leaves it there, and the file is not rewritten.
     @Test func aConfigurationWithNoThroughStyleDecodesAsConstantSpeedAndIsNotRewritten() throws {
-        let (defaults, suite) = Self.freshDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = Self.freshDefaults()
         Self.storePresets(defaults, active: 10)
         let dir = Self.scratchDir()
         defer { try? FileManager.default.removeItem(at: dir) }

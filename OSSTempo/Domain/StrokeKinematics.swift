@@ -2,10 +2,11 @@
 //  StrokeKinematics.swift
 //  OSSTempo
 //
-//  A pure port of the firmware stroke animation (`tempo_trainer/stroke_kinematics.h`, kinematics 2).
-//  `position(at:)` returns the comet's NORMALIZED offset from center, where ±1 == HALF (71 LEDs
-//  from center). To render to an LED index: `index = center + normalized * half`, which
-//  reproduces the firmware `CENTER + off` exactly (center = 71.5, half = 71).
+//  A pure port of the firmware stroke animation (`tempo_trainer/stroke_kinematics.h`): the putt of
+//  kinematics 2 and the full swing of kinematics 3. `position(at:)` returns the comet's NORMALIZED
+//  offset from center, where ±1 == HALF (71 LEDs from center). To render to an LED index:
+//  `index = center + normalized * half`, which reproduces the firmware's LED (center = 71.5,
+//  half = 71).
 //
 //  Time layout per cycle (both modes):
 //    [0, getReady)          get-ready countdown — comet rests at center (impact pulses);
@@ -13,10 +14,10 @@
 //    [getReady, …)          the stroke (mode-specific segments)
 //    … hold … rest          finish hold, then dark rest, then repeat
 //
-//  The putt's durations are the stick's to the millisecond and its positions agree to 1e-3 LED,
-//  checked against the firmware's own output (OSSTempoTests/putt_kinematics_golden.csv). The full
-//  swing's legs and follow-through are the stick's to the millisecond too (`fullLegs`, pinned by
-//  exhaustive checksums in FullSwingKinematicsTests); its positions are Double on those legs.
+//  Durations are the stick's to the millisecond in both modes: float32 reference arithmetic, pinned
+//  by the firmware's exhaustive checksums (PuttKinematicsParityTests, FullSwingKinematicsTests).
+//  Positions are Double and agree with the firmware's golden output to 1e-3 LED
+//  (OSSTempoTests/putt_kinematics_golden.csv, full_kinematics_golden.csv).
 //
 
 import Foundation
@@ -31,24 +32,19 @@ nonisolated enum StrokeKinematics {
     static let cmPerLed = 100.0 / Double(ledCount)
 
     /// The stroke this file plays: firmware `KINEMATICS_VERSION`, which the stick reports as the
-    /// "kin<N>" token in its Firmware Revision and the golden CSV carries on its first line.
-    static let kinematicsVersion = 2
+    /// "kin<N>" token in its Firmware Revision. A stick on an earlier version still plays the modes
+    /// whose stroke has not changed since (below).
+    static let kinematicsVersion = 3
+
+    /// The first kinematics version that played each mode's current stroke (firmware
+    /// `KIN_PUTT_SINCE`, `KIN_FULL_SINCE`, `KIN_WEDGE_SINCE`). Each golden CSV's first line is its
+    /// mode's value, so a version bump for one mode leaves the other's file, and its pin, unchanged.
+    static let puttKinematicsSince = 2
+    static let fullKinematicsSince = 3
+    static let wedgeKinematicsSince = 3
 
     /// CENTER as the firmware holds it, a float32 (71.5 exactly), for the putt's reference arithmetic.
     private static let centerF = Float(ledCount - 1) / 2
-
-    // MARK: Easing (firmware parity)
-
-    /// Zero velocity at both ends — used at turnarounds.
-    static func easeInOut(_ p: Double) -> Double { 0.5 - 0.5 * cos(p * .pi) }
-
-    /// Drop-to-impact shape: blends free pendulum (release 0) → late lag (release 1).
-    /// Both ends start at zero velocity and reach 1 at impact, so tempo is unchanged.
-    static func dropEase(_ p: Double, release01: Double) -> Double {
-        let pendular = 1.0 - cos(p * .pi / 2.0)
-        let lag = p * p * p * p
-        return pendular + (lag - pendular) * release01
-    }
 
     // MARK: Putt (kinematics 2) — what tour players' strokes measure
     //
@@ -94,16 +90,20 @@ nonisolated enum StrokeKinematics {
 
     // MARK: Through-swing style (…0016) — identical up to impact, differs only after it
     //
-    // Every style leaves the ball at exactly the speed the downswing arrived with.
-    //   0 pendulum   the downswing's last leg mirrored through the ball: it takes that leg's time
-    //                and comes to rest `reach` past the ball (the full swing: at the far strip end)
+    // Putt: every style leaves the ball at exactly the speed the downswing arrived with.
+    //   0 pendulum   the downswing mirrored through the ball: it takes the downswing's time and
+    //                comes to rest `reach` past the ball
     //   1 constant   holds impact speed all the way to the same finish, so it gets there sooner
-    //   2 tour       putt only: coasts through the ball at impact speed, then slows to rest
+    //   2 tour       the default: coasts through the ball at impact speed, then slows to rest
     //                `tourLengthFactor` × the backswing past it, taking `tourTimeFactor` × the
     //                downswing (`tourEase`). Length and time shrink together by `tourScale` when the
     //                finish would run off the strip, which keeps the exit speed; the finish then lands
-    //                exactly on LED 0. The full swing already finishes at the strip end, so there it
-    //                plays as the pendulum.
+    //                exactly on LED 0.
+    // Full swing: the shaft turns B = min(90, S) degrees past the ball and holds there (LED 0 for a
+    // swing that reached shaft parallel).
+    //   0 and 2      the measured finish: the head leaves impact at rho times its arrival speed (the
+    //                collision) and slows (`swingFollowEase`)
+    //   1 constant   it leaves at its arrival speed and the shaft keeps that rate to the finish
     static let throughPendulum = 0
     static let throughConstant = 1
     static let throughTour = 2
@@ -153,40 +153,223 @@ nonisolated enum StrokeKinematics {
         return lam + (1.0 - lam) * (1.0 - puttDownEase(1.0 - q, release01: release01))
     }
 
-    /// Full-swing through-swing progress 0…1 (the firmware's inline expression in `positionAt`, the
-    /// web page's `throughEase`). `downEaseAtMirror` is the last downswing leg's ease evaluated at
-    /// `1 − p`: played backwards from impact, that leg is the pendulum through-swing, which the tour
-    /// finish plays as here.
-    static func fullThroughEase(_ p: Double, downEaseAtMirror: Double, _ s: TempoSettings) -> Double {
-        s.global.throughMode == throughConstant ? p : 1.0 - downEaseAtMirror
+    // MARK: Full swing (kinematics 3) — the club's on-plane angle beta, projected onto the strip
+    //
+    // beta is in degrees: 0 at address and impact, 90 the shaft parallel to the ground, 180 the shaft
+    // pointing up. The top of the backswing is the swing length S (`Profile.swingDeg`). A lever on a
+    // plane that contains the target line projects onto it as W sin(beta), W = 71.5 LEDs, so the
+    // club's widest backward excursion lands on the strip end, LED 143, whatever the club.
+    //
+    //   backswing   beta = S E(s), E the putt's matched-deceleration ease with a top deceleration d
+    //               that grows with the swing (`swingBackD`); drawn at CENTER + W p(beta)
+    //   top         beta = S for topHoldMs
+    //   downswing   beta = S (1 − H(s, r)), H uniform acceleration at release 0, the fit to elite full
+    //               swings at release 100 (`swingDownEase`); drawn at CENTER + W p(beta) above shaft
+    //               parallel and CENTER + W q(beta) at and below it (`swingProjectDown`)
+    //   follow      the shaft turns B = min(90, S) past the ball (`throughPendulum` above); drawn at
+    //               CENTER − W sin(beta), then held there
+    //
+    //   p(beta) = sin beta up to 90, A sin beta + (1 − A) past it (A = 0.68: the hands carry the head
+    //             back over the ball); q(beta) = (1 − c) sin beta + c sin⁵ beta, where c is the
+    //             release law (`swingC`): at impact the club turns faster than the arms.
+    //
+    // ARITHMETIC. The stroke's parameters (c, rho, kk, d, sigma) are float32 functions written in the
+    // firmware's operation order, so the durations built from them (`followDurationMs`, `rollLegMs`)
+    // are the stick's to the millisecond: Float operands, each operation rounded on its own (no fma,
+    // no `addingProduct`, no Double intermediate), truncated with `Int(_:)`. The positions are Double
+    // from those parameters, in the header's expression order, with Foundation's `sin` and π / 180,
+    // as the web page draws them; sin⁵ is ((((x·x)·x)·x)·x) from one `sin`, never `pow`.
+
+    /// The strip end's distance from the ball's centre, in LEDs: CENTER ± W are LED 143 and LED 0.
+    static let swingW = Double(ledCount - 1) - center            // 71.5
+    /// The arc past shaft parallel (the lever model's prior; no data tests it).
+    static let swingA = 0.68
+    private static let radPerDeg = Double.pi / 180
+    /// Degrees per radian as the firmware holds it (`KIN_DEG_PER_RAD`), for the rolling approach's time.
+    private static let degPerRadF: Float = 57.29578
+    /// The release law at and past the driver's 268°. q(beta) keeps its speed peak at impact only
+    /// while c < 1/5.
+    static let swingCMax: Float = 0.192
+    /// 2 − K, with K = 1.23 fitted to Healy's 0.07 s from contact to shaft parallel (5-iron).
+    private static let followKD: Float = 0.77
+
+    /// The swing length as every reader plays it (firmware `clampSwing`): 1...300, so a zero plays as 1.
+    static func clampSwing(_ swingDeg: Int) -> Int { swingDeg.clamped(to: Param.swingDeg.clampRange) }
+
+    /// The release law c(S), firmware `swingC`: 0 up to 181° (chips and pitches are one lever), 0.030
+    /// at the pitching wedge's 247°, 0.087 at the 5-iron's 257°, 0.192 from the driver's 268° on, linear
+    /// between. In Full swing the swing length stands for the club; in the Wedge shot every swing is a
+    /// wedge, so c holds at 0.030 past 247°.
+    static func swingC(_ S: Float, mode: Mode) -> Float {
+        if S <= 181 { return 0 }
+        if S < 247 { return 0.030 * ((S - 181) / 66) }
+        if mode == .wedge { return 0.030 }
+        if S < 257 { return 0.030 + 0.057 * ((S - 247) / 10) }
+        if S < 268 { return 0.087 + 0.105 * ((S - 257) / 11) }
+        return swingCMax
     }
 
-    // MARK: Full swing legs (reference arithmetic)
-
-    /// The full swing's four legs in whole milliseconds: the backswing's run out to the far (red) end
-    /// and back in to the top, the downswing's run back out to the far end and its last leg in to the
-    /// ball, which is the one that arrives at impact.
-    struct FullLegs: Equatable, Sendable {
-        let bOut: Int, bIn: Int, dBack: Int, dDown: Int
+    /// Head-speed retention through the collision, firmware `swingRho`: driver 0.68, pitching wedge
+    /// and shorter 0.85, linear between; the Wedge shot keeps 0.85 for every swing.
+    static func swingRho(_ S: Float, mode: Mode) -> Float {
+        mode == .wedge ? 0.85 : (S <= 247 ? 0.85 : (S >= 268 ? 0.68 : 0.85 - 0.17 * ((S - 247) / 21)))
     }
 
-    /// The full swing's legs as the stick splits them (`positionAt`, `followDurFor`, `rollLegMs`): the
-    /// backswing and the downswing in proportion to the LED distances, the first leg of each
-    /// truncated to whole ms and the other taking the rest. Reference arithmetic, float32 in the
-    /// firmware's order (dOut, dIn and their sum are exact; each quotient and product rounds on its
-    /// own), checked exhaustively in FullSwingKinematicsTests. A reach the clamp keeps out (at or past
-    /// the far end) splits nothing off rather than trapping on a non-finite share.
-    static func fullLegs(_ p: Profile) -> FullLegs {
-        let far = Float(ledCount - 1)
-        let dOut: Float = far - centerF                              // ball → far end, 71.5
-        let dIn: Float = far - (centerF + Float(p.reachLeds))       // top → far end
-        let sum: Float = dIn + dOut
-        guard sum > 0 else { return FullLegs(bOut: 0, bIn: p.backswingMs, dBack: 0, dDown: p.downswingMs) }
-        let outShare: Float = dOut / sum, inShare: Float = dIn / sum
-        let backOut: Float = Float(p.backswingMs) * outShare
-        let downBack: Float = Float(p.downswingMs) * inShare
-        let bOut = Int(backOut), dBack = Int(downBack)
-        return FullLegs(bOut: bOut, bIn: p.backswingMs - bOut, dBack: dBack, dDown: p.downswingMs - dBack)
+    /// The downswing's impact angular rate over its average: 2 at release 0, 2.25 at release 1.
+    static func swingSigma(_ release01: Float) -> Float { 2 + 0.25 * release01 }
+
+    /// The follow-through's starting slope kk = 2 − 0.77 B / 90, firmware `swingFollowKK`.
+    static func swingFollowKK(_ B: Float) -> Float { 2 - followKD * (B / 90) }
+
+    /// The backswing's top deceleration d (units of S / T_b²), firmware `swingBackD`: 6 below 133°,
+    /// rising through the pitching wedge's 9.40 at 247°, at most 12 (the ease's monotonic limit).
+    static func swingBackD(_ S: Float) -> Float {
+        S < 133 ? 6 : (S < 247 ? 6 + (S - 133) * (3.4 / 114) : Float.minimum(12, 9.40 + 0.095 * (S - 247)))
+    }
+
+    /// Downswing progress H(s, r) = s² + r (s³ (1 + 0.75 s − 0.75 s²) − s²), firmware `swingDownEase`.
+    static func swingDownEase(_ s: Double, release01 r: Double) -> Double {
+        let s2 = s * s
+        return s2 + r * ((s2 * s) * ((1 + 0.75 * s) - 0.75 * s2) - s2)
+    }
+
+    /// Follow-through progress kk s + (1 − kk) s²: slope kk at impact, 2 − kk at the end.
+    static func swingFollowEase(_ s: Double, kk: Double) -> Double { kk * s + (1 - kk) * (s * s) }
+
+    /// p(beta): the backswing's and the top's projection onto the strip, firmware `swingProject`.
+    static func swingProject(_ beta: Double) -> Double {
+        let x = sin(beta * radPerDeg)
+        return beta <= 90 ? x : swingA * x + (1 - swingA)
+    }
+
+    /// The downswing's projection: p above shaft parallel, q at and below it, firmware `swingProjectDown`.
+    static func swingProjectDown(_ beta: Double, c: Double) -> Double {
+        if beta > 90 { return swingProject(beta) }
+        let x = sin(beta * radPerDeg)
+        return (1 - c) * x + c * ((((x * x) * x) * x) * x)
+    }
+
+    /// The segment of the swing's cycle, firmware `SwingSeg`.
+    enum SwingSegment: Sendable { case ready, leadIn, backswing, top, downswing, follow, hold }
+
+    /// Where the swing is at one instant: the segment and the club angle there (the angle past the
+    /// ball in `follow` and `hold`; 0 in `ready` and `leadIn`).
+    struct SwingPhase: Equatable, Sendable {
+        let segment: SwingSegment
+        let beta: Double
+    }
+
+    /// The swing's one segment walk, firmware `fullPhaseAt`, at `u` ms into the cycle. `followMs` is
+    /// `followDurationMs` for this profile, mode and `g.throughMode`. Position, direction and level
+    /// all read it, so they cannot disagree about where a segment ends. Every division is behind a
+    /// `t < T` test with t ≥ 0, so a zero duration is skipped, never divided by.
+    static func fullPhase(atMs u: Double, _ p: Profile, _ g: GlobalSettings, followMs fd: Int) -> SwingPhase {
+        let S = Double(clampSwing(p.swingDeg))
+        let getReady = Double(g.getReadyMs)
+        if inLeadIn(ms: u, leadIn: leadInMs(leg: swingRollLegMs(p), g), g) { return SwingPhase(segment: .leadIn, beta: 0) }
+        if u < getReady { return SwingPhase(segment: .ready, beta: 0) }
+        var t = u - getReady
+        let back = Double(p.backswingMs)
+        if t < back {
+            let s = t / back
+            let progress = g.startMode == startRolling ? rollEase(s)
+                                                       : puttBackEase(s, topDecel: Double(swingBackD(Float(S))))
+            return SwingPhase(segment: .backswing, beta: S * progress)
+        }
+        t -= back
+        let top = Double(p.topHoldMs)
+        if t < top { return SwingPhase(segment: .top, beta: S) }
+        t -= top
+        let down = Double(p.downswingMs)
+        if t < down {
+            return SwingPhase(segment: .downswing, beta: S * (1 - swingDownEase(t / down, release01: Double(p.release) / 100)))
+        }
+        t -= down
+        let B = min(90, S)
+        if t < Double(fd) {
+            let s = t / Double(fd)
+            let progress = g.throughMode == throughConstant ? s : swingFollowEase(s, kk: Double(swingFollowKK(Float(B))))
+            return SwingPhase(segment: .follow, beta: B * progress)
+        }
+        return SwingPhase(segment: .hold, beta: fd > 0 ? B : 0)          // follow-through off: held on the ball
+    }
+
+    /// The swing's head position as an LED index (0...143) at `u` ms, firmware `fullPositionAt`.
+    static func fullPosition(atMs u: Double, _ p: Profile, _ g: GlobalSettings, mode: Mode, followMs fd: Int) -> Double {
+        let phase = fullPhase(atMs: u, p, g, followMs: fd)
+        switch phase.segment {
+        case .leadIn:                         // steady from LED 0, meeting the ball as the backswing starts
+            return center - swingW * ((Double(g.getReadyMs) - u) / Double(swingRollLegMs(p)))
+        case .backswing, .top:
+            return center + swingW * swingProject(phase.beta)
+        case .downswing:
+            let c = Double(swingC(Float(clampSwing(p.swingDeg)), mode: mode))
+            return center + swingW * swingProjectDown(phase.beta, c: c)
+        case .follow, .hold:
+            return center - swingW * sin(phase.beta * radPerDeg)
+        case .ready:
+            return center
+        }
+    }
+
+    /// The swing's travel direction for a phase, firmware `swingDirOf`: p rises with beta below 90°
+    /// and above 270° and falls between, so the sign follows beta's quadrant; at exactly 90° or 270°
+    /// it is the direction about to be taken.
+    static func swingDirection(_ phase: SwingPhase) -> Int {
+        switch phase.segment {
+        case .leadIn:    return 1
+        case .backswing: return (phase.beta < 90 || phase.beta >= 270) ? 1 : -1
+        case .downswing: return (phase.beta <= 90 || phase.beta > 270) ? -1 : 1
+        case .follow:    return -1
+        case .ready, .top, .hold: return 0
+        }
+    }
+
+    /// The swing's follow-through in whole ms, firmware `followDurFor` in a swing mode. The shaft
+    /// arrives at omega = sigma S / T_d and turns B = min(90, S) after impact; the head arrives at
+    /// (1 − c) omega W.
+    ///     measured (0, 2)   leaves at rho (1 − c) omega, eases with slope kk:  kk B T_d / (rho (1 − c) sigma S)
+    ///     constant (1)      keeps (1 − c) omega:                                  B T_d / ((1 − c) sigma S)
+    /// Reference arithmetic; `Float.minimum` is the firmware's `fminf`.
+    private static func swingFollowDurationMs(_ p: Profile, mode: Mode, throughMode: Int) -> Int {
+        let S = Float(clampSwing(p.swingDeg)), B = Float.minimum(90, S)
+        let release01 = Float(p.release) / 100
+        let sigma = swingSigma(release01), oneMinusC = 1 - swingC(S, mode: mode)
+        let num: Float, den: Float
+        if throughMode == throughConstant {
+            num = B * Float(p.downswingMs)
+            den = (oneMinusC * sigma) * S
+        } else {
+            let rho = swingRho(S, mode: mode), kk = swingFollowKK(B)
+            num = (kk * B) * Float(p.downswingMs)
+            den = ((rho * oneMinusC) * sigma) * S
+        }
+        return Int(num / den)
+    }
+
+    /// The rolling start's approach in the swing modes, firmware `swingRollLegMs`: it holds the speed
+    /// the rolling backswing leaves the ball with, S / T_b degrees per ms, so it takes T_b (180 / π) / S
+    /// ms from LED 0 (286478 ms at S 1, T_b 5000). Reference arithmetic.
+    static func swingRollLegMs(_ p: Profile) -> Int {
+        max(1, Int((Float(p.backswingMs) * degPerRadF) / Float(clampSwing(p.swingDeg))))
+    }
+
+    /// The LED the top of a full swing of `swingDeg` projects onto, on the ball's LED for S 207-208.
+    static func swingTopLed(_ swingDeg: Int) -> Int {
+        Int((center + swingW * swingProject(Double(clampSwing(swingDeg)))).rounded())
+    }
+
+    /// The top of the backswing's LED, where the amber marker goes, firmware `amberIdxFor`. Full
+    /// swing: where the swing length lands; a top that rounds onto the ball's LED (S 207-208) moves
+    /// one LED away from the target, so the ball stays green. Putt: the reach behind the ball.
+    static func amberLed(_ p: Profile, mode: Mode) -> Int {
+        switch mode {
+        case .putt:
+            return Int((center + Double(p.reachLeds)).rounded())
+        case .full, .wedge:
+            let ball = Int(center.rounded()), top = swingTopLed(p.swingDeg)
+            return top == ball ? ball + 1 : top
+        }
     }
 
     // MARK: Time units
@@ -197,79 +380,93 @@ nonisolated enum StrokeKinematics {
     /// (0.33 for 330 ms) compares as the whole number the stick compares.
     private static func ms(_ t: TimeInterval) -> Double { (t * 1e9).rounded() / 1e6 }
 
+    /// `t` wrapped into one cycle, in seconds; nil for an empty cycle.
+    private static func wrapped(_ t: TimeInterval, _ s: TempoSettings) -> TimeInterval? {
+        let cycle = cycleDuration(s)
+        guard cycle > 0 else { return nil }
+        var tt = t.truncatingRemainder(dividingBy: cycle)
+        if tt < 0 { tt += cycle }
+        return tt
+    }
+
     // MARK: Rolling start (…0018) — how the comet arrives for the backswing
     //
-    // With a rolling start the first leg of the backswing (the whole putt backswing; the full
-    // swing's run out to the red extent) covers its distance D in time T as D·rollEase(t/T), with
-    // rollEase(s) = s + s² − s³: it leaves the green dot at speed D/T and slows to rest at the end
-    // of the leg. The comet approaches at exactly that speed, held constant, so it rolls through
-    // the dot with no pause and no change of speed. Coming from D away on the target side takes T,
-    // a full backswing leg. The approach overlays the end of the get-ready countdown and never
-    // lengthens the cycle; a shorter countdown shows only the last part of it.
+    // With a rolling start the backswing's progress becomes rollEase(s) = s + s² − s³: it leaves the
+    // green dot at the speed of its first leg's average and slows to rest at the top. For the putt
+    // that leg is the whole backswing over the reach; for the full swing it is the club angle, which
+    // leaves the ball at S / T_b degrees per ms. The comet approaches from the target side at exactly
+    // that speed, held constant, so it rolls through the dot with no pause and no change of speed:
+    // from the reach away (putt, taking one backswing) or from LED 0 (full swing, `swingRollLegMs`).
+    // The approach overlays the end of the get-ready countdown and never lengthens the cycle; a
+    // shorter countdown shows only the last part of it.
 
     /// 0 = standing: the comet appears on the ball as the backswing begins. 1 = rolling: it first
     /// rolls in from the target side and straight through the ball without stopping.
     static let startRolling = 1
 
-    /// Progress 0…1 of the backswing's first leg with a rolling start: it leaves the ball already
-    /// moving (slope 1, the leg's average speed) and slows to rest at the end of the leg (slope 0).
-    /// Firmware `rollEase`.
+    /// Progress 0…1 of the backswing with a rolling start: it leaves the ball already moving (slope
+    /// 1) and slows to rest at the top (slope 0). Firmware `rollEase`.
     static func rollEase(_ p: Double) -> Double { p + p * p - p * p * p }
 
     private static func isRolling(_ s: TempoSettings) -> Bool { s.global.startMode == startRolling }
 
-    /// The backswing's first leg in whole milliseconds — firmware `rollLegMs`, truncation included:
-    /// the whole backswing for a putt, the run out to the red extent for a full swing.
+    /// The approach's time in whole milliseconds — firmware `rollLegMs`, truncation included: the
+    /// whole backswing for a putt, `swingRollLegMs` for a full swing.
     static func rollLegMs(_ s: TempoSettings) -> Int {
-        s.mode == .full ? fullLegs(s.active).bOut : s.active.backswingMs
+        s.mode.isSwing ? swingRollLegMs(s.active) : s.active.backswingMs
     }
 
-    /// The distance that leg covers, in LEDs: the putt's reach, or centre to the red extent.
+    /// The distance the approach covers, in LEDs: the putt's reach, or centre to LED 0.
     static func rollLegLeds(_ s: TempoSettings) -> Double {
-        s.mode == .full ? Double(ledCount - 1) - center : Double(s.active.reachLeds)
+        s.mode.isSwing ? swingW : Double(s.active.reachLeds)
     }
 
     /// How long before the backswing the rolling-start comet is on its way in, in whole
-    /// milliseconds — firmware `leadInMs`: the whole of the first leg's time, clipped to the
-    /// get-ready countdown it overlays.
-    static func leadInMs(_ s: TempoSettings) -> Int {
-        guard isRolling(s) else { return 0 }
-        return min(rollLegMs(s), s.global.getReadyMs)
+    /// milliseconds — firmware `leadInMs`: the whole approach, clipped to the get-ready countdown
+    /// it overlays.
+    static func leadInMs(_ s: TempoSettings) -> Int { leadInMs(leg: rollLegMs(s), s.global) }
+
+    private static func leadInMs(leg: Int, _ g: GlobalSettings) -> Int {
+        g.startMode == startRolling ? min(leg, g.getReadyMs) : 0
     }
 
     /// `leadInMs` in seconds.
     static func leadInDuration(_ s: TempoSettings) -> TimeInterval { sec(leadInMs(s)) }
 
+    /// Firmware `inLeadIn`, `u < getReadyMs && (getReadyMs − u) <= leadInMs`, at `u` ms into the cycle.
+    private static func inLeadIn(ms u: Double, leadIn: Int, _ g: GlobalSettings) -> Bool {
+        let getReady = Double(g.getReadyMs)
+        return u < getReady && getReady - u <= Double(leadIn)
+    }
+
     /// True while the rolling-start comet is approaching the ball, for a time already wrapped
-    /// into one cycle. Firmware `inLeadIn`, `u < getReadyMs && (getReadyMs − u) <= leadInMs`, in ms.
+    /// into one cycle.
     private static func inLeadIn(_ tt: TimeInterval, _ s: TempoSettings) -> Bool {
-        let u = ms(tt), getReady = Double(s.global.getReadyMs)
-        return u < getReady && getReady - u <= Double(leadInMs(s))
+        inLeadIn(ms: ms(tt), leadIn: leadInMs(s), s.global)
     }
 
     /// True while the rolling-start comet is approaching the ball at cycle time `t`. The comet
     /// travels toward the backswing side throughout, which callers drawing a tail need to know
     /// from here: a finite difference is wrong at the instant the approach begins.
     static func isLeadIn(at t: TimeInterval, _ s: TempoSettings) -> Bool {
-        let cycle = cycleDuration(s)
-        guard cycle > 0 else { return false }
-        var tt = t.truncatingRemainder(dividingBy: cycle)
-        if tt < 0 { tt += cycle }
+        guard let tt = wrapped(t, s) else { return false }
         return inLeadIn(tt, s)
     }
 
     /// Follow-through duration in whole milliseconds — firmware `followDurMs`, truncation included.
     ///
-    /// The comet always leaves impact at exactly the speed it arrived with: no hitch at the ball.
-    /// So the time follows from the downswing rather than being a setting:
+    /// The speed the comet leaves impact with is fixed by the speed it arrived with: all of it for
+    /// the putt (no hitch at the ball) and in the full swing's constant style, rho times it in the
+    /// full swing's measured finish (the collision). So the time follows from the downswing rather
+    /// than being a setting:
     ///
     ///     putt (the whole downswing arrives at impact, slope sigma = 2 + 2·release):
     ///       pendulum   followDur = downswing                         finish = reach
     ///       constant   followDur = downswing / sigma                 finish = reach
     ///       tour       followDur = (downswing × 1.59) × tourScale    finish = tourFinishLeds
-    ///     full swing (only the last leg, far end → ball, arrives; slope π/2 blending to 4 at release 1):
-    ///       pendulum, tour   followDur = that leg
-    ///       constant         followDur = that leg / slope
+    ///     full swing (`swingFollowDurationMs`):
+    ///       measured (pendulum, tour)   kk B T_d / (rho (1 − c) sigma S)    finish = B past the ball
+    ///       constant                    B T_d / ((1 − c) sigma S)
     ///
     /// `followMs` (000d) therefore no longer sets a time. It is only the on/off: 0 = no follow-through.
     static func followDurationMs(_ s: TempoSettings) -> Int {
@@ -293,16 +490,8 @@ nonisolated enum StrokeKinematics {
             default:
                 ms = p.downswingMs
             }
-        case .full:
-            let leg = fullLegs(p).dDown                          // the last leg, far end → ball
-            if throughMode == throughConstant {
-                let base = Float(Double.pi / 2)                  // the firmware's (float)(KIN_PI / 2.0)
-                let release01: Float = Float(p.release) / 100
-                let slope: Float = base + (4 - base) * release01
-                ms = Int(Float(leg) / slope)
-            } else {
-                ms = leg
-            }
+        case .full, .wedge:
+            ms = swingFollowDurationMs(p, mode: mode, throughMode: throughMode)
         }
         return max(1, ms)
     }
@@ -311,7 +500,7 @@ nonisolated enum StrokeKinematics {
     /// is a full-swing segment: the putt never plays one, so it is not in the putt's stroke.
     static func strokeMs(_ s: TempoSettings) -> Int {
         let p = s.active
-        let top = s.mode == .full ? p.topHoldMs : 0
+        let top = s.mode.isSwing ? p.topHoldMs : 0
         return p.backswingMs + top + p.downswingMs + followDurationMs(s)
     }
 
@@ -328,15 +517,15 @@ nonisolated enum StrokeKinematics {
     /// Full visual cycle: get-ready countdown + stroke + finish hold + rest.
     static func cycleDuration(_ s: TempoSettings) -> TimeInterval { sec(cycleMs(s) + s.global.restMs) }
 
-    // MARK: Position
+    // MARK: Position, direction, level
 
     /// Normalized comet offset at cycle time `t` (seconds). Loops over `cycleDuration`.
     static func position(at t: TimeInterval, _ s: TempoSettings) -> Double {
-        let cycle = cycleDuration(s)
-        guard cycle > 0 else { return 0 }
-        var tt = t.truncatingRemainder(dividingBy: cycle)
-        if tt < 0 { tt += cycle }
-
+        guard let tt = wrapped(t, s) else { return 0 }
+        if s.mode.isSwing {
+            let led = fullPosition(atMs: ms(tt), s.active, s.global, mode: s.mode, followMs: followDurationMs(s))
+            return (led - center) / half
+        }
         let getReady = sec(s.global.getReadyMs)
         // Lead-in: a steady approach at the speed the rolling backswing leaves the green dot with.
         if inLeadIn(tt, s) {
@@ -345,48 +534,60 @@ nonisolated enum StrokeKinematics {
             return -(rollLegLeds(s) / half) * ((Double(s.global.getReadyMs) - ms(tt)) / Double(leg))
         }
         if tt < getReady { return 0 }                // get-ready countdown: comet rests at center
-        return strokeOffset(tt - getReady, s)
+        return puttOffset(tt - getReady, s)
     }
 
-    /// Offset at stroke-local time `ts` (0 = the backswing begins).
-    private static func strokeOffset(_ ts: TimeInterval, _ s: TempoSettings) -> Double {
-        switch s.mode {
-        case .putt: return puttOffset(ts, s)
-        case .full: return fullOffset(ts, s)
-        }
+    /// Travel direction at cycle time `t`, firmware `strokeDirAt`: +1 toward LED 143 (away from the
+    /// target), −1 toward LED 0, 0 still. Read from the segment, not from a frame difference, so it is
+    /// definite at the cycle start, on boundaries and at turnarounds.
+    static func strokeDir(at t: TimeInterval, _ s: TempoSettings) -> Int {
+        guard let tt = wrapped(t, s) else { return 0 }
+        var u = ms(tt)
+        if s.mode.isSwing { return swingDirection(fullPhase(atMs: u, s.active, s.global, followMs: followDurationMs(s))) }
+        if inLeadIn(tt, s) { return 1 }                       // approaching in the backswing direction
+        let p = s.active
+        if u < Double(s.global.getReadyMs) { return 0 }
+        u -= Double(s.global.getReadyMs)
+        if u < Double(p.backswingMs) { return 1 }
+        u -= Double(p.backswingMs)
+        if u < Double(p.downswingMs) { return -1 }
+        u -= Double(p.downswingMs)
+        return u < Double(followDurationMs(s)) ? -1 : 0
+    }
+
+    /// The comet's brightness 0...255 at cycle time `t`, firmware `cometLevelAt`: `dim` while the club
+    /// is above shaft parallel (backswing, top and downswing with beta > 90°), full in the hitting
+    /// zone and everywhere in the putt.
+    static func cometLevel(at t: TimeInterval, _ s: TempoSettings, dim: Int) -> Int {
+        guard s.mode.isSwing, let tt = wrapped(t, s) else { return 255 }
+        let phase = fullPhase(atMs: ms(tt), s.active, s.global, followMs: followDurationMs(s))
+        let club = phase.segment == .backswing || phase.segment == .top || phase.segment == .downswing
+        return club && phase.beta > 90 ? dim : 255
+    }
+
+    /// The top flash at cycle time `t`, firmware `topFlashAt`: lit for `flashMs` from the instant the
+    /// backswing reaches the top, in the full swing; never when `flashMs` is 0.
+    static func topFlash(at t: TimeInterval, _ s: TempoSettings, flashMs: Int) -> Bool {
+        guard s.mode.isSwing, flashMs > 0, let tt = wrapped(t, s) else { return false }
+        let u = ms(tt), top = Double(s.global.getReadyMs + s.active.backswingMs)
+        return u >= top && u < top + Double(flashMs)
     }
 
     /// Normalized [lo, hi] the comet should be clipped to at cycle time `t`, mirroring the
-    /// firmware's per-segment bounding: the backswing emerges from impact and parks at the
-    /// amber; the through-stroke flows through impact; turnarounds/extents are hard walls.
+    /// firmware's per-segment bounding. Putt: the backswing emerges from impact and parks at the
+    /// amber; the through-stroke flows through impact out to the finish. Full swing: the whole strip,
+    /// LED 0...143, since its path crosses the ball both ways.
     static func cometBounds(at t: TimeInterval, _ s: TempoSettings) -> (lo: Double, hi: Double) {
-        let cycle = cycleDuration(s)
-        guard cycle > 0 else { return (0, 0) }
-        var tt = t.truncatingRemainder(dividingBy: cycle)
-        if tt < 0 { tt += cycle }
+        guard let tt = wrapped(t, s) else { return (0, 0) }
+        let strip = (lo: (0.0 - center) / half, hi: (Double(ledCount - 1) - center) / half)
+        // The approach comes in over the rails from the far side, so nothing clips it either.
+        if s.mode.isSwing || inLeadIn(tt, s) { return strip }
         let getReady = sec(s.global.getReadyMs)
         let reachN = Double(s.active.reachLeds) / half
-
-        // The approach comes in over the rails from the far side, so nothing clips it: the whole strip.
-        if inLeadIn(tt, s) { return ((0.0 - center) / half, (Double(ledCount - 1) - center) / half) }
-
-        switch s.mode {
-        case .putt:
-            if tt < getReady { return (0, reachN) }                 // countdown / backswing origin
-            let ts = tt - getReady
-            if ts < sec(s.active.backswingMs) { return (0, reachN) } // backswing [impact, amber]
-            return (-puttFinishLeds(s) / half, reachN)              // through-stroke envelope, out to the finish
-        case .full:
-            let backRedN = (Double(ledCount - 1) - center) / half
-            let folRedN = (0.0 - center) / half
-            if tt < getReady { return (0, backRedN) }
-            let u = ms(tt - getReady)                                // ms into the stroke
-            let legs = fullLegs(s.active)
-            let e1 = legs.bOut, e4 = s.active.backswingMs + s.active.topHoldMs + legs.dBack
-            if u < Double(e1) { return (0, backRedN) }               // center → red [impact, red]
-            if u < Double(e4) { return (reachN, backRedN) }          // up to amber / back to red [amber, red]
-            return (folRedN, backRedN)                               // drop-through + follow envelope
-        }
+        if tt < getReady { return (0, reachN) }                     // countdown / backswing origin
+        let ts = tt - getReady
+        if ts < sec(s.active.backswingMs) { return (0, reachN) }    // backswing [impact, amber]
+        return (-puttFinishLeds(s) / half, reachN)                  // through-stroke envelope, out to the finish
     }
 
     // MARK: Putt segments
@@ -417,45 +618,5 @@ nonisolated enum StrokeKinematics {
             return -finishN * progress
         }
         return follow > 0 ? -finishN : 0                         // finish hold / rest
-    }
-
-    // MARK: Full segments (arc projected onto the strip)
-
-    private static func fullOffset(_ ts: TimeInterval, _ s: TempoSettings) -> Double {
-        let p = s.active
-        let backRedN = (Double(ledCount - 1) - center) / half   // +71.5/71
-        let folRedN = (0.0 - center) / half                     // -71.5/71
-        let backAmberN = Double(p.reachLeds) / half
-        let rel = Double(p.release) / 100.0
-
-        // The legs in whole ms, split by LED distance as the stick splits them; times in ms from here.
-        let legs = fullLegs(p)
-        let bOut = Double(legs.bOut), bIn = Double(legs.bIn), dBack = Double(legs.dBack), dDown = Double(legs.dDown)
-        let top = Double(p.topHoldMs), follow = Double(followDurationMs(s))
-        let u = ms(ts)
-
-        let e1 = bOut, e2 = e1 + bIn, e3 = e2 + top, e4 = e3 + dBack, e5 = e4 + dDown, e6 = e5 + follow
-
-        if u < e1, bOut > 0 {                                    // center → backRed (leaves at speed when rolling)
-            let ph = u / bOut
-            return backRedN * (isRolling(s) ? rollEase(ph) : easeInOut(ph))
-        }
-        if u < e2, bIn > 0 {                                     // backRed → backAmber (top)
-            return backRedN + (backAmberN - backRedN) * easeInOut((u - e1) / bIn)
-        }
-        if u < e3 {                                              // hold at top
-            return backAmberN
-        }
-        if u < e4, dBack > 0 {                                   // backAmber → backRed
-            return backAmberN + (backRedN - backAmberN) * easeInOut((u - e3) / dBack)
-        }
-        if u < e5, dDown > 0 {                                   // backRed → center (impact, release-shaped)
-            return backRedN * (1.0 - dropEase((u - e4) / dDown, release01: rel))
-        }
-        if u < e6, follow > 0 {                                  // center → folRed, leaving at impact speed
-            let ph = (u - e5) / follow
-            return folRedN * fullThroughEase(ph, downEaseAtMirror: dropEase(1.0 - ph, release01: rel), s)
-        }
-        return follow > 0 ? folRedN : 0                          // finish hold / rest
     }
 }

@@ -18,6 +18,7 @@ struct ConfigurationsView: View {
     @State private var renameText = ""
     @State private var showDiagnostics = false
     @State private var showConnection = false
+    @State private var wedgeRefused = false     // a Wedge shot the connected stick cannot play: say why
 
     private var configs: [Configuration] { controller.configurations }
     private var activeConfig: Configuration? { controller.activeConfiguration }
@@ -43,6 +44,11 @@ struct ConfigurationsView: View {
         }
         .sheet(isPresented: $showDiagnostics) { DiagnosticsView(controller: controller) }
         .sheet(isPresented: $showConnection) { ConnectionSheet(controller: controller) }
+        .alert(ConfigurationPresentation.needsNewerFirmwareLine, isPresented: $wedgeRefused) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(controller.state.wedgeReason ?? AppState.wedgeUnsupportedReason)
+        }
         .alert("Rename configuration", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $renameText)
             Button("Cancel", role: .cancel) { renaming = nil }
@@ -84,7 +90,8 @@ struct ConfigurationsView: View {
             ForEach(configs) { config in
                 let isActive = config.id == controller.activeConfigID
                 ConfigRow(config: config, isActive: isActive,
-                          onActivate: { controller.activate(config.id) },
+                          wedgeAvailable: controller.state.wedgeAvailable,
+                          onActivate: { activateOrExplain(config) },
                           onTune: { openEditor(config.id) })
                     .listRowBackground(rowBackground(isActive: isActive))
                     .swipeActions(edge: .trailing) {
@@ -169,10 +176,10 @@ struct ConfigurationsView: View {
     private func addMenu<Label: View>(id: String = A11yID.addConfig,
                                       @ViewBuilder label: () -> Label) -> some View {
         Menu {
-            Button("New putt", systemImage: "circle") { addAndEdit(.putt) }
-                .accessibilityIdentifier(A11yID.newPuttConfig)
-            Button("New full swing", systemImage: "figure.golf") { addAndEdit(.full) }
-                .accessibilityIdentifier(A11yID.newFullConfig)
+            ForEach(ConfigurationPresentation.newEntries, id: \.mode) { entry in
+                Button(entry.title, systemImage: entry.systemImage) { addAndEdit(entry.mode) }
+                    .accessibilityIdentifier(A11yID.newConfig(entry.mode))
+            }
         } label: { label() }
         .accessibilityIdentifier(id)
         .accessibilityLabel("Add configuration")
@@ -205,8 +212,8 @@ struct ConfigurationsView: View {
                                 .foregroundStyle(Theme.textPrimary).lineLimit(1)
                             HStack(spacing: 6) {
                                 if running { RunningBars() }
-                                Text("\(active.mode == .putt ? "Putt" : "Full swing") · \(active.ratioText)"
-                                     + (stickOff ? " · Stick off" : ""))
+                                Text(ConfigurationPresentation.practicingDetail(
+                                    active, wedgeAvailable: controller.state.wedgeAvailable, stickOff: stickOff))
                                     .font(.caption2).foregroundStyle(Theme.textSecondary)
                                 if controller.state.set.hasSet {
                                     let n = controller.state.set.followerCount + 1
@@ -244,13 +251,24 @@ struct ConfigurationsView: View {
     // MARK: Intents
 
     private func openEditor(_ id: UUID) {
+        if let config = configs.first(where: { $0.id == id }), refuses(config) { wedgeRefused = true; return }
         if controller.activeConfigID != id { controller.activate(id) }
         showEditor = true
     }
 
     private func addAndEdit(_ mode: Mode) {
-        controller.addConfiguration(mode: mode)   // creates + activates
+        let id = controller.addConfiguration(mode: mode)   // creates, and activates what the stick can play
+        if let config = configs.first(where: { $0.id == id }), refuses(config) { wedgeRefused = true; return }
         showEditor = true
+    }
+
+    /// A tap on a row: load it, or say why the stick cannot play it.
+    private func activateOrExplain(_ config: Configuration) {
+        if refuses(config) { wedgeRefused = true } else { controller.activate(config.id) }
+    }
+
+    private func refuses(_ config: Configuration) -> Bool {
+        ConfigurationPresentation.needsNewerFirmware(config, wedgeAvailable: controller.state.wedgeAvailable)
     }
 
     private func startRename(_ config: Configuration) {
@@ -264,8 +282,17 @@ struct ConfigurationsView: View {
 private struct ConfigRow: View {
     let config: Configuration
     let isActive: Bool
+    let wedgeAvailable: Bool
     let onActivate: () -> Void
     let onTune: () -> Void
+
+    private var badgeColor: Color {
+        switch config.mode {
+        case .putt:  return Theme.green
+        case .full:  return Theme.amber
+        case .wedge: return Theme.purple
+        }
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -279,12 +306,16 @@ private struct ConfigRow: View {
                     .font(Fonts.label(.body, weight: .medium))
                     .foregroundStyle(Theme.textPrimary)
                 HStack(spacing: 8) {
-                    Text(config.mode == .putt ? "PUTT" : "FULL")
+                    Text(ConfigurationPresentation.badge(config.mode))
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(config.mode == .putt ? Theme.green : Theme.amber)
+                        .foregroundStyle(badgeColor)
                         .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background((config.mode == .putt ? Theme.green : Theme.amber).opacity(0.15), in: .capsule)
+                        .background(badgeColor.opacity(0.15), in: .capsule)
                     Text(config.ratioText).font(Fonts.readoutRegular(12)).foregroundStyle(Theme.textSecondary)
+                }
+                if ConfigurationPresentation.needsNewerFirmware(config, wedgeAvailable: wedgeAvailable) {
+                    Text(ConfigurationPresentation.needsNewerFirmwareLine)
+                        .font(.caption).foregroundStyle(Theme.amber)
                 }
             }
             Spacer()
@@ -299,7 +330,7 @@ private struct ConfigRow: View {
         .onTapGesture(perform: onActivate)
         .accessibilityIdentifier(A11yID.configRow(config.id))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(config.name), \(config.mode == .putt ? "putt" : "full swing"), tempo \(config.ratioText)\(isActive ? ", active" : "")")
+        .accessibilityLabel(ConfigurationPresentation.accessibilityLabel(config, isActive: isActive, wedgeAvailable: wedgeAvailable))
         .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: "Activate", onActivate)
         .accessibilityAction(named: "Tune", onTune)

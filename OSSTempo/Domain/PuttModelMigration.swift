@@ -99,16 +99,29 @@ nonisolated enum PuttModelMigration {
         let following = PuttReachRebase.followers(configs, preset: preset, model: .v1)
         let moved = configs.map { c in
             var c = c
-            if c.mode == .putt, c.profile.backswingMs == oldDefaultTempo.backswingMs,
-               c.profile.downswingMs == oldDefaultTempo.downswingMs, c.profile.release == 0 {
-                c.profile.backswingMs = Profile.puttDefault.backswingMs
-                c.profile.downswingMs = Profile.puttDefault.downswingMs
-            }
-            if c.global.throughMode == StrokeKinematics.throughPendulum {
-                c.global.throughMode = StrokeKinematics.throughTour
-            }
+            if c.mode == .putt { c.profile = migratePutt(c.profile) }
+            c.global = migrate(c.global)
             return c
         }
         return PuttReachRebase.refollow(moved, ids: following, preset: preset, model: .v2(.default))
+    }
+
+    /// Rule 1 on a putt profile. With rule 2 it is also exactly the firmware's own version 2 migration,
+    /// which is what a stick that has not run it yet will do to its saved putt at its next reflash.
+    static func migratePutt(_ p: Profile) -> Profile {
+        guard p.backswingMs == oldDefaultTempo.backswingMs, p.downswingMs == oldDefaultTempo.downswingMs,
+              p.release == 0 else { return p }
+        var p = p
+        p.backswingMs = Profile.puttDefault.backswingMs
+        p.downswingMs = Profile.puttDefault.downswingMs
+        return p
+    }
+
+    /// Rule 2 on the global settings: the pendulum through-swing takes the tour finish.
+    static func migrate(_ g: GlobalSettings) -> GlobalSettings {
+        guard g.throughMode == StrokeKinematics.throughPendulum else { return g }
+        var g = g
+        g.throughMode = StrokeKinematics.throughTour
+        return g
     }
 }

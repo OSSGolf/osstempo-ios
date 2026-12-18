@@ -80,7 +80,7 @@ struct TrainingView: View {
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier(A11yID.drillBackswing)
-            if let notice = state.kinematics.notice { KinematicsNotice(text: notice) }
+            if let notice = state.notice(in: .putt) { KinematicsNotice(text: notice) }   // drills are putts
             Button { drills.start() } label: {
                 Label("Start drill", systemImage: "play.fill")
                     .font(Fonts.label(.headline, weight: .semibold))

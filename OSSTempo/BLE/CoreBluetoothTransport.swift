@@ -251,8 +251,9 @@ nonisolated final class CoreBluetoothTransport: NSObject, TempoTransport, @unche
 
     private func beginInitialSync() {
         pendingReads = []; reReadIssued = []
-        // mode first, then globals + control + the auto-off minutes left + active per-mode chars.
-        let order: [Param] = [.mode, .brightness, .getReadyMs, .holdMs, .restMs, .railsLit, .tail, .through, .rollingStart, .flip, .control, .autoOff] + Param.perModeParams
+        // The mode first (the legacy view, then the exact one: `001a` right after `000a`, before any
+        // per-mode value), then globals + control + the auto-off minutes left + active per-mode chars.
+        let order: [Param] = [.mode, .shot, .brightness, .getReadyMs, .holdMs, .restMs, .railsLit, .tail, .through, .rollingStart, .flip, .control, .autoOff] + Param.perModeParams
         for p in order where chars[p] != nil { pendingReads.insert(p) }
         for p in order { if let ch = chars[p] { peripheral?.readValue(for: ch) } }
     }
